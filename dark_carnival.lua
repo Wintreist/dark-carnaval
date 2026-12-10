@@ -5989,6 +5989,31 @@ function fight.has_augment(hero, pattern)
 	return false
 end
 
+-- Owned souvenir / relic (e.g. Training Scope). Relics are passive items, but the game may
+-- expose them as inventory items, abilities or a modifier on the hero, so check all three.
+---@param hero userdata
+---@param relic string exact item name, e.g. "item_dark_carnival_relic_training_scope"
+---@return boolean
+function fight.has_relic(hero, relic)
+	if not (hero and relic) then return false end
+	relic = relic:lower()
+	if NPC.HasModifier and NPC.HasModifier(hero, "modifier_" .. relic) then return true end
+	for slot = 0, 15 do
+		local ok_i, item = pcall(NPC.GetItemByIndex, hero, slot)
+		if ok_i and item then
+			local nm = (Ability.GetName(item) or ""):lower()
+			if nm == relic then return true end
+		end
+	end
+	local ok, abilities = pcall(Abilities.GetAll)
+	if ok and type(abilities) == "table" then
+		for _, ab in ipairs(abilities) do
+			if (Ability.GetName(ab) or ""):lower() == relic then return true end
+		end
+	end
+	return false
+end
+
 ---@param hero userdata
 ---@return boolean
 function fight.busy(hero)
@@ -8830,7 +8855,7 @@ local function next_skill(hero)
 		end
 		-- One point in Shrapnel at level 1 in both builds.
 		if q and lvl(q) == 0 then add(q, -100) end
-		if fight.has_augment and fight.has_augment(hero, "sniper_assassinate") then
+		if fight.has_relic and fight.has_relic(hero, "item_dark_carnival_relic_training_scope") then
 			add(r, 0 + lvl(r) * 10)
 			add(e, 20 + lvl(e) * 10)
 			add(w, 30 + lvl(w) * 10)
@@ -23565,15 +23590,15 @@ local TEXT = {
 		group = "Sniper", enable = "Kill-Steal Captains",
 		enable_tip = "Auto-casts Assassinate on captains in range when it secures the kill (+3 agi stack).",
 		settings = "Assassinate Settings",
-		only_aug = "Only With Assassinate Augment",
-		only_aug_tip = "Default: stay off unless an Assassinate augment is owned.\nTurn this off to always kill-steal captains.",
+		only_aug = "Only With Training Scope Souvenir",
+		only_aug_tip = "Default: stay off unless the Training Scope souvenir (Assassinate upgrade) is owned.\nTurn this off to always kill-steal captains.",
 	},
 	ru = {
 		group = "Снайпер", enable = "Добивать капитанов",
 		enable_tip = "Сам даёт Assassinate в капитана, когда хватает урона (+3 ловкости за стак).",
 		settings = "Настройки Assassinate",
-		only_aug = "Только с примочкой на Assassinate",
-		only_aug_tip = "По умолчанию: добивать только если есть примочка на Assassinate.\nВыключите, чтобы добивать капитанов всегда.",
+		only_aug = "Только с сувениром Training Scope",
+		only_aug_tip = "По умолчанию: добивать только если куплен сувенир Training Scope (усиление Assassinate).\nВыключите, чтобы добивать капитанов всегда.",
 	},
 }
 
@@ -23592,7 +23617,7 @@ ui.enable:ToolTip(S.enable_tip)
 
 -- Gear submenu on the master switch: keep the old "always finish captains" behaviour opt-in.
 local gear = ui.enable:Gear(S.settings, "\u{f013}", true)
-ui.only_aug = gear:Find("Only With Assassinate Augment") or gear:Switch("Only With Assassinate Augment", true, "\u{f0eb}")
+ui.only_aug = gear:Find("Only With Training Scope Souvenir") or gear:Switch("Only With Training Scope Souvenir", true, "\u{f0eb}")
 ui.only_aug:ForceLocalization(S.only_aug)
 ui.only_aug:ToolTip(S.only_aug_tip)
 --#endregion
@@ -23601,11 +23626,12 @@ local TAG = "dc_sniper"
 local ELITE = "modifier_dark_carnival_elite_"
 local next_check, last_cast = 0, -10
 local aug_ok, aug_checked_at = false, -10
+local ASSASSINATE_RELIC = "item_dark_carnival_relic_training_scope"
 
-local function has_assassinate_augment(hero, t)
+local function has_assassinate_relic(hero, t)
 	if t - aug_checked_at >= 1.5 then
 		aug_checked_at = t
-		aug_ok = fight.has_augment(hero, "sniper_assassinate")
+		aug_ok = fight.has_relic and fight.has_relic(hero, ASSASSINATE_RELIC) or false
 	end
 	return aug_ok
 end
@@ -23639,7 +23665,7 @@ function sniper.OnUpdate()
 	next_check = t + 0.1
 	local hero = Heroes.GetLocal()
 	if not hero or NPC.GetUnitName(hero) ~= "npc_dota_hero_sniper" or not Entity.IsAlive(hero) then return end
-	if ui.only_aug:Get() and not has_assassinate_augment(hero, t) then return end
+	if ui.only_aug:Get() and not has_assassinate_relic(hero, t) then return end
 	if GameRules.GetGameTime() < (shared.dodge_until or 0) then return end
 	if NPC.IsStunned(hero) or NPC.IsSilenced(hero) or NPC.IsChannellingAbility(hero) then return end
 	local ability = NPC.GetAbility(hero, "sniper_assassinate_dc")

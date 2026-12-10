@@ -2199,6 +2199,10 @@ local function disabled(npc)
 	return NPC.IsStunned(npc) or NPC.HasState(npc, HEXED)
 end
 
+-- Sniper's Shrapnel has several charges. Remember where the last zones landed so the bot
+-- spreads them over separate monster clumps instead of dumping every charge on one spot.
+local shrapnel_mem = {next_at = 0, zones = {}}
+
 -- last two sightings of each unit, to lead moving targets
 local seen = {}
 local seen_n = 0
@@ -2301,6 +2305,10 @@ function fight.forget()
 	fight._hspells = nil
 	fight._combo_order = nil
 	if fight._reset_brains then fight._reset_brains() end
+	-- Shrapnel charges are spread over separate clumps: forget the old zones on reset.
+	if shrapnel_mem then
+		shrapnel_mem.zones, shrapnel_mem.next_at = {}, 0
+	end
 end
 
 ---@param npc userdata
@@ -2423,6 +2431,42 @@ function fight.skipped(name)
 	end
 	cache[name] = false
 	return false
+end
+
+-- Boss detection, shared with the generic spell caster and the spotlight/boss logic.
+-- (Declared here because cast_spell is defined before the `spot` table.)
+---@param name string|nil
+---@param npc userdata|nil
+---@return boolean
+local function is_boss_unit(name, npc)
+	if name and name ~= "" then
+		local ln = name:lower()
+		if ln:find("dagger", 1, true) or ln:find("bounce_ball", 1, true) or ln:find("thinker", 1, true)
+			or ln:find("crate", 1, true) or ln:find("vase", 1, true) or ln:find("chest", 1, true)
+			or ln:find("crowd", 1, true) or ln:find("minion", 1, true) then
+			return false
+		end
+		if ln == "npc_dota_boss_cogliacci" or ln == "npc_dota_practice_cogliacci"
+			or ln:find("cogliacci", 1, true)
+			or ln:find("_automaton$")
+			or ln:find("^npc_dota_boss_")
+			or ln:find("dark_carnival_boss", 1, true)
+			or ln:find("puppet_king", 1, true)
+			or ln:find("showstopper", 1, true) then
+			return true
+		end
+	end
+	if npc and Entity.IsEntity(npc) and not NPC.IsHero(npc) then
+		if NPC.IsBoss and NPC.IsBoss(npc) then return true end
+	end
+	return false
+end
+
+-- Assassinate pressed by the generic autoplay caster is allowed only on bosses:
+-- captains belong to the Sniper module (which owns the augment gate), creeps never eat the ult.
+local function boss_only_spell(ability)
+	local nm = (Ability.GetName(ability) or ""):lower()
+	return nm:find("sniper_assassinate", 1, true) ~= nil
 end
 
 local function is_save(name)
@@ -2938,6 +2982,22 @@ end
 local CHAKRAMS = {{"shredder_chakram", "shredder_return_chakram"}, {"shredder_chakram_2", "shredder_return_chakram_2"}}
 local chakram_spot = {}
 
+local function is_shrapnel_ability(ability)
+	return ((Ability.GetName(ability) or ""):lower():find("shrapnel", 1, true) ~= nil)
+end
+
+local function shrapnel_duration(ability)
+	local d = special(ability, {"duration", "shrapnel_duration", "linger_duration", "effect_duration"})
+	return (d and d > 0) and math.min(d, 20) or 9
+end
+
+local function shrapnel_covered(x, y, t, pad)
+	for _, z in ipairs(shrapnel_mem.zones) do
+		if t < z.until_t and dist(x, y, z.x, z.y) <= z.r + (pad or 0) then return true end
+	end
+	return false
+end
+
 local function cast_point(ability, x, y, ctx)
 	Ability.CastPosition(ability, Vector(x, y, Entity.GetAbsOrigin(ctx.hero).z), false, ctx.push == true, true, ctx.tag)
 	mark(ability)
@@ -3292,7 +3352,15 @@ function fight.cast_spell(ability, ctx)
 		mark(ability)
 		return true
 	elseif info.kind == "unit" then
-		local u = fight.best_unit(hx, hy, units, math.max(range, 150), info.radius, ctx.focus, true)
+		local pool = units
+		if boss_only_spell(ability) then
+			pool = {}
+			for _, u in ipairs(units) do
+				if is_boss_unit(u.name, u.npc) then pool[#pool + 1] = u end
+			end
+			if #pool == 0 then return false end
+		end
+		local u = fight.best_unit(hx, hy, pool, math.max(range, 150), info.radius, ctx.focus, true)
 		if not u then return false end
 		-- Never waste a single-target ultimate (Laguna, Finger, Assassinate, Nether Strike, Omni Slash...) on a low-HP trash creep!
 		if precious(ability) and not u.big and not u.hero and (u.hp or 0) < attack_damage(hero) * 2.5 then
@@ -3300,8 +3368,8 @@ function fight.cast_spell(ability, ctx)
 		end
 		local score, burn = u.weight, hp_in({u}, function() return true end, hero)
 		if info.radius > 0 then
-			score = circle_score(units, u.x, u.y, info.radius, 0)
-			burn = hp_in(units, function(o) return dist(u.x, u.y, o.x, o.y) <= info.radius end, hero)
+			score = circle_score(pool, u.x, u.y, info.radius, 0)
+			burn = hp_in(pool, function(o) return dist(u.x, u.y, o.x, o.y) <= info.radius end, hero)
 		end
 		if not spell_worth(ability, ctx, score, burn) then return false end
 		Ability.CastTarget(ability, u.npc, false, ctx.push == true, true, ctx.tag)
@@ -3309,11 +3377,44 @@ function fight.cast_spell(ability, ctx)
 		return true
 	elseif info.kind == "ground" then
 		local radius = math.max(info.radius, 150)
-		local x, y, score, hits = fight.best_circle(hx, hy, units, radius, math.max(range, 200), info.delay, ctx.focus)
+		local cast_units = units
+		local shrapnel = is_shrapnel_ability(ability)
+		local sh_t = nil
+		if shrapnel then
+			sh_t = GameRules.GetGameTime()
+			if sh_t < shrapnel_mem.next_at then return false end
+			-- Drop from the candidate list everything already standing in one of our recent zones:
+			-- a new charge must cover a different clump, not stack on top of the previous one.
+			local fresh = {}
+			for _, u in ipairs(units) do
+				if not shrapnel_covered(u.x, u.y, sh_t, (u.hull or 24) * 0.5) then fresh[#fresh + 1] = u end
+			end
+			if #fresh == 0 then return false end
+			cast_units = fresh
+		end
+		local x, y, score, hits = fight.best_circle(hx, hy, cast_units, radius, math.max(range, 200), info.delay, ctx.focus)
 		if not x or not worth(score, hits, ctx, ability) then return false end
-		local burn = hp_in(units, function(u) return dist(x, y, u.x, u.y) <= radius end, hero)
+		if shrapnel and hits < 2 then
+			local big = false
+			for _, u in ipairs(cast_units) do
+				if u.big or u.hero then big = true break end
+			end
+			if not big then return false end
+		end
+		local burn = hp_in(cast_units, function(u) return dist(x, y, u.x, u.y) <= radius end, hero)
 		if not single_ok_spell(ability) and not spell_worth(ability, ctx, score, burn) then return false end
 		if single_ok_spell(ability) and not leaves_ult_mana(hero, ability, ctx) then return false end
+		if shrapnel then
+			-- Never waste a charge on ground that is already covered by an active zone.
+			local kept = {}
+			for _, z in ipairs(shrapnel_mem.zones) do
+				if sh_t < z.until_t then kept[#kept + 1] = z end
+			end
+			shrapnel_mem.zones = kept
+			if shrapnel_covered(x, y, sh_t, radius * 0.15) then return false end
+			shrapnel_mem.zones[#shrapnel_mem.zones + 1] = {x = x, y = y, r = radius, until_t = sh_t + shrapnel_duration(ability)}
+			shrapnel_mem.next_at = sh_t + 0.85
+		end
 		return cast_point(ability, x, y, ctx)
 	elseif info.kind == "line" then
 		local x, y, score, hits = fight.best_line(hx, hy, units, info.width, info.length, info.speed, info.delay, ctx.focus)
@@ -5853,6 +5954,29 @@ function fight.recall_chakram(hero, tag, push)
 end
 
 ---@param hero userdata
+---@param pattern string lower-case substring, e.g. "sniper_assassinate"
+---@return boolean
+function fight.has_augment(hero, pattern)
+	if not (hero and pattern) then return false end
+	pattern = pattern:lower()
+	for slot = 0, 8 do
+		local item = NPC.GetItemByIndex(hero, slot)
+		if item then
+			local name = (Ability.GetName(item) or ""):lower()
+			if name:find("^item_dark_carnival_affix_") and name:find(pattern, 1, true) then return true end
+		end
+	end
+	local ok, abilities = pcall(Abilities.GetAll)
+	if ok and type(abilities) == "table" then
+		for _, ab in ipairs(abilities) do
+			local name = (Ability.GetName(ab) or ""):lower()
+			if name:find("^item_dark_carnival_affix_") and name:find(pattern, 1, true) then return true end
+		end
+	end
+	return false
+end
+
+---@param hero userdata
 ---@return boolean
 function fight.busy(hero)
 	if __hero_channel_like(hero) then return true end
@@ -7322,7 +7446,11 @@ function ext.on_order(src, data)
 			if not ext.yield_orders[ord] and ord ~= ORDER.DOTA_UNIT_ORDER_ATTACK_TARGET then return end
 			is_manual = true
 		else
-			if not ext.yield_orders[ord] then return end
+			-- No identifier and no mouse click: this is another userscript fighting for control
+			-- (Jungle Bot / AutoStacker / Sniper / etc.). Yielding to it kept Self-Play stuck in
+			-- "dodging" forever while that script spammed orders. Real dodgers (Umbrella's DC
+			-- dodger) pass an identifier, so ignore unidentified non-manual orders.
+			return
 		end
 	else
 		if not ext.yield_orders[ord] then return end
@@ -8182,6 +8310,9 @@ local function read_hud()
 		run.stage_teleported = false
 		run.backstage_open, run.backstage_event, run.ten_left, run.backstage_since, run.timed_stage = false, false, nil, nil, nil
 		run.had_boss_obj, run.had_survive_obj, run.boss_killed, run.boss_killed_at = false, false, false, nil
+		run.gate_hold_since, run.gate_leave, run.leave_team_since, run.leave_clear_since = nil, nil, nil, nil
+	run.gate_open_at = nil
+		run.gate_hold_until, run.gate_exit_goal = nil, nil
 		run.last_boss_pos, run.boss_center_pt = nil, nil
 		run.opened_chests, run.chest_watch, run.chest_loot_until = {}, nil, nil
 		run.pickup_watch, run.pickup_skip_temp, run.pickup_meta = nil, {}, nil
@@ -8469,6 +8600,9 @@ local function on_event(name, data)
 		run.nav_stick = nil
 	run.plate_unmet_since = nil
 		run.had_boss_obj, run.had_survive_obj, run.boss_killed, run.boss_killed_at = false, false, false, nil
+		run.gate_hold_since, run.gate_leave, run.leave_team_since, run.leave_clear_since = nil, nil, nil, nil
+		run.gate_open_at = nil
+		run.gate_hold_until, run.gate_exit_goal = nil, nil
 		local in_brawl_n0 = (run.encounter == "bonus_player_battle")
 		if in_brawl_n0 and run.brawl_state then
 			if run.brawl_state.done or run.brawl_done then
@@ -8649,6 +8783,49 @@ local function next_skill(hero)
 			return false -- orbs are levelable play tools; invoke must be trained, never skipped
 		end
 		return fight.skipped(nm)
+	end
+
+	-- Sniper: Shrapnel first point, then Take Aim (range = Keen Scope damage) and Headshot.
+	-- With an Assassinate augment, Assassinate jumps to the front instead.
+	if hkey == "sniper" then
+		local function find_ability(stem)
+			for i = 0, 23 do
+				local ab = NPC.GetAbilityByIndex(hero, i)
+				if ab then
+					local nm = (Ability.GetName(ab) or ""):lower()
+					if nm ~= "" and not nm:find("^special_bonus") and not nm:find("^seasonal_") and nm:find(stem, 1, true) then
+						return ab
+					end
+				end
+			end
+		end
+		local q = find_ability("shrapnel")
+		local w = find_ability("headshot")
+		local e = find_ability("take_aim")
+		local r = find_ability("assassinate")
+		local function lvl(ab) return ab and Ability.GetLevel(ab) or 0 end
+		local best_sniper, best_sniper_rank
+		local function add(ab, rank)
+			if not ab or not Ability.CanBeUpgraded(ab) or Ability.IsHidden(ab) then return end
+			local idx = Entity.GetIndex(ab)
+			local blocked = run.train_blocked[idx]
+			if blocked and t < blocked then return end
+			if not best_sniper or rank < best_sniper_rank then best_sniper, best_sniper_rank = ab, rank end
+		end
+		-- One point in Shrapnel at level 1 in both builds.
+		if q and lvl(q) == 0 then add(q, -100) end
+		if fight.has_augment and fight.has_augment(hero, "sniper_assassinate") then
+			add(r, 0 + lvl(r) * 10)
+			add(e, 20 + lvl(e) * 10)
+			add(w, 30 + lvl(w) * 10)
+			add(q, 40 + lvl(q) * 10)
+		else
+			add(e, 10 + lvl(e) * 10)
+			add(w, 20 + lvl(w) * 10)
+			add(r, 30 + lvl(r) * 10)
+			add(q, 40 + lvl(q) * 10)
+		end
+		if best_sniper then return best_sniper, "sniper" end
 	end
 
 	-- 1) Live dc-build-brain skill_order (exact order used by winners at this difficulty)
@@ -10877,8 +11054,10 @@ function plates.explore_corridor(hero)
 	local pos = Entity.GetAbsOrigin(hero)
 	-- Stand STILL once on/settled at a ready plate or airlock is active; otherwise stage right up at the blue barrier!
 	local peers, ready = plates.ally_info(hero)
+	-- A new round's enemies on the arena mean the pads are done: never keep waiting on them.
+	local arena_combat = ui.fight:Get() and #fight.enemies(hero, pos, 2400) > 0
 	-- Idle-on-plate only inside an AIRLOCK (ready/plate logic); at an EXIT arch we march in instead
-	if run.in_airlock and (ready[1] or run.plate_settled or (run.airlock and Entities.Contains(run.airlock))) then
+	if run.in_airlock and not arena_combat and (ready[1] or run.plate_settled or (run.airlock and Entities.Contains(run.airlock))) then
 		run.explore_pt = nil
 		set_task("wait", "backstage")
 		return true
@@ -12395,29 +12574,8 @@ function spot.reset()
 	spot._any_boss = nil
 end
 
-function spot.is_boss_unit(name, npc)
-	if name and name ~= "" then
-		local ln = name:lower()
-		if ln:find("dagger", 1, true) or ln:find("bounce_ball", 1, true) or ln:find("thinker", 1, true)
-			or ln:find("crate", 1, true) or ln:find("vase", 1, true) or ln:find("chest", 1, true)
-			or ln:find("crowd", 1, true) or ln:find("minion", 1, true) then
-			return false
-		end
-		if ln == "npc_dota_boss_cogliacci" or ln == "npc_dota_practice_cogliacci"
-			or ln:find("cogliacci", 1, true)
-			or ln:find("_automaton$")
-			or ln:find("^npc_dota_boss_")
-			or ln:find("dark_carnival_boss", 1, true)
-			or ln:find("puppet_king", 1, true)
-			or ln:find("showstopper", 1, true) then
-			return true
-		end
-	end
-	if npc and Entity.IsEntity(npc) and not NPC.IsHero(npc) then
-		if NPC.IsBoss and NPC.IsBoss(npc) then return true end
-	end
-	return false
-end
+-- Shared with the generic spell caster (see `is_boss_unit` above).
+spot.is_boss_unit = is_boss_unit
 
 -- Map-wide boss finder (no small radius cap; also tracks temporarily invulnerable bosses on the same stage plane
 -- so the bot never stands AFK in "reposition" when a boss jumps or spawns across a wide arena!)
@@ -13762,9 +13920,10 @@ local function combat_step(hero, units, goal, pull, anchor, goal_final, exit_rus
 
 	-- Gate open — or we are standing by the barrier with the door inside arm's reach:
 	-- walk INTO it. No dithering micro-moves at the threshold (user report: stood oscillating at the door).
+	-- exit_rush must not depend on HP: at <30% HP the bot used to keep kiting outside the open door.
 	local dest_commit = goal_final or goal
 	local d_commit = dest_commit and fight.dist(hx, hy, dest_commit.x, dest_commit.y) or math.huge
-	if goal and hp >= 0.30 and not evade and (exit_rush or d_commit <= 950) then
+	if goal and (exit_rush or (hp >= 0.30 and not evade and d_commit <= 950)) then
 		walk_to(goal_final or goal, false)
 		return true
 	end
@@ -20266,11 +20425,147 @@ local function airlock_step(hero)
 	run.chest_watch = nil
 	run.talk_watch = nil
 	run.approach_watch = nil
-	if wants("StandOnPressurePlate") or run.in_airlock then
+	-- Buttons pressed and a new round started: enemies are already on the arena, so stop camping
+	-- on the ready pads. This check must run here because airlock_step/explore_corridor handle the
+	-- pre-round room and otherwise keep waiting on the plate.
+	local arena_combat = ui.fight:Get() and #fight.enemies(hero, Entity.GetAbsOrigin(hero), 2400) > 0
+	if (wants("StandOnPressurePlate") or run.in_airlock) and not arena_combat then
 		if stand_on_plate(hero) then return true end
 	end
 	if run.in_airlock and plates.explore_corridor(hero) then return true end
 	return false
+end
+
+-- How many teammates already crossed the open exit (only strictly past the gate).
+local function allies_past_exit(hero, exit)
+	if not exit then return 0 end
+	local base = run.safe or run.stage_start_pos
+	local team = Entity.GetTeamNum(hero)
+	local count = 0
+	for _, h in ipairs(Heroes.GetAll()) do
+		if h ~= hero and Entity.IsAlive(h) and Entity.GetTeamNum(h) == team and not NPC.IsIllusion(h) then
+			local p = Entity.GetAbsOrigin(h)
+			local crossed = false
+			if base then
+				local vx, vy = exit.x - base.x, exit.y - base.y
+				local vl = math.sqrt(vx * vx + vy * vy)
+				if vl > 1 then
+					local ax, ay = p.x - base.x, p.y - base.y
+					local proj = (ax * vx + ay * vy) / vl
+					local lat = math.abs(ax * vy - ay * vx) / vl
+					if proj > vl + 90 and lat < 600 then crossed = true end
+				end
+			else
+				crossed = (p - exit):Length2D() <= 180
+			end
+			if crossed then count = count + 1 end
+		end
+	end
+	return count
+end
+
+-- Legion Commander: stay near an allied LC and inside Gladiators Unite when it is active.
+local legion_ult_mem = {}
+
+local function allied_legion(hero, radius)
+	if NPC.GetUnitName(hero) == "npc_dota_hero_legion_commander" then return nil end
+	local team = Entity.GetTeamNum(hero)
+	local best, best_d
+	for _, h in ipairs(Heroes.GetAll()) do
+		if h ~= hero and Entity.IsAlive(h) and Entity.GetTeamNum(h) == team and not NPC.IsIllusion(h)
+			and NPC.GetUnitName(h) == "npc_dota_hero_legion_commander" then
+			local d = (Entity.GetAbsOrigin(h) - Entity.GetAbsOrigin(hero)):Length2D()
+			if d <= radius and (not best_d or d < best_d) then best, best_d = h, d end
+		end
+	end
+	return best
+end
+
+---@return boolean active
+---@return number radius
+local function legion_ult_state(lc, t)
+	if not lc then return false, 700 end
+	local idx = Entity.GetIndex(lc)
+	local mem = legion_ult_mem[idx]
+	if not mem or (mem.t or 0) > t + 5 then
+		mem = {t = t}
+		legion_ult_mem[idx] = mem
+	end
+	local ult, fallback
+	for i = 0, 23 do
+		local ab = NPC.GetAbilityByIndex(lc, i)
+		if ab and not Ability.IsHidden(ab) then
+			local nm = (Ability.GetName(ab) or ""):lower()
+			if nm:find("gladiators_unite", 1, true) or nm:find("gladiator", 1, true) then
+				ult = ab
+				break
+			elseif not fallback and Ability.IsUltimate(ab) then
+				fallback = ab
+			end
+		end
+	end
+	ult = ult or fallback
+	local radius, duration = 700, 8
+	if ult then
+		local level = math.max(1, Ability.GetLevel(ult))
+		local function special(keys)
+			for _, key in ipairs(keys) do
+				local ok, v = pcall(Ability.GetLevelSpecialValueFor, ult, key, level)
+				if ok and type(v) == "number" and v > 0 then return v end
+			end
+			return nil
+		end
+		radius = special({"radius", "aoe_radius", "area_of_effect", "effect_radius", "unite_radius", "gladiators_unite_radius"}) or 700
+		duration = special({"duration", "unite_duration", "gladiators_unite_duration", "buff_duration"}) or 8
+		local cd = Ability.GetCooldown(ult) or 0
+		if cd > (mem.last_cd or 0) + 0.15 then
+			mem.active_until = t + duration
+		end
+		mem.last_cd = cd
+		if Ability.IsInAbilityPhase(ult) then
+			mem.active_until = math.max(mem.active_until or 0, t + duration)
+		end
+		local ok_t, toggled = pcall(Ability.GetToggleState, ult)
+		if ok_t and toggled == true then
+			mem.active_until = math.max(mem.active_until or 0, t + duration)
+		end
+		if ui.debug:Get() and not mem.logged then
+			mem.logged = true
+			Log.Write(string.format("[SelfPlay] LC ult detected: %s, radius %.0f, duration %.1fs",
+				tostring(Ability.GetName(ult) or "?"), radius, duration))
+		end
+	end
+	local active = (mem.active_until or 0) > t
+	local function has_mod(unit)
+		for _, m in ipairs(NPC.GetModifiers(unit) or {}) do
+			local mn = (Modifier.GetName(m) or ""):lower()
+			if (mn:find("gladiators_unite", 1, true) or mn:find("gladiator", 1, true)
+				or (mn:find("legion_commander", 1, true) and mn:find("unite", 1, true)))
+				and not mn:find("cooldown", 1, true) and not mn:find("passive", 1, true)
+				and not mn:find("talent", 1, true) then
+				return true
+			end
+		end
+		return false
+	end
+	if not active and has_mod(lc) then
+		active, mem.active_until = true, t + duration
+	end
+	if not active then
+		local pos = Entity.GetAbsOrigin(lc)
+		local team = Entity.GetTeamNum(lc)
+		local ok, allies = pcall(Heroes.InRadius, Vector(pos.x, pos.y, pos.z), math.max(radius, 1200), team, Enum.TeamType.TEAM_FRIEND, true, true)
+		if ok and type(allies) == "table" then
+			for _, a in ipairs(allies) do
+				if a ~= lc and Entity.IsAlive(a) and not NPC.IsIllusion(a) and has_mod(a) then
+					active, mem.active_until = true, t + duration
+					break
+				end
+			end
+		end
+	end
+	mem.t = t
+	return active, radius
 end
 
 local function stage_step(hero)
@@ -20301,7 +20596,12 @@ local function stage_step(hero)
 	local bonus_done_early = run.brawl_done or side.brawl_done or side.mbox_done or side.cannon_done or side.globe_done or side.uni_done or side.rope_done
 	if ui.objectives:Get() and wants("StandOnPressurePlate") and not backstage_open() and not bonus_done_early then
 		local near_e = ui.fight:Get() and fight.enemies(hero, pos, 600) or {}
-		if #near_e == 0 then
+		-- A new round starts with the plate row still shown as incomplete in the HUD. As soon as
+		-- combat objective appears or enemies are on the arena, the pads are done: leave them and
+		-- go hunt instead of standing on the buttons forever.
+		local pads_done = wants("Survive") or wants("DefeatBoss")
+			or (ui.fight:Get() and #fight.enemies(hero, pos, 2200) > 0)
+		if not pads_done and #near_e == 0 then
 			if sready.holdout_plate_step(hero) then return true end
 			if stand_on_plate(hero) then return true end
 			local _, rp_st, tc_st = plates.ally_info(hero)
@@ -20356,10 +20656,22 @@ local function stage_step(hero)
 	end
 	local _, roshan_pos, roshan_dist = plates.find_roshan(hero)
 	local roshan_live = roshan_pos ~= nil
-	local want_exit = ui.objectives:Get() and (open or roshan_live)
+	-- Latch "the exit was open this stage": the HUD class flickers, and without the latch the
+	-- leave decision kept falling back to "hold" (the bot could not decide at the doorway).
+	if open and not run.gate_open_at then run.gate_open_at = now() end
+	local gate_open = open or run.gate_open_at ~= nil
+	local want_exit = ui.objectives:Get() and (gate_open or roshan_live)
 		and (roshan_live or wants("GetBackstage") or run.backstage_open or run.boss_killed
 			or run.objectives.Survive == true or run.objectives.DefeatBoss == true or run.arrow ~= nil)
+	-- Sticky gate context: the "open" HUD class and objective flags can flicker for a frame.
+	-- Without this, one flicker drops us out of the hold branch into the generic exit walker,
+	-- which walks toward the door and then the next frame holds again (the visible ping-pong).
+	local gate_sticky = run.gate_hold_until and now() < run.gate_hold_until
 	local exit_goal = want_exit and (run.arrow or exit_spot(hero, true) or hint_spot(hero)) or nil
+	if not exit_goal and gate_sticky and run.gate_exit_goal then
+		exit_goal = run.gate_exit_goal
+		want_exit = true
+	end
 	if want_exit and exit_goal then
 		local t_now = now()
 		-- FINALE urgency phases for the OPEN door (Survive curtain), by seconds left on the clock:
@@ -20369,6 +20681,8 @@ local function stage_step(hero)
 		local fleft = phase_left()
 		local finale_phase = fleft and (fleft > 20 and 1 or (fleft > 8 and 2 or 3)) or 2
 		if finale_phase == 3 then run.finale_commit_until = t_now + 1.3 end
+		-- Sticky gate context: a single HUD flicker must not drop the hold/exit branch.
+		run.gate_hold_until, run.gate_exit_goal = t_now + 2.5, exit_goal
 		-- Post-kill boss coin sweep (controlled by UI toggle "Loot Boss Coins"):
 		-- grab dropped boss coins / bonus lives / affixes within 2200u right after boss death (up to 9.5s cap)
 		-- before rushing into the backstage exit! NEVER stop for coins if R'shan is alive!
@@ -20394,6 +20708,88 @@ local function stage_step(hero)
 				return true
 			end
 		end
+		-- Gate hold: stand at the open door and defend. While holding we never step
+		-- into / through the exit. Low HP or R'shan at the gate must trigger a real,
+		-- latched retreat through the exit (survival first), not a hover in place.
+		local allies_in = allies_past_exit(hero, exit_goal)
+		local hp_gate = hp_frac(hero)
+		local guard_units = fight.enemies(hero, pos, 1800)
+		local roshan_danger = roshan_live and roshan_dist <= 1100
+		local rs_by_name = false
+		if not roshan_danger then
+			-- R'shan is npc_dota_cosmic_roshan. find_roshan skips dormant units, so scan by exact
+			-- name as well: during the approach he can be dormant/invulnerable yet already lethal.
+			for _, n in ipairs(NPCs.GetAll()) do
+				if (NPC.GetUnitName(n) or "") == "npc_dota_cosmic_roshan" and Entity.IsAlive(n) then
+					local np = Entity.GetAbsOrigin(n)
+					if np and (np - pos):Length2D() <= 1100 then
+						roshan_danger = true
+						rs_by_name = true
+						break
+					end
+				end
+			end
+		end
+		if rs_by_name then
+			Log.Write("[Rshan] detected by exact name; find_roshan missed it (dormant?)")
+		end
+		if roshan_live and (not run.rs_log_at or t_now - run.rs_log_at >= 1) then
+			run.rs_log_at = t_now
+			Log.Write(string.format("[Rshan] hold open=%s want=%s live=%s dist=%s leave=%s hp=%.2f",
+				tostring(open), tostring(want_exit), tostring(roshan_live),
+				roshan_dist == math.huge and "inf" or string.format("%.0f", roshan_dist or -1),
+				tostring(run.gate_leave ~= nil), hp_gate))
+		end
+		if not run.gate_leave then
+			-- Survival first: hurt or R'shan at the gate -> commit to leaving immediately.
+			-- No debounce here: HP hovering around 30% used to reset the timer every frame
+			-- and the bot could never decide at the doorway.
+			if hp_gate <= 0.30 then
+				run.gate_leave = t_now
+				log("gate hold: low HP, leaving")
+			elseif roshan_danger then
+				run.gate_leave = t_now
+				log("gate hold: R'shan close, leaving")
+			end
+		end
+		if not run.gate_leave then
+			if allies_in >= 2 then
+				run.leave_team_since = run.leave_team_since or t_now
+			else
+				run.leave_team_since = nil
+			end
+			if #guard_units == 0 then
+				run.leave_clear_since = run.leave_clear_since or t_now
+			else
+				run.leave_clear_since = nil
+			end
+			local team_left = run.leave_team_since and (t_now - run.leave_team_since) >= 1.5
+			local room_clear = run.leave_clear_since and (t_now - run.leave_clear_since) >= 8
+			if team_left or room_clear then
+				run.gate_leave = t_now
+				log(team_left and "gate hold: team crossed, leaving" or "gate hold: room clear, leaving")
+			end
+		end
+		if not run.gate_leave then
+			run.gate_hold_since = run.gate_hold_since or t_now
+			local hold_pt = hold_spot(exit_goal)
+			if ui.fight:Get() and #guard_units > 0 then
+				local reachable = spot.filter_reachable(pos, guard_units, t_now)
+				local list = (#reachable > 0) and reachable or guard_units
+				combat_step(hero, list, waypoint(pos, hold_pt), 1.9, hold_pt, hold_pt)
+			else
+				sustain(hero)
+				if (hold_pt - pos):Length2D() > 140 then
+					walk_to(hold_pt)
+				else
+					local poke = ui.fight:Get() and fight.enemies(hero, hold_pt, 900) or {}
+					if #poke > 0 then fight_step(hero, poke, true, true, {kiting = true, max_cp = 0.20}) end
+				end
+			end
+			set_task("backstage", "guard")
+			return true
+		end
+		run.gate_hold_since = nil
 		if not run.backstage_since then
 			-- Gate JUST opened: purge stale closed-curtain nav cache & drop any old kite heading immediately!
 			run.backstage_since = t_now
@@ -20687,6 +21083,9 @@ local function stage_step(hero)
 		run.rush_commit_until, run.rush_blk_at = nil, nil
 		run.in_vestibule, run.barrier_locked, run.door_hyst = nil, nil, nil
 		run.exit_push, run.exit_push_ban = nil, nil
+		run.gate_hold_since = nil
+		run.leave_team_since, run.leave_clear_since = nil, nil
+		run.gate_hold_until, run.gate_exit_goal = nil, nil
 	end
 	-- Adaptive exit positioning on Survive stages (auto balance, no user setting):
 	-- On easy/safe rooms (healthy HP, manageable crowd), fight actively across the ENTIRE arena for 3★ Cogs & gold
@@ -20841,6 +21240,26 @@ local function stage_step(hero)
 	end
 	-- Mid-fight boss coin pickup DISABLED (bug: robbed boss DPS, got the hero killed).
 	-- Coins don't despawn — the post-kill sweep above collects them.
+	local legion = (not open and not is_brawl) and allied_legion(hero, 1600) or nil
+	local legion_pos = legion and Entity.GetAbsOrigin(legion) or nil
+	local left_now = phase_left()
+	local exit_priority = open or run.exit_commit_until ~= nil or (left_now ~= nil and left_now <= 12)
+	local legion_ult, legion_ult_r = false, 700
+	if legion and not exit_priority then
+		legion_ult, legion_ult_r = legion_ult_state(legion, now())
+	end
+	if legion_ult and legion_pos then
+		local ld = (legion_pos - pos):Length2D()
+		if ld > math.max(120, legion_ult_r - 100) then
+			if ui.fight:Get() then
+				local zone_units = fight.enemies(hero, pos, 900)
+				if #zone_units > 0 then fight_step(hero, zone_units, true, true, {kiting = true, max_cp = 0.20}) end
+			end
+			set_task("fight", "legion zone")
+			walk_to(legion_pos, false)
+			return true
+		end
+	end
 	if ui.fight:Get() then
 		-- Boss & Brawl arenas are wide spaces: engage up to 3400u directly before dropping to map-wide hunt!
 		local raw_units = fight.enemies(hero, pos, (is_boss_stage or is_brawl) and 3400 or 1400)
@@ -20854,10 +21273,22 @@ local function stage_step(hero)
 				-- On killable boss stages, NEVER drift toward the exit — keep full aggression on the boss!
 				local eff_hold = (is_boss_stage and not run.survive_boss) and nil or hold
 				local eff_pull = (is_boss_stage and not run.survive_boss) and nil or anchor_pull
+				if legion_pos and (not is_boss_stage or (legion_pos - pos):Length2D() <= 1000) then
+					eff_hold = legion_pos
+					eff_pull = legion_ult and 1.35 or math.max(eff_pull or 0, 0.95)
+				end
 				if combat_step(hero, units, nil, eff_pull, eff_hold) then return true end
 			end
 		else
 			run.combat_since = nil
+		end
+	end
+	if legion_pos and not exit_priority and not open and not is_brawl and #fight.enemies(hero, pos, 900) == 0 then
+		local keep_r = legion_ult and math.max(120, legion_ult_r - 100) or 650
+		if (legion_pos - pos):Length2D() > keep_r then
+			set_task("hunt")
+			walk_to(legion_pos)
+			return true
 		end
 	end
 	-- Quiet room button/plate pickup: includes penultimate / pre-boss 4-button rooms when no enemies have spawned yet!
@@ -21473,6 +21904,18 @@ local function selfplay_on_update_body()
 	end
 	if ext.check_auto_leave(hero, t) then return end
 	read_hud()
+	-- State heartbeat: makes a stuck state visible in the log (task names from the status bar).
+	if not run.dbg_state_at or t - run.dbg_state_at >= 5 then
+		run.dbg_state_at = t
+		local objs = {}
+		for k, v in pairs(run.objectives) do objs[#objs + 1] = k .. (v and "+" or "-") end
+		table.sort(objs)
+		Log.Write(string.format("[State] task=%s detail=%s on=%s hp=%.0f%% dodge=%.1f enc=%s airlock=%s objs=%s",
+			tostring(run.task), tostring(run.detail), tostring(run.on),
+			(Entity.GetHealth(hero) / math.max(1, Entity.GetMaxHealth(hero))) * 100,
+			(shared.dodge_until or 0) - t, tostring(run.encounter), tostring(run.in_airlock),
+			table.concat(objs, ",")))
+	end
 	survey_optional(hero)
 	if Entity.IsAlive(hero) then spot.scan(hero, t) else spot.active, spot.aim, spot.best = false, nil, nil end
 	if ext.enabled() then ext.tick(hero, t) end
@@ -21774,6 +22217,10 @@ function selfplay.OnGameEnd()
 	run.old_npc_pts, run.old_al_pts, run.old_plate_pts, run.bad_airlock_npcs, run.cur_airlock_seen = {}, {}, {}, {}, {npcs = {}, als = {}}
 	run.nav_cache, run.nav_cache_n, run.path_ok_cache, run.ent_cache, run.walk_detour = nil, 0, nil, nil, nil
 	run.had_boss_obj, run.had_survive_obj, run.boss_killed, run.backstage_event = false, false, false, false
+	run.gate_hold_since = nil
+	run.gate_leave, run.leave_team_since, run.leave_clear_since = nil, nil, nil
+	run.gate_open_at = nil
+	run.gate_hold_until, run.gate_exit_goal = nil, nil
 	run.escort_vip, run.escort_since, run.escort_rocks, run.escort_watch, run.escort_roam = nil, nil, nil, nil, nil
 	run.approach_watch, run.explore_pt, run.explore_next, run.last_al_pos, run.next_al_track = nil, nil, nil, nil, nil
 	run.barrier_cache, run.barrier_locked, run.barrier_tgt, run.in_vestibule, run.exit_commit_until, run.cap_peel_until = nil, nil, nil, nil, nil, nil
@@ -22004,6 +22451,7 @@ local ORDER = {
 	"dazzle", "oracle", "arc_warden", "invoker",
 	"bex", "dawnbreaker",
 }
+
 --#endregion
 
 local GS = (Enum and Enum.GameState) or {}
@@ -22109,12 +22557,13 @@ local function hero_order()
 			for _, name in ipairs(enabled) do
 				if HEROES[name] then out[#out + 1] = name end
 			end
-			if #out > 0 then return out end
 		end
 	end
-	for _, name in ipairs(ORDER) do
-		if ui.heroes:Get(name) then
-			out[#out + 1] = name
+	if #out == 0 then
+		for _, name in ipairs(ORDER) do
+			if ui.heroes:Get(name) then
+				out[#out + 1] = name
+			end
 		end
 	end
 	return out
@@ -22920,16 +23369,23 @@ local sniper = {}
 
 local PAGES = __require("assets.dc_menu")
 local shared = __require("assets.dc_shared")
+local fight = __require("assets.dc_fight")
 
 --#region Text
 local TEXT = {
 	en = {
 		group = "Sniper", enable = "Kill-Steal Captains",
 		enable_tip = "Auto-casts Assassinate on captains in range when it secures the kill (+3 agi stack).",
+		settings = "Assassinate Settings",
+		only_aug = "Only With Assassinate Augment",
+		only_aug_tip = "Default: stay off unless an Assassinate augment is owned.\nTurn this off to always kill-steal captains.",
 	},
 	ru = {
 		group = "Снайпер", enable = "Добивать капитанов",
 		enable_tip = "Сам даёт Assassinate в капитана, когда хватает урона (+3 ловкости за стак).",
+		settings = "Настройки Assassinate",
+		only_aug = "Только с примочкой на Assassinate",
+		only_aug_tip = "По умолчанию: добивать только если есть примочка на Assassinate.\nВыключите, чтобы добивать капитанов всегда.",
 	},
 }
 
@@ -22945,11 +23401,26 @@ local ui = {}
 ui.enable = menu:Find("Assassinate Captains") or menu:Switch("Assassinate Captains", true, "\u{f05b}")
 ui.enable:ForceLocalization(S.enable)
 ui.enable:ToolTip(S.enable_tip)
+
+-- Gear submenu on the master switch: keep the old "always finish captains" behaviour opt-in.
+local gear = ui.enable:Gear(S.settings, "\u{f013}", true)
+ui.only_aug = gear:Find("Only With Assassinate Augment") or gear:Switch("Only With Assassinate Augment", true, "\u{f0eb}")
+ui.only_aug:ForceLocalization(S.only_aug)
+ui.only_aug:ToolTip(S.only_aug_tip)
 --#endregion
 
 local TAG = "dc_sniper"
 local ELITE = "modifier_dark_carnival_elite_"
 local next_check, last_cast = 0, -10
+local aug_ok, aug_checked_at = false, -10
+
+local function has_assassinate_augment(hero, t)
+	if t - aug_checked_at >= 1.5 then
+		aug_checked_at = t
+		aug_ok = fight.has_augment(hero, "sniper_assassinate")
+	end
+	return aug_ok
+end
 
 -- captains count as heroes for the game; bosses do too, so they're left out by name
 ---@return boolean captain
@@ -22980,6 +23451,7 @@ function sniper.OnUpdate()
 	next_check = t + 0.1
 	local hero = Heroes.GetLocal()
 	if not hero or NPC.GetUnitName(hero) ~= "npc_dota_hero_sniper" or not Entity.IsAlive(hero) then return end
+	if ui.only_aug:Get() and not has_assassinate_augment(hero, t) then return end
 	if GameRules.GetGameTime() < (shared.dodge_until or 0) then return end
 	if NPC.IsStunned(hero) or NPC.IsSilenced(hero) or NPC.IsChannellingAbility(hero) then return end
 	local ability = NPC.GetAbility(hero, "sniper_assassinate_dc")

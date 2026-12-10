@@ -6904,6 +6904,7 @@ local TEXT = {
 		auto_dc_end = "Fast Leave After Match", auto_dc_end_tip = "Disconnects on the post-game screen so Auto-Search queues faster.",
 		auto_dc_delay = "Leave Delay", auto_dc_delay_tip = "Seconds to wait after victory or defeat before disconnecting.",
 		fight = "Cast Spells", fight_tip = "Uses abilities in combat and aims AoE at groups.",
+		pets = "Control Units", pets_tip = "Also commands summons, dominated creeps, clones and illusions:\nthey attack your current target and follow you on the arena.",
 		fight_style = "Combat Style", fight_style_tip = "Careful (old, pre-2.5) attacks less and plays safer: pulls back earlier, keeps more berth, saves ults for bosses. Aggressive (current) dives in the same way it does now.",
 		fight_style_modes = {"Careful (old)", "Aggressive (current)"},
 		level = "Auto-Level", level_tip = "Levels ultimate first, then priority spells for your hero.",
@@ -6955,6 +6956,7 @@ local TEXT = {
 		auto_dc_end = "Быстрый выход в конце", auto_dc_end_tip = "Сразу делает disconnect после матча, чтобы быстрее искать новый.",
 		auto_dc_delay = "Задержка выхода", auto_dc_delay_tip = "Пауза на экране итогов перед выходом.",
 		fight = "Скиллы в бою", fight_tip = "Использует способности и кидает AoE в скопления врагов.",
+		pets = "Управление юнитами", pets_tip = "Управляет призывами, доминированными крипами, клонами и иллюзиями:\nатакуют вашу цель и идут за вами на арене.",
 		fight_style = "Стиль боя", fight_style_tip = "Старый (до 2.5) — меньше агрессии: отступает раньше, держит дистанцию, бережёт ульту под босса. Нынешний — как сейчас, врывается в толпу.",
 		fight_style_modes = {"Старый (аккуратный)", "Нынешний (агрессивный)"},
 		level = "Прокачка скиллов", level_tip = "Автоматически качает ульту и приоритетные навыки героя.",
@@ -7027,6 +7029,7 @@ do
 	ui.status = switch(main, "Show Status", true, "\u{f108}", S.status, S.status_tip)
 
 	ui.fight = switch(tasks, "Fight", true, "\u{f71d}", S.fight, S.fight_tip)
+	ui.pets = switch(tasks, "Control Units", true, "\u{f0c0}", S.pets, S.pets_tip)
 	-- 0 = Careful (old, pre-2.5), 1 = Aggressive (current). Read everywhere combat decides how bold to be.
 	ui.fight_style = tasks:Find("Combat Style") or tasks:Combo("Combat Style", S.fight_style_modes, 0)
 	ui.fight_style:Icon("\u{f6e3}")
@@ -21846,6 +21849,87 @@ local function pick_revive(hero)
 		tag_name, best.x, best.y, (best - fell):Length2D(), dex, best_c))
 end
 
+--#region Controlled units (summons, dominated creeps, clones, illusions)
+local pets = {next = 0, pid = nil, pid_at = 0, last = {}}
+
+local function pets_player_id(hero, t)
+	if pets.pid ~= nil and t - (pets.pid_at or 0) < 30 then return pets.pid end
+	local pid
+	if Hero and Hero.GetPlayerID then
+		local ok, v = pcall(Hero.GetPlayerID, hero)
+		if ok and type(v) == "number" and v >= 0 then pid = v end
+	end
+	if not pid and Players and Players.GetLocal and Player and Player.GetPlayerID then
+		local ok, v = pcall(Player.GetPlayerID, Players.GetLocal())
+		if ok and type(v) == "number" and v >= 0 then pid = v end
+	end
+	pets.pid, pets.pid_at = pid, t
+	return pid
+end
+
+local function pets_order(units, kind, target, pos)
+	Player.PrepareUnitOrders(Players.GetLocal(), kind, target, pos or Vector(0, 0, 0), nil,
+		ISSUER, units, false, false, true, true, TAG)
+end
+
+-- Orders our own controllable units (summons, dominated creeps, clones, illusions):
+-- attack the hero's current target, otherwise pick a nearby enemy, otherwise follow the hero.
+local function pets_step(hero)
+	if not ui.pets:Get() or not run.on or not Entity.IsAlive(hero) then return end
+	local lp = Players.GetLocal()
+	if not lp then return end
+	local t = now()
+	if t < pets.next then return end
+	pets.next = t + 0.30
+	local pid = pets_player_id(hero, t)
+	if not pid then return end
+	local hpos = Entity.GetAbsOrigin(hero)
+	local focus = run.focus
+	if focus and not (Entity.IsAlive(focus) and not Entity.IsDormant(focus)) then focus = nil end
+	local n = 0
+	for _, u in ipairs(NPCs.GetAll()) do
+		if u ~= hero and Entity.IsAlive(u) and not Entity.IsDormant(u) and NPC.IsControllableByPlayer(u, pid) then
+			local un = (NPC.GetUnitName(u) or ""):lower()
+			if not un:find("courier", 1, true) and not NPC.IsStunned(u) and not NPC.IsChannellingAbility(u) then
+				n = n + 1
+				local upos = Entity.GetAbsOrigin(u)
+				local idx = Entity.GetIndex(u)
+				local rec = pets.last[idx]
+				local target
+				if focus and (Entity.GetAbsOrigin(focus) - upos):Length2D() <= 1400
+					and (Entity.GetAbsOrigin(focus) - hpos):Length2D() <= 1500 then
+					target = focus
+				end
+				if not target then
+					local best, best_d
+					for _, e in ipairs(fight.enemies(hero, upos, 900)) do
+						if fight.dist(hpos.x, hpos.y, e.x, e.y) <= 1600 then
+							local d = fight.dist(upos.x, upos.y, e.x, e.y)
+							if not best_d or d < best_d then best, best_d = e.npc, d end
+						end
+					end
+					target = best
+				end
+				if target then
+					if not (rec and rec.mode == "attack" and rec.target == target and t < (rec.until_t or 0) and NPC.IsAttacking(u)) then
+						pets_order(u, ORDER.DOTA_UNIT_ORDER_ATTACK_TARGET, target, nil)
+						pets.last[idx] = {mode = "attack", target = target, until_t = t + 0.8}
+					end
+				elseif (upos - hpos):Length2D() > 380 then
+					local ang = n * 2.399963
+					local goal = Vector(hpos.x + math.cos(ang) * 170, hpos.y + math.sin(ang) * 170, hpos.z)
+					if not (rec and rec.mode == "move" and rec.pos and (rec.pos - goal):Length2D() < 70
+						and t < (rec.until_t or 0) and NPC.IsRunning(u)) then
+						pets_order(u, ORDER.DOTA_UNIT_ORDER_MOVE_TO_POSITION, nil, goal)
+						pets.last[idx] = {mode = "move", pos = goal, until_t = t + 0.8}
+					end
+				end
+			end
+		end
+	end
+end
+--#endregion
+
 local function think(hero)
 	if not Entity.IsAlive(hero) then
 		set_task("dead")
@@ -22070,6 +22154,7 @@ local function selfplay_on_update_body()
 		run.next_ground = t + 0.3
 		mark_ground(hero)
 	end
+	pets_step(hero)
 	think(hero)
 	-- Keep auto-leave countdown visible in the status bar while still ticking safely
 	if ext.leave_countdown_at then
@@ -22265,6 +22350,7 @@ function selfplay.OnGameEnd()
 	run._unit_stat_c, run._obj_hud_next = nil, nil
 	__reset_pchan()
 	run.on, run.armed = false, false
+	pets.last, pets.pid, pets.pid_at, pets.next = {}, nil, 0, 0
 	run.arrow, run.hints, run.dialog, run.talked, run.visits, run.talk_retries, run.talk_watch, run.airlock = nil, {}, nil, {}, {}, {}, nil, nil
 	run.shop_finishes, run.shop_closed, run.talk_direct_until, run.walk_direct = {}, nil, nil, nil
 	run.airlock_at, run.last_dialog_end, run.backstage_since, run.plate_direct_until = nil, nil, nil, nil

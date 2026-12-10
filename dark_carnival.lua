@@ -3187,6 +3187,15 @@ function fight.cast_spell(ability, ctx)
 	local range = info.range + NPC.GetCastRangeBonus(hero)
 	local units = ctx.units
 
+	-- Sniper's Take Aim DC applies a 65% slow for 4 seconds. With enemies in close range that
+	-- means the hero cannot run away, so never press it while anyone is within ~700.
+	local nm = (Ability.GetName(ability) or ""):lower()
+	if nm:find("take_aim", 1, true) then
+		for _, u in ipairs(units) do
+			if dist(hx, hy, u.x, u.y) <= 700 then return false end
+		end
+	end
+
 	if info.kind == "save" then
 		local near = fight.nearest(hx, hy, units)
 		if ctx.hp <= 0.30 and near and dist(hx, hy, near.x, near.y) <= 950 then

@@ -23821,8 +23821,57 @@ local function worth(npc)
 	return true, scale
 end
 
+local function find_relic(hero)
+	for slot = 0, 15 do
+		local ok, it = pcall(NPC.GetItemByIndex, hero, slot)
+		if ok and it and (Ability.GetName(it) or ""):lower() == ASSASSINATE_RELIC then return it end
+	end
+end
+
+-- Training Scope keeps permanent stacks from captain kills: +agility (already inside true damage)
+-- and +captain_damage_gain Assassinate damage. The ability's special value stays at its KV base,
+-- so the accumulated damage must be added separately.
+---@return number bonus_damage, number gain, number stacks
+local function relic_damage_bonus(hero)
+	local relic = find_relic(hero)
+	if not relic then return 0, 0, 0 end
+	local gain = 30
+	local ok_g, v = pcall(Ability.GetLevelSpecialValueFor, relic, "captain_damage_gain")
+	if ok_g and type(v) == "number" and v > 0 then gain = v end
+	local stacks = 0
+	local mod = NPC.GetModifier(hero, "modifier_item_dark_carnival_relic_training_scope")
+	if mod then
+		local ok_s, n = pcall(Modifier.GetStackCount, mod)
+		if ok_s and type(n) == "number" and n > stacks then stacks = n end
+		for _, fld in ipairs({"m_iStacks", "m_nStackCount", "m_iStackCount", "m_nStacks", "m_iStacksApplied"}) do
+			local ok_f, fv = pcall(Modifier.GetField, mod, fld, false)
+			if ok_f and type(fv) == "number" and fv > stacks then stacks = fv end
+		end
+	end
+	-- Some builds keep the permanent stacks as item charges.
+	local ok_c, charges = pcall(Entity.GetField, relic, "m_iCurrentCharges")
+	if ok_c and type(charges) == "number" and charges > stacks then stacks = charges end
+	-- Fallback: any training-scope modifier on the hero.
+	if stacks == 0 then
+		for _, m in ipairs(NPC.GetModifiers(hero) or {}) do
+			local mn = (Modifier.GetName(m) or ""):lower()
+			if mn:find("training_scope", 1, true) then
+				local ok_s, n = pcall(Modifier.GetStackCount, m)
+				if ok_s and type(n) == "number" and n > stacks then stacks = n end
+			end
+		end
+	end
+	return gain * stacks, gain, stacks
+end
+
+local last_dmg_log = -10
+local last_relic_dump = -10
+
+---@return number total, number special, number relic_bonus, number stacks
 local function shot_damage(hero, ability)
-	return NPC.GetTrueDamage(hero) + Ability.GetLevelSpecialValueFor(ability, "damage")
+	local special = Ability.GetLevelSpecialValueFor(ability, "damage") or 0
+	local relic_bonus, _, stacks = relic_damage_bonus(hero)
+	return NPC.GetTrueDamage(hero) + special + relic_bonus, special, relic_bonus, stacks
 end
 
 function sniper.OnUpdate()
@@ -23839,7 +23888,22 @@ function sniper.OnUpdate()
 	if not ability or Ability.GetLevel(ability) <= 0 or t - last_cast < 1 then return end
 	if Ability.IsInAbilityPhase(ability) or Ability.GetCooldown(ability) > 0 or not Ability.IsCastable(ability, NPC.GetMana(hero)) then return end
 	local range = Ability.GetCastRange(ability) + NPC.GetCastRangeBonus(hero)
-	local damage = shot_damage(hero, ability)
+	local damage, dmg_special, relic_bonus, relic_stacks = shot_damage(hero, ability)
+	if relic_bonus > 0 and t - last_dmg_log >= 5 then
+		last_dmg_log = t
+		Log.Write(string.format("[Sniper] Assassinate dmg: true=%.0f special=%.0f relic=+%.0f (%d st) total=%.0f",
+			NPC.GetTrueDamage(hero), dmg_special, relic_bonus, relic_stacks, damage))
+	elseif relic_bonus == 0 and has_assassinate_relic(hero, t) and t - last_relic_dump >= 10 then
+		last_relic_dump = t
+		local names = {}
+		for _, m in ipairs(NPC.GetModifiers(hero) or {}) do
+			local mn = (Modifier.GetName(m) or ""):lower()
+			if mn:find("relic", 1, true) or mn:find("training", 1, true) or mn:find("assassin", 1, true) then
+				names[#names + 1] = mn .. ":" .. tostring(select(2, pcall(Modifier.GetStackCount, m)))
+			end
+		end
+		Log.Write("[Sniper] relic owned, stacks not found; mods=" .. table.concat(names, ", "))
+	end
 	local best, best_hp
 	for _, npc in ipairs(NPCs.InRadius(Entity.GetAbsOrigin(hero), range, Entity.GetTeamNum(hero), Enum.TeamType.TEAM_ENEMY, true, true) or {}) do
 		if not NPC.IsHero(npc) and Entity.IsAlive(npc) and not Entity.IsDormant(npc) and not NPC.IsWaitingToSpawn(npc) then

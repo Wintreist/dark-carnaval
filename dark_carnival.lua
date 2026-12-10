@@ -20939,11 +20939,11 @@ local function stage_step(hero)
 				end
 			end
 		end
-		if rs_by_name and (not run.rs_name_log_at or t_now - run.rs_name_log_at >= 2) then
+		if ui.debug:Get() and rs_by_name and (not run.rs_name_log_at or t_now - run.rs_name_log_at >= 2) then
 			run.rs_name_log_at = t_now
 			Log.Write("[Rshan] detected by exact name; find_roshan missed it (dormant?)")
 		end
-		if roshan_live and (not run.rs_log_at or t_now - run.rs_log_at >= 1) then
+		if ui.debug:Get() and roshan_live and (not run.rs_log_at or t_now - run.rs_log_at >= 1) then
 			run.rs_log_at = t_now
 			Log.Write(string.format("[Rshan] hold open=%s want=%s live=%s dist=%s leave=%s hp=%.2f",
 				tostring(open), tostring(want_exit), tostring(roshan_live),
@@ -22283,7 +22283,7 @@ local function selfplay_on_update_body()
 	if ext.check_auto_leave(hero, t) then return end
 	read_hud()
 	-- State heartbeat: makes a stuck state visible in the log (task names from the status bar).
-	if not run.dbg_state_at or t - run.dbg_state_at >= 5 then
+	if ui.debug:Get() and (not run.dbg_state_at or t - run.dbg_state_at >= 5) then
 		run.dbg_state_at = t
 		local objs = {}
 		for k, v in pairs(run.objectives) do objs[#objs + 1] = k .. (v and "+" or "-") end
@@ -23826,15 +23826,32 @@ local function find_relic(hero)
 		local ok, it = pcall(NPC.GetItemByIndex, hero, slot)
 		if ok and it and (Ability.GetName(it) or ""):lower() == ASSASSINATE_RELIC then return it end
 	end
+	-- Relics may live in the souvenir bag / hidden ability list instead of a real slot.
+	local ok_a, abilities = pcall(Abilities.GetAll)
+	if ok_a and type(abilities) == "table" then
+		for _, ab in ipairs(abilities) do
+			if (Ability.GetName(ab) or ""):lower() == ASSASSINATE_RELIC then return ab end
+		end
+	end
 end
 
--- Training Scope keeps permanent stacks from captain kills: +agility (already inside true damage)
--- and +captain_damage_gain Assassinate damage. The ability's special value stays at its KV base,
--- so the accumulated damage must be added separately.
+-- Training Scope keeps PERMANENT stacks on the hero (not the per-stage kill counter):
+-- +agility (already inside true damage) and +captain_damage_gain Assassinate damage.
+-- The game caps how many captains count per stage (5), so the applied stack count is
+-- exactly the bonus the hero actually has.
+local relic_bonus_cache = {at = -10, gain = 0, stacks = 0}
+
 ---@return number bonus_damage, number gain, number stacks
-local function relic_damage_bonus(hero)
+local function relic_damage_bonus(hero, t)
+	if t - relic_bonus_cache.at < 1.0 then
+		return relic_bonus_cache.gain * relic_bonus_cache.stacks,
+			relic_bonus_cache.gain, relic_bonus_cache.stacks
+	end
 	local relic = find_relic(hero)
-	if not relic then return 0, 0, 0 end
+	if not relic then
+		relic_bonus_cache.at, relic_bonus_cache.gain, relic_bonus_cache.stacks = t, 0, 0
+		return 0, 0, 0
+	end
 	local gain = 30
 	local ok_g, v = pcall(Ability.GetLevelSpecialValueFor, relic, "captain_damage_gain")
 	if ok_g and type(v) == "number" and v > 0 then gain = v end
@@ -23861,17 +23878,29 @@ local function relic_damage_bonus(hero)
 			end
 		end
 	end
+	relic_bonus_cache.at, relic_bonus_cache.gain, relic_bonus_cache.stacks = t, gain, stacks
 	return gain * stacks, gain, stacks
 end
 
-local last_dmg_log = -10
-local last_relic_dump = -10
+-- Base Assassinate damage per level from npc_abilities_custom.txt ("300 400 500").
+local function assassinate_base(ability)
+	local lvl = Ability.GetLevel(ability)
+	if lvl >= 3 then return 500 end
+	if lvl == 2 then return 400 end
+	return 300
+end
 
----@return number total, number special, number relic_bonus, number stacks
-local function shot_damage(hero, ability)
+---@return number total
+local function shot_damage(hero, ability, t)
 	local special = Ability.GetLevelSpecialValueFor(ability, "damage") or 0
-	local relic_bonus, _, stacks = relic_damage_bonus(hero)
-	return NPC.GetTrueDamage(hero) + special + relic_bonus, special, relic_bonus, stacks
+	local relic_bonus = 0
+	if has_assassinate_relic(hero, t) then
+		relic_bonus = select(1, relic_damage_bonus(hero, t))
+	end
+	-- The game may already fold permanent stacks (and affixes) into the ability's current
+	-- special value; taking the larger estimate avoids counting stacks twice.
+	local magic = math.max(special, assassinate_base(ability) + relic_bonus)
+	return NPC.GetTrueDamage(hero) + magic
 end
 
 function sniper.OnUpdate()
@@ -23888,22 +23917,7 @@ function sniper.OnUpdate()
 	if not ability or Ability.GetLevel(ability) <= 0 or t - last_cast < 1 then return end
 	if Ability.IsInAbilityPhase(ability) or Ability.GetCooldown(ability) > 0 or not Ability.IsCastable(ability, NPC.GetMana(hero)) then return end
 	local range = Ability.GetCastRange(ability) + NPC.GetCastRangeBonus(hero)
-	local damage, dmg_special, relic_bonus, relic_stacks = shot_damage(hero, ability)
-	if relic_bonus > 0 and t - last_dmg_log >= 5 then
-		last_dmg_log = t
-		Log.Write(string.format("[Sniper] Assassinate dmg: true=%.0f special=%.0f relic=+%.0f (%d st) total=%.0f",
-			NPC.GetTrueDamage(hero), dmg_special, relic_bonus, relic_stacks, damage))
-	elseif relic_bonus == 0 and has_assassinate_relic(hero, t) and t - last_relic_dump >= 10 then
-		last_relic_dump = t
-		local names = {}
-		for _, m in ipairs(NPC.GetModifiers(hero) or {}) do
-			local mn = (Modifier.GetName(m) or ""):lower()
-			if mn:find("relic", 1, true) or mn:find("training", 1, true) or mn:find("assassin", 1, true) then
-				names[#names + 1] = mn .. ":" .. tostring(select(2, pcall(Modifier.GetStackCount, m)))
-			end
-		end
-		Log.Write("[Sniper] relic owned, stacks not found; mods=" .. table.concat(names, ", "))
-	end
+	local damage = shot_damage(hero, ability, t)
 	local best, best_hp
 	for _, npc in ipairs(NPCs.InRadius(Entity.GetAbsOrigin(hero), range, Entity.GetTeamNum(hero), Enum.TeamType.TEAM_ENEMY, true, true) or {}) do
 		if not NPC.IsHero(npc) and Entity.IsAlive(npc) and not Entity.IsDormant(npc) and not NPC.IsWaitingToSpawn(npc) then
@@ -23930,6 +23944,7 @@ local protobuf = __require("protobuf")
 local JSON = __require("assets.JSON")
 local PAGES = __require("assets.dc_menu")
 local STATS = __require("assets.dc_stats")
+local fight = __require("assets.dc_fight")
 
 --#region Text
 local TEXT = {
@@ -25590,12 +25605,32 @@ local function strip_dc(name)
 	return (name:gsub("_dc$", ""))
 end
 
+-- Training Scope makes Assassinate our main scaling spell: when it is owned, its
+-- affixes (and the relic's own affixes) are worth far more than usual.
+local scope_cache = {at = -10, ok = false}
+local function training_scope_owned()
+	local t = os.clock()
+	if t - scope_cache.at < 2 then return scope_cache.ok end
+	scope_cache.at = t
+	local hero = Heroes.GetLocal()
+	local ok = false
+	if hero and NPC.GetUnitName(hero) == "npc_dota_hero_sniper" then
+		ok = fight.has_relic(hero, "item_dark_carnival_relic_training_scope")
+	end
+	scope_cache.ok = ok
+	return ok
+end
+
 -- weight of an augment on this ability; nil when it isn't one of ours
 local function ability_factor(ability)
 	local hero = Heroes.GetLocal()
 	if not hero then return nil end
 	local key = hero_key()
 	local short = strip_dc(ability)
+	if training_scope_owned() then
+		if short:find("assassinate", 1, true) then return 1.8, true end
+		if short:find("relic_training_scope", 1, true) then return 1.7, true end
+	end
 	if short:sub(1, #key + 1) ~= key .. "_" then return nil end
 	for i, stem in ipairs(plan().abilities) do
 		if short:find(stem, 1, true) then return i == 1 and 1.6 or 1.2, i == 1 end
@@ -27876,6 +27911,9 @@ local function augment_worth(aug, host, prof, v, state)
 	end
 
 	local factor, main = ability_factor(id)
+	-- With Training Scope, always treat its Assassinate affixes as top picks.
+	local scope_affix = training_scope_owned()
+		and (id:find("assassinate", 1, true) ~= nil or id:find("relic_training_scope", 1, true) ~= nil)
 	local kinds = 0
 	for _, line in ipairs(aug.lines) do
 		local lf = line_factor(line)
@@ -27892,7 +27930,7 @@ local function augment_worth(aug, host, prof, v, state)
 	kinds = #aug.lines > 0 and kinds / #aug.lines or 1
 
 	local f = factor or (id:find("relic_", 1, true) and 1.05 or 0.78)
-	local is_great = top_scroll or (main and kinds >= 1.12) or (has_stat and stat_mult >= 1.24 and kinds >= 0.90)
+	local is_great = scope_affix or top_scroll or (main and kinds >= 1.12) or (has_stat and stat_mult >= 1.24 and kinds >= 0.90)
 		or (factor ~= nil and factor >= 1.2 and kinds >= 1.25) or (rarity >= 4 and f >= 1.0 and kinds >= 1.05)
 	if is_great then
 		aug.fit = "great"
@@ -27904,11 +27942,11 @@ local function augment_worth(aug, host, prof, v, state)
 
 	if has_stat and is_scroll then
 		local heur = B.clamp((factor or 0.95) * kinds, 0.72, 1.38)
-		return base * stat_mult * (0.76 + 0.24 * heur), main, top_scroll
+		return base * stat_mult * (0.76 + 0.24 * heur), main, top_scroll or scope_affix
 	end
 	if is_scroll then
 		local sc_base = math.max(aug.scroll_price * 0.64, tier_g)
-		return sc_base * f * kinds, main, (main and kinds >= 1.25)
+		return sc_base * f * kinds, main, (main and kinds >= 1.25) or scope_affix
 	end
 	-- Item-attached augment: apply both ability/line fit AND dc-build-brain stat_mult!
 	local fit_val = base * f * kinds
@@ -33059,7 +33097,7 @@ local function refresh_shop()
 	local profile_started = shop.profile_start()
 	read_shop()
 	shop.profile_finish("read", profile_started)
-	if opened then
+	if opened and shop.profile_enabled then
 		shop.opens = (shop.opens or 0) + 1
 		local mem = select(2, pcall(collectgarbage, "count"))
 		Log.Write(string.format(

@@ -23484,19 +23484,16 @@ local function pick_order()
 	return sorted
 end
 
--- Main-menu preview (Developer Mode only): which checked hero auto-pick would take.
-local preview_hero, preview_at = nil, 0
-local function log_pick_preview()
-	if not (ui.farm_tickets and ui.farm_tickets:Get()) then return end
-	if not next(tickets.counts) then return end
-	local t = os.time()
-	if t == preview_at then return end
-	preview_at = t
-	local order = pick_order()
-	local hero = order[1]
-	if not hero or hero == preview_hero then return end
-	preview_hero = hero
-	local ids = HERO_TICKETS[gc.season] and HERO_TICKETS[gc.season][hero]
+-- First hero in the ticket order that can actually be picked (unlocked).
+local function first_pickable(order)
+	for _, name in ipairs(order) do
+		if is_unlocked(name) then return name end
+	end
+	return order[1]
+end
+
+local function ticket_summary(name)
+	local ids = HERO_TICKETS[gc.season] and HERO_TICKETS[gc.season][name]
 	local names = S.tokens and S.tokens[gc.season]
 	local parts, total = {}, 0
 	if ids then
@@ -23506,8 +23503,23 @@ local function log_pick_preview()
 			parts[#parts + 1] = string.format("%s=%d", (names and names[id]) or tostring(id), n)
 		end
 	end
+	return table.concat(parts, ", "), total
+end
+
+-- Main-menu preview (Developer Mode only): which checked hero auto-pick would take.
+local preview_hero, preview_at = nil, 0
+local function log_pick_preview()
+	if not (ui.farm_tickets and ui.farm_tickets:Get()) then return end
+	if not next(tickets.counts) then return end
+	local t = os.time()
+	if t == preview_at then return end
+	preview_at = t
+	local hero = first_pickable(pick_order())
+	if not hero or hero == preview_hero then return end
+	preview_hero = hero
+	local summary, total = ticket_summary(hero)
 	dev_log(string.format("[DCAutoplay] Потенциальный пик: %s (%s; сумма %d)",
-		hero, table.concat(parts, ", "), total))
+		hero, summary, total))
 end
 
 local function level_cost(level)
@@ -23815,7 +23827,11 @@ local function try_pick()
 	end
 	pick.current = nil
 	local order = pick_order()
-	local sig = table.concat(order, ",")
+	local marked = {}
+	for _, name in ipairs(order) do
+		marked[#marked + 1] = is_unlocked(name) and name or (name .. "(lock)")
+	end
+	local sig = table.concat(marked, ",")
 	if pick.last_order ~= sig then
 		pick.last_order = sig
 		dev_log("[DCAutoplay] Порядок пика: " .. (sig ~= "" and sig or "(пусто)"))
@@ -23825,7 +23841,9 @@ local function try_pick()
 			if not pick.tried[name] and (pass == 2 or is_unlocked(name)) then
 				pick.current, pick.since = name, now()
 				gc.saved = false
-				dev_log("[DCAutoplay] Авто-пик героя: " .. name .. (pass == 2 and " (GC-данные неполные — берём по списку галочек)" or ""))
+				local summary, total = ticket_summary(name)
+				dev_log(string.format("[DCAutoplay] Авто-пик героя: %s (%s; сумма %d)%s", name, summary, total,
+					pass == 2 and " (GC-данные неполные — берём по списку галочек)" or ""))
 				pcall(Engine.ExecuteCommand, "dota_select_hero npc_dota_hero_" .. name)
 				return
 			end

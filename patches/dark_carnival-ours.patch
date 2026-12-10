@@ -1,5 +1,5 @@
 diff --git a/dark_carnival.lua b/dark_carnival.lua
-index 368ab82..b993b99 100644
+index 368ab82..939b1e0 100644
 --- a/dark_carnival.lua
 +++ b/dark_carnival.lua
 @@ -2199,6 +2199,10 @@ local function disabled(npc)
@@ -1731,7 +1731,7 @@ index 368ab82..b993b99 100644
  		pick_tip = "Picks the first available unlocked hero from the list below.",
  		ready_tip = "Clicks Ready once your hero is locked and upgrades are applied.",
  		heroes = "Hero Priority", heroes_tip = "Checked heroes are picked strictly from top to bottom.",
-+		farm_tickets = "Farm Scarce Tickets", tickets_label = "Tickets",
++		farm_tickets = "Farm Scarce Tickets",
 +		farm_tickets_tip = "Picks the checked hero whose event tickets you have the fewest of. Uses ticket counts from the GC.",
  		upgrades = "Upgrades", apply = "Auto-Spend Points",
  		apply_tip = "Applies the best upgrade path for the picked hero.",
@@ -1740,12 +1740,24 @@ index 368ab82..b993b99 100644
  		pick_tip = "Берёт первого свободного открытого героя из списка ниже.",
  		ready_tip = "Нажимает «Готов» после выбора героя и прокачки дерева.",
  		heroes = "Список героев", heroes_tip = "Выбирает отмеченных героев строго сверху вниз.",
-+		farm_tickets = "Фармить дефицитные билеты", tickets_label = "Билеты",
++		farm_tickets = "Фармить дефицитные билеты",
 +		farm_tickets_tip = "Из отмеченных героев выбирает того, кто даёт самые дефицитные билеты события. Данные берутся из GC.",
  		upgrades = "Дерево улучшений", apply = "Тратить очки",
  		apply_tip = "Автоматически распределяет очки улучшений под выбранного героя.",
  		buy_points = "Покупать очки", buy_tip = "Тратит шестерёнки на очки улучшений. Не возвращаются.",
-@@ -21901,6 +23082,7 @@ local MSG = {
+@@ -21873,6 +23054,11 @@ ui.ready = pick_group:Find("Ready Up") or pick_group:Switch("Ready Up", true, "\
+ ui.ready:ForceLocalization(S.ready)
+ ui.ready:ToolTip(S.ready_tip)
+ 
++-- Above the hero list: farm the tickets you own the fewest of.
++ui.farm_tickets = pick_group:Find("Farm Scarce Tickets") or pick_group:Switch("Farm Scarce Tickets", false, "\u{f145}")
++ui.farm_tickets:ForceLocalization(S.farm_tickets)
++ui.farm_tickets:ToolTip(S.farm_tickets_tip)
++
+ local upgrade_group = group("Upgrades", S.upgrades)
+ ui.apply = upgrade_group:Find("Spend Upgrade Points") or upgrade_group:Switch("Spend Upgrade Points", true, "\u{f062}")
+ ui.apply:ForceLocalization(S.apply)
+@@ -21901,6 +23087,7 @@ local MSG = {
  	buy_level = 9131, buy_level_reply = 9132,
  	save = 9133, save_reply = 9134,
  	unlock = 9139, unlock_reply = 9140,
@@ -1753,7 +1765,7 @@ index 368ab82..b993b99 100644
  }
  
  local BLESSINGS = {
-@@ -22004,6 +23186,81 @@ local ORDER = {
+@@ -22004,6 +23191,81 @@ local ORDER = {
  	"dazzle", "oracle", "arc_warden", "invoker",
  	"bex", "dawnbreaker",
  }
@@ -1835,46 +1847,7 @@ index 368ab82..b993b99 100644
  --#endregion
  
  local GS = (Enum and Enum.GameState) or {}
-@@ -22024,6 +23281,38 @@ do
- 	ui.heroes:ToolTip(S.heroes_tip)
- end
- 
-+do
-+	-- CMenuMultiSelect has no :Gear() in this build, so the gear sits on a small
-+	-- "Tickets" row right under the hero list. Fall back to the Auto Pick switch
-+	-- (and then to a plain switch) if a label cannot host a gear.
-+	local row
-+	local ok_row, r = pcall(function()
-+		return pick_group:Find("Ticket Farm") or pick_group:Label("Ticket Farm", "\u{f145}")
-+	end)
-+	if ok_row and r then
-+		row = r
-+		pcall(row.ForceLocalization, row, S.tickets_label)
-+	end
-+	local gear
-+	if row then
-+		local ok, g = pcall(function() return row:Gear("Ticket Farm Settings") end)
-+		if ok and g then gear = g end
-+	end
-+	if not gear then
-+		local ok2, g2 = pcall(function() return ui.auto_pick:Gear("Ticket Farm Settings") end)
-+		if ok2 and g2 then gear = g2 end
-+	end
-+	if gear then
-+		ui.farm_tickets = gear:Find("Farm Scarce Tickets") or gear:Switch("Farm Scarce Tickets", false, "\u{f145}")
-+	else
-+		ui.farm_tickets = pick_group:Find("Farm Scarce Tickets") or pick_group:Switch("Farm Scarce Tickets", false, "\u{f145}")
-+	end
-+	if ui.farm_tickets then
-+		ui.farm_tickets:ForceLocalization(S.farm_tickets)
-+		ui.farm_tickets:ToolTip(S.farm_tickets_tip)
-+	end
-+end
-+
- local gc = {
- 	account = nil,
- 	known = false,
-@@ -22033,6 +23322,19 @@ local gc = {
+@@ -22033,6 +23295,19 @@ local gc = {
  	pending_since = 0,
  	saved = false,
  	asked_at = -100,
@@ -1894,7 +1867,7 @@ index 368ab82..b993b99 100644
  }
  
  local pick = {tried = {}, current = nil, since = 0, done = false, ready_sent = false, ready_at = 0}
-@@ -22040,6 +23342,16 @@ local post = {in_match_since = nil, saw_in_progress = false, end_seen_at = nil,
+@@ -22040,6 +23315,16 @@ local post = {in_match_since = nil, saw_in_progress = false, end_seen_at = nil,
  
  local function now() return os.clock() end
  
@@ -1911,7 +1884,7 @@ index 368ab82..b993b99 100644
  local function json_encode(tbl)
  	if not JSON_MOD then return nil end
  	if type(JSON_MOD.encode) == "function" then
-@@ -22085,6 +23397,17 @@ local function send_gc(name, body, msg_type, reply)
+@@ -22085,6 +23370,17 @@ local function send_gc(name, body, msg_type, reply)
  	return true
  end
  
@@ -1929,7 +1902,7 @@ index 368ab82..b993b99 100644
  local function ask_event_points()
  	local account = account_id()
  	if not account then return end
-@@ -22092,6 +23415,33 @@ local function ask_event_points()
+@@ -22092,6 +23388,33 @@ local function ask_event_points()
  	send_gc("CMsgDOTAGetEventPoints", {event_id = EVENT_ID, account_id = account}, MSG.points, MSG.points_reply)
  end
  
@@ -1963,7 +1936,7 @@ index 368ab82..b993b99 100644
  local function is_unlocked(name)
  	local hero = HEROES[name]
  	if not hero then return false end
-@@ -22109,17 +23459,70 @@ local function hero_order()
+@@ -22109,17 +23432,70 @@ local function hero_order()
  			for _, name in ipairs(enabled) do
  				if HEROES[name] then out[#out + 1] = name end
  			end
@@ -2038,7 +2011,7 @@ index 368ab82..b993b99 100644
  local function level_cost(level)
  	return LEVEL_BASE + LEVEL_STEP * level
  end
-@@ -22323,6 +23726,16 @@ end
+@@ -22323,6 +23699,16 @@ end
  
  local function read_points(response)
  	if response.event_id ~= EVENT_ID then return end
@@ -2055,7 +2028,7 @@ index 368ab82..b993b99 100644
  	local granted, spent = 0, 0
  	gc.level, gc.unlocked = 0, {}
  	for _, action in ipairs(response.completed_actions or {}) do
-@@ -22334,7 +23747,9 @@ local function read_points(response)
+@@ -22334,7 +23720,9 @@ local function read_points(response)
  	end
  	gc.cogs = granted - spent
  	gc.known = true
@@ -2066,7 +2039,7 @@ index 368ab82..b993b99 100644
  end
  
  local function decode(name, msg)
-@@ -22356,15 +23771,31 @@ function autoplay.OnGCMessage(msg)
+@@ -22356,15 +23744,31 @@ function autoplay.OnGCMessage(msg)
  	elseif t == MSG.buy_level_reply then
  		local r = decode("CMsgClientToGCDarkCarnivalPurchaseBlessingLevelResponse", msg)
  		gc.pending, gc.known = nil, false
@@ -2101,7 +2074,7 @@ index 368ab82..b993b99 100644
  	end
  	return true
  end
-@@ -22396,18 +23827,18 @@ local function try_pick()
+@@ -22396,18 +23800,18 @@ local function try_pick()
  		end
  	end
  	pick.current = nil
@@ -2123,7 +2096,7 @@ index 368ab82..b993b99 100644
  				pcall(Engine.ExecuteCommand, "dota_select_hero npc_dota_hero_" .. name)
  				return
  			end
-@@ -22516,6 +23947,13 @@ local manual = false
+@@ -22516,6 +23920,13 @@ local manual = false
  
  function autoplay.OnFrame()
  	local t = now()
@@ -2137,7 +2110,7 @@ index 368ab82..b993b99 100644
  	if not manual and t < (post.frame_next or 0) then return end
  	if STATS and STATS.load_hero and t >= (gc.stats_next or 0) then
  		gc.stats_next = t + 5.0
-@@ -22579,7 +24017,7 @@ function autoplay.OnFrame()
+@@ -22579,7 +23990,7 @@ function autoplay.OnFrame()
  				if t - post.end_seen_at >= delay and t >= (post.next_dc or 0) and post.tries < 3 then
  					post.next_dc = t + 4.5
  					post.tries = post.tries + 1
@@ -2146,7 +2119,7 @@ index 368ab82..b993b99 100644
  						tostring(state), end_t, by_state and "POST_GAME" or "end_time", math.floor(post.tries)))
  					pcall(Engine.ExecuteCommand, "disconnect")
  				end
-@@ -22600,6 +24038,10 @@ function autoplay.OnFrame()
+@@ -22600,6 +24011,10 @@ function autoplay.OnFrame()
  		gc.known, gc.saved, gc.pending = false, false, nil
  		pick.tried, pick.current, pick.done, pick.ready_sent, pick.ready_at, pick.ready_tries = {}, nil, false, false, 0, 0
  		pick.last_state = state
@@ -2157,7 +2130,7 @@ index 368ab82..b993b99 100644
  	elseif selecting and pick.last_state ~= state then
  		-- Transition HERO_SELECTION -> STRATEGY: allow immediate Ready Up click again on the Strategy screen!
  		pick.last_state = state
-@@ -22611,7 +24053,17 @@ function autoplay.OnFrame()
+@@ -22611,7 +24026,17 @@ function autoplay.OnFrame()
  	if ui.apply:Get() or ui.buy_points:Get() or ui.unlock:Get() then
  		upgrade_step()
  	end
@@ -2176,7 +2149,7 @@ index 368ab82..b993b99 100644
  		try_pick()
  	end
  	if ui.ready:Get() and selected_hero_id() > 0 then
-@@ -22621,7 +24073,7 @@ function autoplay.OnFrame()
+@@ -22621,7 +24046,7 @@ function autoplay.OnFrame()
  				pick.ready_sent = true
  				pick.ready_at = t
  				pick.ready_tries = 1
@@ -2185,7 +2158,7 @@ index 368ab82..b993b99 100644
  				send_ready()
  			elseif (pick.ready_tries or 0) < 8 and t - (pick.ready_at or 0) >= 3.0 then
  				pick.ready_at = t
-@@ -22637,6 +24089,8 @@ function autoplay.OnGameEnd()
+@@ -22637,6 +24062,8 @@ function autoplay.OnGameEnd()
  	post.match_id = nil
  	post.frame_next = nil
  	was_selecting = false
@@ -2194,7 +2167,7 @@ index 368ab82..b993b99 100644
  end
  
  ui.apply_now:SetCallback(function()
-@@ -22920,16 +24374,23 @@ local sniper = {}
+@@ -22920,16 +24347,23 @@ local sniper = {}
  
  local PAGES = __require("assets.dc_menu")
  local shared = __require("assets.dc_shared")
@@ -2218,7 +2191,7 @@ index 368ab82..b993b99 100644
  	},
  }
  
-@@ -22945,11 +24406,27 @@ local ui = {}
+@@ -22945,11 +24379,27 @@ local ui = {}
  ui.enable = menu:Find("Assassinate Captains") or menu:Switch("Assassinate Captains", true, "\u{f05b}")
  ui.enable:ForceLocalization(S.enable)
  ui.enable:ToolTip(S.enable_tip)
@@ -2246,7 +2219,7 @@ index 368ab82..b993b99 100644
  
  -- captains count as heroes for the game; bosses do too, so they're left out by name
  ---@return boolean captain
-@@ -22969,8 +24446,86 @@ local function worth(npc)
+@@ -22969,8 +24419,86 @@ local function worth(npc)
  	return true, scale
  end
  
@@ -2335,7 +2308,7 @@ index 368ab82..b993b99 100644
  end
  
  function sniper.OnUpdate()
-@@ -22980,13 +24535,14 @@ function sniper.OnUpdate()
+@@ -22980,13 +24508,14 @@ function sniper.OnUpdate()
  	next_check = t + 0.1
  	local hero = Heroes.GetLocal()
  	if not hero or NPC.GetUnitName(hero) ~= "npc_dota_hero_sniper" or not Entity.IsAlive(hero) then return end
@@ -2351,7 +2324,7 @@ index 368ab82..b993b99 100644
  	local best, best_hp
  	for _, npc in ipairs(NPCs.InRadius(Entity.GetAbsOrigin(hero), range, Entity.GetTeamNum(hero), Enum.TeamType.TEAM_ENEMY, true, true) or {}) do
  		if not NPC.IsHero(npc) and Entity.IsAlive(npc) and not Entity.IsDormant(npc) and not NPC.IsWaitingToSpawn(npc) then
-@@ -23013,6 +24569,7 @@ local protobuf = __require("protobuf")
+@@ -23013,6 +24542,7 @@ local protobuf = __require("protobuf")
  local JSON = __require("assets.JSON")
  local PAGES = __require("assets.dc_menu")
  local STATS = __require("assets.dc_stats")
@@ -2359,7 +2332,7 @@ index 368ab82..b993b99 100644
  
  --#region Text
  local TEXT = {
-@@ -23047,6 +24604,7 @@ local TEXT = {
+@@ -23047,6 +24577,7 @@ local TEXT = {
  			ditto = "Duplicate on the item with main-spell augments", doozy = "Augment Amplifier on your best item",
  			egg_keeper = "Take the egg, turn it in after the boss", rubick = "Buy the Tome of Aghanim",
  			souvenir = "Best souvenir: %s (%s tier)",
@@ -2367,7 +2340,7 @@ index 368ab82..b993b99 100644
  		},
  	},
  	ru = {
-@@ -23080,6 +24638,7 @@ local TEXT = {
+@@ -23080,6 +24611,7 @@ local TEXT = {
  			ditto = "Копировать на предмете с примочками главного навыка", doozy = "Усилитель на лучший предмет",
  			egg_keeper = "Взять яйцо и сдать после босса", rubick = "Купить Tome of Aghanim",
  			souvenir = "Лучший сувенир: %s (ранг %s)",
@@ -2375,7 +2348,7 @@ index 368ab82..b993b99 100644
  		},
  	},
  }
-@@ -24673,12 +26232,32 @@ local function strip_dc(name)
+@@ -24673,12 +26205,32 @@ local function strip_dc(name)
  	return (name:gsub("_dc$", ""))
  end
  
@@ -2408,7 +2381,7 @@ index 368ab82..b993b99 100644
  	if short:sub(1, #key + 1) ~= key .. "_" then return nil end
  	for i, stem in ipairs(plan().abilities) do
  		if short:find(stem, 1, true) then return i == 1 and 1.6 or 1.2, i == 1 end
-@@ -24698,6 +26277,9 @@ end
+@@ -24698,6 +26250,9 @@ end
  
  --#region Panels
  local cached = {}
@@ -2418,7 +2391,7 @@ index 368ab82..b993b99 100644
  local function find(id, prefer_custom)
  	local panel = cached[id]
  	local t_now = os.clock()
-@@ -24736,6 +26318,7 @@ local function find(id, prefer_custom)
+@@ -24736,6 +26291,7 @@ local function find(id, prefer_custom)
  	return cached[id]
  end
  
@@ -2426,7 +2399,7 @@ index 368ab82..b993b99 100644
  local function each_child(panel, fn, depth)
  	if not panel then return end
  	depth = depth or 0
-@@ -24749,6 +26332,7 @@ local function each_child(panel, fn, depth)
+@@ -24749,6 +26305,7 @@ local function each_child(panel, fn, depth)
  		if ok_c and child then
  			local ok_cv, cvalid = pcall(B._pvalid, child)
  			if ok_cv and cvalid then
@@ -2434,7 +2407,7 @@ index 368ab82..b993b99 100644
  				local ok_f, res = pcall(fn, child)
  				if ok_f and res ~= false then each_child(child, fn, depth + 1) end
  			end
-@@ -25450,24 +27034,36 @@ local function read_craftable_specials(specials, counts)
+@@ -25450,24 +27007,36 @@ local function read_craftable_specials(specials, counts)
  		end
  	end
  
@@ -2487,7 +2460,7 @@ index 368ab82..b993b99 100644
  		each_child(shop_root, function(p)
  			if craft_lbl or not p:IsVisible() then return false end
  			local pid = p:GetID() or ""
-@@ -25493,6 +27089,7 @@ local function read_craftable_specials(specials, counts)
+@@ -25493,6 +27062,7 @@ local function read_craftable_specials(specials, counts)
  			craft_box = craft_lbl:GetParent()
  		end
  	end
@@ -2495,7 +2468,7 @@ index 368ab82..b993b99 100644
  
  	if craft_box then
  		-- Scale max button dimensions with shop_root width so 1440p and 4K displays are never clipped!
-@@ -26365,6 +27962,19 @@ function B.build_mult(name, v, counts, free_slots, surv_owned, prof, fallback_co
+@@ -26365,6 +27935,19 @@ function B.build_mult(name, v, counts, free_slots, surv_owned, prof, fallback_co
  	if prof and not prof.attacker and (name == "item_mask_of_madness" or name == "item_morbid_mask") then
  		return 0, "banned_caster", false end
  	if B.same_count(counts, name) > 0 then return 0.25, "copy", false end
@@ -2515,7 +2488,7 @@ index 368ab82..b993b99 100644
  	local d = ITEM_DATA[name]
  	local c = B.item_cost(name, fallback_cost)
  	local raw_comp = B.is_raw_component(name)
-@@ -26763,6 +28373,17 @@ local function item_worth(item, prof, copies, fallback_cost)
+@@ -26763,6 +28346,17 @@ local function item_worth(item, prof, copies, fallback_cost)
  	-- a second copy keeps its stats, but unique passives and actives don't stack
  	if copies and copies > 0 then effect = effect * 0.15 end
  	local total = B.clamp(stats + effect, c * 0.50, c * 1.15)
@@ -2533,7 +2506,7 @@ index 368ab82..b993b99 100644
  	return total, stats, effect
  end
  
-@@ -26941,6 +28562,9 @@ local function augment_worth(aug, host, prof, v, state)
+@@ -26941,6 +28535,9 @@ local function augment_worth(aug, host, prof, v, state)
  	end
  
  	local factor, main = ability_factor(id)
@@ -2543,7 +2516,7 @@ index 368ab82..b993b99 100644
  	local kinds = 0
  	for _, line in ipairs(aug.lines) do
  		local lf = line_factor(line)
-@@ -26957,7 +28581,7 @@ local function augment_worth(aug, host, prof, v, state)
+@@ -26957,7 +28554,7 @@ local function augment_worth(aug, host, prof, v, state)
  	kinds = #aug.lines > 0 and kinds / #aug.lines or 1
  
  	local f = factor or (id:find("relic_", 1, true) and 1.05 or 0.78)
@@ -2552,7 +2525,7 @@ index 368ab82..b993b99 100644
  		or (factor ~= nil and factor >= 1.2 and kinds >= 1.25) or (rarity >= 4 and f >= 1.0 and kinds >= 1.05)
  	if is_great then
  		aug.fit = "great"
-@@ -26969,11 +28593,11 @@ local function augment_worth(aug, host, prof, v, state)
+@@ -26969,11 +28566,11 @@ local function augment_worth(aug, host, prof, v, state)
  
  	if has_stat and is_scroll then
  		local heur = B.clamp((factor or 0.95) * kinds, 0.72, 1.38)
@@ -2566,7 +2539,7 @@ index 368ab82..b993b99 100644
  	end
  	-- Item-attached augment: apply both ability/line fit AND dc-build-brain stat_mult!
  	local fit_val = base * f * kinds
-@@ -27665,6 +29289,7 @@ local function recover_dialog()
+@@ -27665,6 +29262,7 @@ local function recover_dialog()
  		if not shop_vis and t_now - (dialog.opened or 0) > 0.35 then
  			dialog = nil
  			shop.offers, shop.specials, shop.picked = {}, {scrolls = {}, offers = {}}, {}
@@ -2574,7 +2547,7 @@ index 368ab82..b993b99 100644
  		end
  		return
  	end
-@@ -29001,6 +30626,80 @@ local function best_souvenir(dialog_panel)
+@@ -29001,6 +30599,80 @@ local function best_souvenir(dialog_panel)
  	return best, best_points, best_panel
  end
  
@@ -2655,7 +2628,7 @@ index 368ab82..b993b99 100644
  local function option_panel(dialog_panel, key)
  	local titles = key and OPTION_TITLES[key]
  	if not titles then return nil end
-@@ -29046,6 +30745,12 @@ local function npc_target(panel)
+@@ -29046,6 +30718,12 @@ local function npc_target(panel)
  	local relic, points, souvenir_panel
  	-- souvenir pictures linger in the dialog panel; Crumpy's event calls him souvenir_dealer
  	if dnpc:find("door_prize", 1, true) or dnpc:find("crumpy", 1, true) or dnpc:find("souvenir_dealer", 1, true) then
@@ -2668,7 +2641,7 @@ index 368ab82..b993b99 100644
  		relic, points, souvenir_panel = best_souvenir(panel)
  	end
  	if relic and points and points > 0 then
-@@ -32098,17 +33803,44 @@ local function in_mode()
+@@ -32098,17 +33776,44 @@ local function in_mode()
  	return v
  end
  
@@ -2715,7 +2688,7 @@ index 368ab82..b993b99 100644
  end
  
  function build.OnUpdate()
-@@ -32165,6 +33897,7 @@ end
+@@ -32165,6 +33870,7 @@ end
  
  function build.OnGameEnd()
  	dialog, shop.offers, shop.picked, shop.save_target, shop.state, shop.view = nil, {}, nil, nil, nil, nil

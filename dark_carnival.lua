@@ -23000,7 +23000,7 @@ local TEXT = {
 		pick_tip = "Picks the first available unlocked hero from the list below.",
 		ready_tip = "Clicks Ready once your hero is locked and upgrades are applied.",
 		heroes = "Hero Priority", heroes_tip = "Checked heroes are picked strictly from top to bottom.",
-		farm_tickets = "Farm Scarce Tickets", tickets_label = "Tickets",
+		farm_tickets = "Farm Scarce Tickets",
 		farm_tickets_tip = "Picks the checked hero whose event tickets you have the fewest of. Uses ticket counts from the GC.",
 		upgrades = "Upgrades", apply = "Auto-Spend Points",
 		apply_tip = "Applies the best upgrade path for the picked hero.",
@@ -23015,7 +23015,7 @@ local TEXT = {
 		pick_tip = "Берёт первого свободного открытого героя из списка ниже.",
 		ready_tip = "Нажимает «Готов» после выбора героя и прокачки дерева.",
 		heroes = "Список героев", heroes_tip = "Выбирает отмеченных героев строго сверху вниз.",
-		farm_tickets = "Фармить дефицитные билеты", tickets_label = "Билеты",
+		farm_tickets = "Фармить дефицитные билеты",
 		farm_tickets_tip = "Из отмеченных героев выбирает того, кто даёт самые дефицитные билеты события. Данные берутся из GC.",
 		upgrades = "Дерево улучшений", apply = "Тратить очки",
 		apply_tip = "Автоматически распределяет очки улучшений под выбранного героя.",
@@ -23053,6 +23053,11 @@ end
 ui.ready = pick_group:Find("Ready Up") or pick_group:Switch("Ready Up", true, "\u{f00c}")
 ui.ready:ForceLocalization(S.ready)
 ui.ready:ToolTip(S.ready_tip)
+
+-- Above the hero list: farm the tickets you own the fewest of.
+ui.farm_tickets = pick_group:Find("Farm Scarce Tickets") or pick_group:Switch("Farm Scarce Tickets", false, "\u{f145}")
+ui.farm_tickets:ForceLocalization(S.farm_tickets)
+ui.farm_tickets:ToolTip(S.farm_tickets_tip)
 
 local upgrade_group = group("Upgrades", S.upgrades)
 ui.apply = upgrade_group:Find("Spend Upgrade Points") or upgrade_group:Switch("Spend Upgrade Points", true, "\u{f062}")
@@ -23279,38 +23284,6 @@ do
 	ui.heroes:Icon("\u{f0c0}")
 	ui.heroes:ForceLocalization(S.heroes)
 	ui.heroes:ToolTip(S.heroes_tip)
-end
-
-do
-	-- CMenuMultiSelect has no :Gear() in this build, so the gear sits on a small
-	-- "Tickets" row right under the hero list. Fall back to the Auto Pick switch
-	-- (and then to a plain switch) if a label cannot host a gear.
-	local row
-	local ok_row, r = pcall(function()
-		return pick_group:Find("Ticket Farm") or pick_group:Label("Ticket Farm", "\u{f145}")
-	end)
-	if ok_row and r then
-		row = r
-		pcall(row.ForceLocalization, row, S.tickets_label)
-	end
-	local gear
-	if row then
-		local ok, g = pcall(function() return row:Gear("Ticket Farm Settings") end)
-		if ok and g then gear = g end
-	end
-	if not gear then
-		local ok2, g2 = pcall(function() return ui.auto_pick:Gear("Ticket Farm Settings") end)
-		if ok2 and g2 then gear = g2 end
-	end
-	if gear then
-		ui.farm_tickets = gear:Find("Farm Scarce Tickets") or gear:Switch("Farm Scarce Tickets", false, "\u{f145}")
-	else
-		ui.farm_tickets = pick_group:Find("Farm Scarce Tickets") or pick_group:Switch("Farm Scarce Tickets", false, "\u{f145}")
-	end
-	if ui.farm_tickets then
-		ui.farm_tickets:ForceLocalization(S.farm_tickets)
-		ui.farm_tickets:ToolTip(S.farm_tickets_tip)
-	end
 end
 
 local gc = {

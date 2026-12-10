@@ -89,7 +89,8 @@ copy /Y dark_carnival.lua <cheat_dir>\scripts\dark_carnival.lua
 - магазин: кэш craft-контейнера, rate-limit текстового скана, `[ShopDiag]` под Perf Log;
 - исправлен порядок героев в авто-пике; чужие безымянные ордера не блокируют Self-Play;
 - фарм билетов Dark Carnival: опрос выбранного акта (`active_season_id`) и его
-  `token_inventory` через `CMsgClientToGCOverworldGetUserData`; переключатель в
-  шестерёнке «Список героев» выбирает из отмеченных героя с самыми дефицитными
-  билетами (маппинг герой→билеты из `darkcarnival_act1/act2.vdata`);
+  `token_inventory` через `CMsgClientToGCOverworldGetUserData`; переключатель
+  «Фармить дефицитные билеты» над списком героев выбирает из отмеченных героя
+  с самыми дефицитными билетами (маппинг герой→билеты из
+  `darkcarnival_act1/act2.vdata`);
 - диагностика `[State]`/`[Rshan]` только под Debug Log.

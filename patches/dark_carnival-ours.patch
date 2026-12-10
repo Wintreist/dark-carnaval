@@ -1,5 +1,5 @@
 diff --git a/dark_carnival.lua b/dark_carnival.lua
-index 9b5ff75..f06239c 100644
+index 9b5ff75..a8e3e44 100644
 --- a/dark_carnival.lua
 +++ b/dark_carnival.lua
 @@ -2158,6 +2158,10 @@ local function disabled(npc)
@@ -448,6 +448,15 @@ index 9b5ff75..f06239c 100644
  		walk_to(goal_final or goal, false)
  		return true
  	end
+@@ -11392,7 +11622,7 @@ local function combat_step(hero, units, goal, pull, anchor, goal_final, exit_rus
+ 			or un:find("crypt", 1, true) or un:find("revive", 1, true) or un:find("respawn", 1, true) then
+ 			sc = sc + 2600
+ 		end
+-		if is_boss_stage and u.big and same_lane then sc = sc - 350 end
++		if is_boss_stage and u.big and same_lane then sc = sc - 900 end
+ 		if u.ranged and ud < 1000 and same_lane then sc = sc - 250 end
+ 		if anchor and not u.ranged then
+ 			sc = sc + 0.8 * math.max(0, fight.dist(anchor.x, anchor.y, u.x, u.y) - 900)
 @@ -17258,16 +17488,277 @@ local function airlock_step(hero)
  	run.chest_watch = nil
  	run.talk_watch = nil
@@ -981,11 +990,13 @@ index 9b5ff75..f06239c 100644
  		local hp_low = hp_frac(hero)
  		if hp_low < 0.46 then
  			local hdrop, hinfo = nearest_pickup(hero, 2400, {fast = true, safe_only = true, heal_priority = true, heal_only = true, hp_thresh = 0.62, include_physical = true})
-@@ -17765,6 +18408,44 @@ local function stage_step(hero)
+@@ -17765,6 +18408,46 @@ local function stage_step(hero)
  	end
  	-- Mid-fight boss coin pickup DISABLED (bug: robbed boss DPS, got the hero killed).
  	-- Coins don't despawn — the post-kill sweep above collects them.
-+	local legion = (not open and not is_brawl) and allied_legion(hero, 2400) or nil
++	-- On boss stages the LC arena is a distraction: full damage on the boss + dodging its
++	-- attacks matters more than stacking next to the Legion Commander.
++	local legion = (not open and not is_brawl and not is_boss_stage) and allied_legion(hero, 2400) or nil
 +	local legion_pos = legion and Entity.GetAbsOrigin(legion) or nil
 +	local left_now = phase_left()
 +	local exit_priority = open or run.exit_commit_until ~= nil or (left_now ~= nil and left_now <= 12)
@@ -996,7 +1007,7 @@ index 9b5ff75..f06239c 100644
 +	-- Active Gladiators Unite arenas are detected by the ally buff (they are placed at the cast
 +	-- point, not on the LC). Follow the nearest buffed ally, not the LC's movement.
 +	local arena_pt, arena_inside = nil, false
-+	if not exit_priority then
++	if not exit_priority and not is_boss_stage then
 +		arena_pt, arena_inside = legion_arena_pt(hero, legion)
 +	end
 +	local arena_mem = (legion_arena_last.pt and now() < legion_arena_last.until_t) and legion_arena_last.pt or nil
@@ -1026,7 +1037,7 @@ index 9b5ff75..f06239c 100644
  	if ui.fight:Get() then
  		-- Boss & Brawl arenas are wide spaces: engage up to 3400u directly before dropping to map-wide hunt!
  		local raw_units = fight.enemies(hero, pos, (is_boss_stage or is_brawl) and 3400 or 1400)
-@@ -17778,12 +18459,51 @@ local function stage_step(hero)
+@@ -17778,12 +18461,51 @@ local function stage_step(hero)
  				-- On killable boss stages, NEVER drift toward the exit — keep full aggression on the boss!
  				local eff_hold = (is_boss_stage and not run.survive_boss) and nil or hold
  				local eff_pull = (is_boss_stage and not run.survive_boss) and nil or anchor_pull
@@ -1078,7 +1089,7 @@ index 9b5ff75..f06239c 100644
  	-- Quiet room button/plate pickup: includes penultimate / pre-boss 4-button rooms when no enemies have spawned yet!
  	-- NEVER run pre-round start-button fallback after any minigame has already finished or while Big Top Brawl is active!
  	local quiet_no_enemies = #fight.enemies(hero, pos, 3200) == 0
-@@ -18217,6 +18937,87 @@ local function pick_revive(hero)
+@@ -18217,6 +18939,87 @@ local function pick_revive(hero)
  		tag_name, best.x, best.y, (best - fell):Length2D(), dex, best_c))
  end
  
@@ -1166,7 +1177,7 @@ index 9b5ff75..f06239c 100644
  local function think(hero)
  	if not Entity.IsAlive(hero) then
  		set_task("dead")
-@@ -18295,6 +19096,18 @@ local function selfplay_on_update_body()
+@@ -18295,6 +19098,18 @@ local function selfplay_on_update_body()
  	end
  	if ext.check_auto_leave(hero, t) then return end
  	read_hud()
@@ -1185,7 +1196,7 @@ index 9b5ff75..f06239c 100644
  	survey_optional(hero)
  	if Entity.IsAlive(hero) then spot.scan(hero, t) else spot.active, spot.aim, spot.best = false, nil, nil end
  	if ext.enabled() then ext.tick(hero, t) end
-@@ -18389,6 +19202,7 @@ local function selfplay_on_update_body()
+@@ -18389,6 +19204,7 @@ local function selfplay_on_update_body()
  		run.next_ground = t + 0.3
  		mark_ground(hero)
  	end
@@ -1193,7 +1204,7 @@ index 9b5ff75..f06239c 100644
  	think(hero)
  	-- Keep auto-leave countdown visible in the status bar while still ticking safely
  	if ext.leave_countdown_at then
-@@ -18539,6 +19353,7 @@ end
+@@ -18539,6 +19355,7 @@ end
  
  function selfplay.OnGameEnd()
  	run.on, run.armed = false, false
@@ -1201,7 +1212,7 @@ index 9b5ff75..f06239c 100644
  	run.arrow, run.hints, run.dialog, run.talked, run.visits, run.talk_retries, run.talk_watch, run.airlock = nil, {}, nil, {}, {}, {}, nil, nil
  	run.shop_finishes, run.shop_closed, run.talk_direct_until, run.walk_direct = {}, nil, nil, nil
  	run.airlock_at, run.last_dialog_end, run.backstage_since, run.plate_direct_until = nil, nil, nil, nil
-@@ -18547,6 +19362,10 @@ function selfplay.OnGameEnd()
+@@ -18547,6 +19364,10 @@ function selfplay.OnGameEnd()
  	run.old_npc_pts, run.old_al_pts, run.bad_airlock_npcs, run.cur_airlock_seen = {}, {}, {}, {npcs = {}, als = {}}
  	run.nav_cache, run.nav_cache_n, run.path_ok_cache, run.ent_cache, run.walk_detour = nil, 0, nil, nil, nil
  	run.had_boss_obj, run.had_survive_obj, run.boss_killed, run.backstage_event = false, false, false, false
@@ -1212,7 +1223,7 @@ index 9b5ff75..f06239c 100644
  	run.escort_vip, run.escort_since, run.escort_rocks, run.escort_watch, run.escort_roam = nil, nil, nil, nil, nil
  	run.approach_watch, run.explore_pt, run.explore_next, run.last_al_pos, run.next_al_track = nil, nil, nil, nil, nil
  	run.barrier_cache, run.barrier_locked, run.barrier_tgt, run.in_vestibule, run.exit_commit_until, run.cap_peel_until = nil, nil, nil, nil, nil, nil
-@@ -18770,6 +19589,7 @@ local ORDER = {
+@@ -18770,6 +19591,7 @@ local ORDER = {
  	"void_spirit", "muerta", "keeper_of_the_light", "spirit_breaker", "techies", "marci", "kez",
  	"dazzle", "oracle", "arc_warden", "invoker",
  }
@@ -1220,7 +1231,7 @@ index 9b5ff75..f06239c 100644
  --#endregion
  
  local GS = (Enum and Enum.GameState) or {}
-@@ -18875,12 +19695,13 @@ local function hero_order()
+@@ -18875,12 +19697,13 @@ local function hero_order()
  			for _, name in ipairs(enabled) do
  				if HEROES[name] then out[#out + 1] = name end
  			end
@@ -1238,7 +1249,7 @@ index 9b5ff75..f06239c 100644
  		end
  	end
  	return out
-@@ -19627,16 +20448,23 @@ local sniper = {}
+@@ -19627,16 +20450,23 @@ local sniper = {}
  
  local PAGES = __require("assets.dc_menu")
  local shared = __require("assets.dc_shared")
@@ -1262,7 +1273,7 @@ index 9b5ff75..f06239c 100644
  	},
  }
  
-@@ -19652,11 +20480,27 @@ local ui = {}
+@@ -19652,11 +20482,27 @@ local ui = {}
  ui.enable = menu:Find("Assassinate Captains") or menu:Switch("Assassinate Captains", true, "\u{f05b}")
  ui.enable:ForceLocalization(S.enable)
  ui.enable:ToolTip(S.enable_tip)
@@ -1290,7 +1301,7 @@ index 9b5ff75..f06239c 100644
  
  -- captains count as heroes for the game; bosses do too, so they're left out by name
  ---@return boolean captain
-@@ -19687,6 +20531,7 @@ function sniper.OnUpdate()
+@@ -19687,6 +20533,7 @@ function sniper.OnUpdate()
  	next_check = t + 0.1
  	local hero = Heroes.GetLocal()
  	if not hero or NPC.GetUnitName(hero) ~= "npc_dota_hero_sniper" or not Entity.IsAlive(hero) then return end
@@ -1298,7 +1309,7 @@ index 9b5ff75..f06239c 100644
  	if GameRules.GetGameTime() < (shared.dodge_until or 0) then return end
  	if NPC.IsStunned(hero) or NPC.IsSilenced(hero) or NPC.IsChannellingAbility(hero) then return end
  	local ability = NPC.GetAbility(hero, "sniper_assassinate_dc")
-@@ -21405,6 +22250,9 @@ end
+@@ -21405,6 +22252,9 @@ end
  
  --#region Panels
  local cached = {}
@@ -1308,7 +1319,7 @@ index 9b5ff75..f06239c 100644
  local function find(id, prefer_custom)
  	local panel = cached[id]
  	if panel then
-@@ -21436,6 +22284,7 @@ local function find(id, prefer_custom)
+@@ -21436,6 +22286,7 @@ local function find(id, prefer_custom)
  	return cached[id]
  end
  
@@ -1316,7 +1327,7 @@ index 9b5ff75..f06239c 100644
  local function each_child(panel, fn, depth)
  	if not panel then return end
  	depth = depth or 0
-@@ -21449,6 +22298,7 @@ local function each_child(panel, fn, depth)
+@@ -21449,6 +22300,7 @@ local function each_child(panel, fn, depth)
  		if ok_c and child then
  			local ok_cv, cvalid = pcall(B._pvalid, child)
  			if ok_cv and cvalid then
@@ -1324,7 +1335,7 @@ index 9b5ff75..f06239c 100644
  				local ok_f, res = pcall(fn, child)
  				if ok_f and res ~= false then each_child(child, fn, depth + 1) end
  			end
-@@ -22150,24 +23000,36 @@ local function read_craftable_specials(specials, counts)
+@@ -22150,24 +23002,36 @@ local function read_craftable_specials(specials, counts)
  		end
  	end
  
@@ -1377,7 +1388,7 @@ index 9b5ff75..f06239c 100644
  		each_child(shop_root, function(p)
  			if craft_lbl or not p:IsVisible() then return false end
  			local pid = p:GetID() or ""
-@@ -22193,6 +23055,7 @@ local function read_craftable_specials(specials, counts)
+@@ -22193,6 +23057,7 @@ local function read_craftable_specials(specials, counts)
  			craft_box = craft_lbl:GetParent()
  		end
  	end
@@ -1385,7 +1396,7 @@ index 9b5ff75..f06239c 100644
  
  	if craft_box then
  		-- Scale max button dimensions with shop_root width so 1440p and 4K displays are never clipped!
-@@ -24329,6 +25192,7 @@ local function recover_dialog()
+@@ -24329,6 +25194,7 @@ local function recover_dialog()
  		if not shop_vis and t_now - (dialog.opened or 0) > 0.35 then
  			dialog = nil
  			shop.offers, shop.specials, shop.picked = {}, {scrolls = {}, offers = {}}, {}
@@ -1393,7 +1404,7 @@ index 9b5ff75..f06239c 100644
  		end
  		return
  	end
-@@ -28597,17 +29461,44 @@ local function in_mode()
+@@ -28597,17 +29463,44 @@ local function in_mode()
  	return Engine.IsInGame() and Engine.GetLevelNameShort() == "camp"
  end
  
@@ -1440,7 +1451,7 @@ index 9b5ff75..f06239c 100644
  end
  
  function build.OnUpdate()
-@@ -28659,6 +29550,7 @@ end
+@@ -28659,6 +29552,7 @@ end
  
  function build.OnGameEnd()
  	dialog, shop.offers, shop.picked, shop.save_target, shop.state, shop.view = nil, {}, nil, nil, nil, nil

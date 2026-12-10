@@ -1,5 +1,5 @@
 diff --git a/dark_carnival.lua b/dark_carnival.lua
-index 9b5ff75..fbe8291 100644
+index 9b5ff75..5ae7408 100644
 --- a/dark_carnival.lua
 +++ b/dark_carnival.lua
 @@ -2158,6 +2158,10 @@ local function disabled(npc)
@@ -448,7 +448,7 @@ index 9b5ff75..fbe8291 100644
  		walk_to(goal_final or goal, false)
  		return true
  	end
-@@ -17258,16 +17488,209 @@ local function airlock_step(hero)
+@@ -17258,16 +17488,213 @@ local function airlock_step(hero)
  	run.chest_watch = nil
  	run.talk_watch = nil
  	run.approach_watch = nil
@@ -593,7 +593,11 @@ index 9b5ff75..fbe8291 100644
 +		end
 +	end
 +	mem.t = t
-+	return active, radius
++	local ready = false
++	if ult and Ability.GetLevel(ult) > 0 then
++		ready = (Ability.GetCooldown(ult) or 0) <= 0.05 and not active
++	end
++	return active, radius, ready
 +end
 +
  local function stage_step(hero)
@@ -659,7 +663,7 @@ index 9b5ff75..fbe8291 100644
  	-- Never interrupt an active outpost/objective channel (unless spotlight forces moving, the door is open,
  	-- a washout crowd is closing in, or we're critically hurt — then the channel is over, run!)
  	local ch_foes = ui.fight:Get() and fight.enemies(hero, pos, 520) or {}
-@@ -17293,7 +17716,12 @@ local function stage_step(hero)
+@@ -17293,7 +17720,12 @@ local function stage_step(hero)
  	local bonus_done_early = run.brawl_done or side.brawl_done or side.mbox_done or side.cannon_done or side.globe_done or side.uni_done or side.rope_done
  	if ui.objectives:Get() and wants("StandOnPressurePlate") and not backstage_open() and not bonus_done_early then
  		local near_e = ui.fight:Get() and fight.enemies(hero, pos, 600) or {}
@@ -673,7 +677,7 @@ index 9b5ff75..fbe8291 100644
  			if sready.holdout_plate_step(hero) then return true end
  			if stand_on_plate(hero) then return true end
  			local _, rp_st, tc_st = plates.ally_info(hero)
-@@ -17348,12 +17776,25 @@ local function stage_step(hero)
+@@ -17348,19 +17780,39 @@ local function stage_step(hero)
  	end
  	local _, roshan_pos, roshan_dist = plates.find_roshan(hero)
  	local roshan_live = roshan_pos ~= nil
@@ -697,10 +701,25 @@ index 9b5ff75..fbe8291 100644
  	if want_exit and exit_goal then
  		local t_now = now()
 +		run.gate_hold_until, run.gate_exit_goal = t_now + 2.5, exit_goal
++		-- Occupied the hold spot with enemies around: no loot runs at all. The door is where
++		-- every monster piles up, so stepping out for a coin is what gets the hero killed.
++		local hold_pt0 = hold_spot(exit_goal)
++		local near_foes = #fight.enemies(hero, pos, 1800)
++		local close_foes = #fight.enemies(hero, pos, 700)
++		local hold_guard = (not run.gate_leave) and hp_frac(hero) > 0.30 and not roshan_live
++			and (hold_pt0 - pos):Length2D() <= 260 and (near_foes >= 3 or close_foes > 0)
  		-- Post-kill boss coin sweep (controlled by UI toggle "Loot Boss Coins"):
  		-- grab dropped boss coins / bonus lives / affixes within 2200u right after boss death (up to 9.5s cap)
  		-- before rushing into the backstage exit! NEVER stop for coins if R'shan is alive!
-@@ -17379,6 +17820,89 @@ local function stage_step(hero)
+ 		local boss_just_died = (not roshan_live) and (run.boss_killed or run.objectives.DefeatBoss == true)
+ 			and (ui.boss_coins and ui.boss_coins:Get())
+ 		if boss_just_died and not run.boss_killed_at then run.boss_killed_at = t_now end
+-		if boss_just_died and (t_now - (run.boss_killed_at or t_now)) < 9.5 and hp_frac(hero) > 0.25 then
++		if boss_just_died and not hold_guard and (t_now - (run.boss_killed_at or t_now)) < 9.5 and hp_frac(hero) > 0.25 then
+ 			local b_coin, b_info = nearest_pickup(hero, 2200, {fast = true, coins_only = true, safe_only = true, include_physical = true})
+ 			-- A coin sitting safely inside the Puppet King's ring is fair game; nothing else is worth it while spotlighting
+ 			local in_spot_ok = (not spot.active) or (b_info and spot.point_inside(b_info.pos.x, b_info.pos.y, 44))
+@@ -17379,6 +17831,120 @@ local function stage_step(hero)
  				return true
  			end
  		end
@@ -770,6 +789,37 @@ index 9b5ff75..fbe8291 100644
 +		if not run.gate_leave and not run.in_vestibule then
 +			run.gate_hold_since = run.gate_hold_since or t_now
 +			local hold_pt = hold_spot(exit_goal)
++			local at_hold = (hold_pt - pos):Length2D() <= 200
++			if at_hold and #guard_units > 0 then
++				-- Position occupied and enemies around: do not move at all. Attack only what is
++				-- already within reach; monsters will come to the door on their own.
++				if ui.fight:Get() then
++					local reach = (NPC.GetAttackRange(hero) or 600) + 220
++					local in_range = fight.enemies(hero, pos, reach)
++					local target
++					for _, e in ipairs(in_range) do
++						if run.focus and e.npc == run.focus then target = e break end
++					end
++					if not target then
++						local bd
++						for _, e in ipairs(in_range) do
++							local d = fight.dist(pos.x, pos.y, e.x, e.y)
++							if not bd or d < bd then target, bd = e, d end
++						end
++					end
++					if target then
++						if run.gate_attack_target ~= target.npc or not NPC.IsAttacking(hero) then
++							order(ORDER.DOTA_UNIT_ORDER_ATTACK_TARGET, target.npc)
++							run.gate_attack_target = target.npc
++						end
++					else
++						run.gate_attack_target = nil
++					end
++				end
++				sustain(hero)
++				set_task("backstage", "guard")
++				return true
++			end
 +			if ui.fight:Get() and #guard_units > 0 then
 +				local reachable = spot.filter_reachable(pos, guard_units, t_now)
 +				local list = (#reachable > 0) and reachable or guard_units
@@ -790,7 +840,7 @@ index 9b5ff75..fbe8291 100644
  		if not run.backstage_since then
  			-- Gate JUST opened: purge stale closed-curtain nav cache & drop any old kite heading immediately!
  			run.backstage_since = t_now
-@@ -17619,6 +18143,9 @@ local function stage_step(hero)
+@@ -17619,6 +18185,9 @@ local function stage_step(hero)
  		run.backstage_since = nil
  		run.rush_commit_until, run.rush_blk_at = nil, nil
  		run.in_vestibule, run.barrier_locked, run.door_hyst = nil, nil, nil
@@ -800,7 +850,7 @@ index 9b5ff75..fbe8291 100644
  	end
  	-- Adaptive exit positioning on Survive stages (auto balance, no user setting):
  	-- On easy/safe rooms (healthy HP, manageable crowd), fight actively across the ENTIRE arena for 3★ Cogs & gold
-@@ -17649,8 +18176,10 @@ local function stage_step(hero)
+@@ -17649,8 +18218,10 @@ local function stage_step(hero)
  			local lim_s = engage_limit(hero, hp_now)
  			local overwhelmed = (hp_now < 0.72 and cw > lim_s * 1.45) or (cw > lim_s * 2.25)
  			local in_danger = hp_now < 0.44 or overwhelmed
@@ -813,7 +863,7 @@ index 9b5ff75..fbe8291 100644
  			local flood_raw = left < travel + buf
  			local t_fl = now()
  			-- 1.8s hysteresis stops fight <-> to_exit flip-flopping every 0.3s when crowd oscillates near the threshold
-@@ -17662,24 +18191,23 @@ local function stage_step(hero)
+@@ -17662,24 +18233,23 @@ local function stage_step(hero)
  			local flood = flood_raw or (run.exit_commit_until ~= nil and left < travel + buf + 2.5)
  			if ui.optional:Get() and carrying_crystal(hero) and optional_safe(hero) and optional_step(hero) then return true end
  			if not flood and ui.optional:Get() and optional_safe(hero) and optional_step(hero) then return true end
@@ -848,17 +898,36 @@ index 9b5ff75..fbe8291 100644
  			if fighting then run.progress = nil end
  			if corridor and fighting and eff_d > leash then corridor_goal = hold end
  			local stuck, closest, slow = false, nil, 0
-@@ -17765,6 +18293,26 @@ local function stage_step(hero)
+@@ -17745,8 +18315,17 @@ local function stage_step(hero)
+ 	end
+ 	local is_boss_stage = (not open and not run.boss_killed)
+ 		and (wants("DefeatBoss") or run.had_boss_obj or spot.boss ~= nil or live_boss ~= nil or is_boss_enc)
++	-- While holding the exit with enemies around, never run out for a healing cube: the door area
++	-- is where the whole crowd is. Only pick up when the position is not under threat.
++	local exit_hold_danger = false
++	if backstage_open() then
++		local door0 = run.arrow or exit_spot(hero, true)
++		if door0 and (door0 - pos):Length2D() <= 900 and #fight.enemies(hero, pos, 1800) > 0 then
++			exit_hold_danger = true
++		end
++	end
+ 	-- Urgent low-HP healing cube / orb grab on boss stages (even when Loot Boss Coins is off!)
+-	if is_boss_stage then
++	if is_boss_stage and not exit_hold_danger then
+ 		local hp_low = hp_frac(hero)
+ 		if hp_low < 0.46 then
+ 			local hdrop, hinfo = nearest_pickup(hero, 2400, {fast = true, safe_only = true, heal_priority = true, heal_only = true, hp_thresh = 0.62, include_physical = true})
+@@ -17765,6 +18344,26 @@ local function stage_step(hero)
  	end
  	-- Mid-fight boss coin pickup DISABLED (bug: robbed boss DPS, got the hero killed).
  	-- Coins don't despawn — the post-kill sweep above collects them.
-+	local legion = (not open and not is_brawl) and allied_legion(hero, 1600) or nil
++	local legion = (not open and not is_brawl) and allied_legion(hero, 2400) or nil
 +	local legion_pos = legion and Entity.GetAbsOrigin(legion) or nil
 +	local left_now = phase_left()
 +	local exit_priority = open or run.exit_commit_until ~= nil or (left_now ~= nil and left_now <= 12)
-+	local legion_ult, legion_ult_r = false, 700
++	local legion_ult, legion_ult_r, legion_ready = false, 700, false
 +	if legion and not exit_priority then
-+		legion_ult, legion_ult_r = legion_ult_state(legion, now())
++		legion_ult, legion_ult_r, legion_ready = legion_ult_state(legion, now())
 +	end
 +	if legion_ult and legion_pos then
 +		local ld = (legion_pos - pos):Length2D()
@@ -875,13 +944,13 @@ index 9b5ff75..fbe8291 100644
  	if ui.fight:Get() then
  		-- Boss & Brawl arenas are wide spaces: engage up to 3400u directly before dropping to map-wide hunt!
  		local raw_units = fight.enemies(hero, pos, (is_boss_stage or is_brawl) and 3400 or 1400)
-@@ -17778,12 +18326,24 @@ local function stage_step(hero)
+@@ -17778,12 +18377,42 @@ local function stage_step(hero)
  				-- On killable boss stages, NEVER drift toward the exit — keep full aggression on the boss!
  				local eff_hold = (is_boss_stage and not run.survive_boss) and nil or hold
  				local eff_pull = (is_boss_stage and not run.survive_boss) and nil or anchor_pull
 +				if legion_pos and (not is_boss_stage or (legion_pos - pos):Length2D() <= 1000) then
 +					eff_hold = legion_pos
-+					eff_pull = legion_ult and 1.35 or math.max(eff_pull or 0, 0.95)
++					eff_pull = legion_ult and 1.6 or math.max(eff_pull or 0, 0.95)
 +				end
  				if combat_step(hero, units, nil, eff_pull, eff_hold) then return true end
  			end
@@ -889,9 +958,27 @@ index 9b5ff75..fbe8291 100644
  			run.combat_since = nil
  		end
  	end
-+	if legion_pos and not exit_priority and not open and not is_brawl and #fight.enemies(hero, pos, 900) == 0 then
-+		local keep_r = legion_ult and math.max(120, legion_ult_r - 100) or 650
-+		if (legion_pos - pos):Length2D() > keep_r then
++	if legion_pos and not exit_priority and not open and not is_brawl then
++		local ld = (legion_pos - pos):Length2D()
++		if legion_ult then
++			-- Inside an active Gladiators Unite: stay in the zone until it ends, even with
++			-- nothing to attack. No loot runs, no wandering.
++			if ld > math.max(120, legion_ult_r - 120) then
++				set_task("fight", "legion zone")
++				walk_to(legion_pos, false)
++				return true
++			end
++			sustain(hero)
++			set_task("fight", "legion zone")
++			return true
++		elseif legion_ready then
++			-- Her ult is ready (not on cooldown): stay close so we are inside when she casts.
++			if ld > 500 then
++				set_task("hunt", "legion ready")
++				walk_to(legion_pos, false)
++				return true
++			end
++		elseif #fight.enemies(hero, pos, 900) == 0 and ld > 650 then
 +			set_task("hunt")
 +			walk_to(legion_pos)
 +			return true
@@ -900,7 +987,7 @@ index 9b5ff75..fbe8291 100644
  	-- Quiet room button/plate pickup: includes penultimate / pre-boss 4-button rooms when no enemies have spawned yet!
  	-- NEVER run pre-round start-button fallback after any minigame has already finished or while Big Top Brawl is active!
  	local quiet_no_enemies = #fight.enemies(hero, pos, 3200) == 0
-@@ -18217,6 +18777,87 @@ local function pick_revive(hero)
+@@ -18217,6 +18846,87 @@ local function pick_revive(hero)
  		tag_name, best.x, best.y, (best - fell):Length2D(), dex, best_c))
  end
  
@@ -988,7 +1075,7 @@ index 9b5ff75..fbe8291 100644
  local function think(hero)
  	if not Entity.IsAlive(hero) then
  		set_task("dead")
-@@ -18295,6 +18936,18 @@ local function selfplay_on_update_body()
+@@ -18295,6 +19005,18 @@ local function selfplay_on_update_body()
  	end
  	if ext.check_auto_leave(hero, t) then return end
  	read_hud()
@@ -1007,7 +1094,7 @@ index 9b5ff75..fbe8291 100644
  	survey_optional(hero)
  	if Entity.IsAlive(hero) then spot.scan(hero, t) else spot.active, spot.aim, spot.best = false, nil, nil end
  	if ext.enabled() then ext.tick(hero, t) end
-@@ -18389,6 +19042,7 @@ local function selfplay_on_update_body()
+@@ -18389,6 +19111,7 @@ local function selfplay_on_update_body()
  		run.next_ground = t + 0.3
  		mark_ground(hero)
  	end
@@ -1015,7 +1102,7 @@ index 9b5ff75..fbe8291 100644
  	think(hero)
  	-- Keep auto-leave countdown visible in the status bar while still ticking safely
  	if ext.leave_countdown_at then
-@@ -18539,6 +19193,7 @@ end
+@@ -18539,6 +19262,7 @@ end
  
  function selfplay.OnGameEnd()
  	run.on, run.armed = false, false
@@ -1023,7 +1110,7 @@ index 9b5ff75..fbe8291 100644
  	run.arrow, run.hints, run.dialog, run.talked, run.visits, run.talk_retries, run.talk_watch, run.airlock = nil, {}, nil, {}, {}, {}, nil, nil
  	run.shop_finishes, run.shop_closed, run.talk_direct_until, run.walk_direct = {}, nil, nil, nil
  	run.airlock_at, run.last_dialog_end, run.backstage_since, run.plate_direct_until = nil, nil, nil, nil
-@@ -18547,6 +19202,10 @@ function selfplay.OnGameEnd()
+@@ -18547,6 +19271,10 @@ function selfplay.OnGameEnd()
  	run.old_npc_pts, run.old_al_pts, run.bad_airlock_npcs, run.cur_airlock_seen = {}, {}, {}, {npcs = {}, als = {}}
  	run.nav_cache, run.nav_cache_n, run.path_ok_cache, run.ent_cache, run.walk_detour = nil, 0, nil, nil, nil
  	run.had_boss_obj, run.had_survive_obj, run.boss_killed, run.backstage_event = false, false, false, false
@@ -1034,7 +1121,7 @@ index 9b5ff75..fbe8291 100644
  	run.escort_vip, run.escort_since, run.escort_rocks, run.escort_watch, run.escort_roam = nil, nil, nil, nil, nil
  	run.approach_watch, run.explore_pt, run.explore_next, run.last_al_pos, run.next_al_track = nil, nil, nil, nil, nil
  	run.barrier_cache, run.barrier_locked, run.barrier_tgt, run.in_vestibule, run.exit_commit_until, run.cap_peel_until = nil, nil, nil, nil, nil, nil
-@@ -18770,6 +19429,7 @@ local ORDER = {
+@@ -18770,6 +19498,7 @@ local ORDER = {
  	"void_spirit", "muerta", "keeper_of_the_light", "spirit_breaker", "techies", "marci", "kez",
  	"dazzle", "oracle", "arc_warden", "invoker",
  }
@@ -1042,7 +1129,7 @@ index 9b5ff75..fbe8291 100644
  --#endregion
  
  local GS = (Enum and Enum.GameState) or {}
-@@ -18875,12 +19535,13 @@ local function hero_order()
+@@ -18875,12 +19604,13 @@ local function hero_order()
  			for _, name in ipairs(enabled) do
  				if HEROES[name] then out[#out + 1] = name end
  			end
@@ -1060,7 +1147,7 @@ index 9b5ff75..fbe8291 100644
  		end
  	end
  	return out
-@@ -19627,16 +20288,23 @@ local sniper = {}
+@@ -19627,16 +20357,23 @@ local sniper = {}
  
  local PAGES = __require("assets.dc_menu")
  local shared = __require("assets.dc_shared")
@@ -1084,7 +1171,7 @@ index 9b5ff75..fbe8291 100644
  	},
  }
  
-@@ -19652,11 +20320,27 @@ local ui = {}
+@@ -19652,11 +20389,27 @@ local ui = {}
  ui.enable = menu:Find("Assassinate Captains") or menu:Switch("Assassinate Captains", true, "\u{f05b}")
  ui.enable:ForceLocalization(S.enable)
  ui.enable:ToolTip(S.enable_tip)
@@ -1112,7 +1199,7 @@ index 9b5ff75..fbe8291 100644
  
  -- captains count as heroes for the game; bosses do too, so they're left out by name
  ---@return boolean captain
-@@ -19687,6 +20371,7 @@ function sniper.OnUpdate()
+@@ -19687,6 +20440,7 @@ function sniper.OnUpdate()
  	next_check = t + 0.1
  	local hero = Heroes.GetLocal()
  	if not hero or NPC.GetUnitName(hero) ~= "npc_dota_hero_sniper" or not Entity.IsAlive(hero) then return end
@@ -1120,7 +1207,7 @@ index 9b5ff75..fbe8291 100644
  	if GameRules.GetGameTime() < (shared.dodge_until or 0) then return end
  	if NPC.IsStunned(hero) or NPC.IsSilenced(hero) or NPC.IsChannellingAbility(hero) then return end
  	local ability = NPC.GetAbility(hero, "sniper_assassinate_dc")
-@@ -21405,6 +22090,9 @@ end
+@@ -21405,6 +22159,9 @@ end
  
  --#region Panels
  local cached = {}
@@ -1130,7 +1217,7 @@ index 9b5ff75..fbe8291 100644
  local function find(id, prefer_custom)
  	local panel = cached[id]
  	if panel then
-@@ -21436,6 +22124,7 @@ local function find(id, prefer_custom)
+@@ -21436,6 +22193,7 @@ local function find(id, prefer_custom)
  	return cached[id]
  end
  
@@ -1138,7 +1225,7 @@ index 9b5ff75..fbe8291 100644
  local function each_child(panel, fn, depth)
  	if not panel then return end
  	depth = depth or 0
-@@ -21449,6 +22138,7 @@ local function each_child(panel, fn, depth)
+@@ -21449,6 +22207,7 @@ local function each_child(panel, fn, depth)
  		if ok_c and child then
  			local ok_cv, cvalid = pcall(B._pvalid, child)
  			if ok_cv and cvalid then
@@ -1146,7 +1233,7 @@ index 9b5ff75..fbe8291 100644
  				local ok_f, res = pcall(fn, child)
  				if ok_f and res ~= false then each_child(child, fn, depth + 1) end
  			end
-@@ -22150,24 +22840,36 @@ local function read_craftable_specials(specials, counts)
+@@ -22150,24 +22909,36 @@ local function read_craftable_specials(specials, counts)
  		end
  	end
  
@@ -1199,7 +1286,7 @@ index 9b5ff75..fbe8291 100644
  		each_child(shop_root, function(p)
  			if craft_lbl or not p:IsVisible() then return false end
  			local pid = p:GetID() or ""
-@@ -22193,6 +22895,7 @@ local function read_craftable_specials(specials, counts)
+@@ -22193,6 +22964,7 @@ local function read_craftable_specials(specials, counts)
  			craft_box = craft_lbl:GetParent()
  		end
  	end
@@ -1207,7 +1294,7 @@ index 9b5ff75..fbe8291 100644
  
  	if craft_box then
  		-- Scale max button dimensions with shop_root width so 1440p and 4K displays are never clipped!
-@@ -24329,6 +25032,7 @@ local function recover_dialog()
+@@ -24329,6 +25101,7 @@ local function recover_dialog()
  		if not shop_vis and t_now - (dialog.opened or 0) > 0.35 then
  			dialog = nil
  			shop.offers, shop.specials, shop.picked = {}, {scrolls = {}, offers = {}}, {}
@@ -1215,7 +1302,7 @@ index 9b5ff75..fbe8291 100644
  		end
  		return
  	end
-@@ -28597,17 +29301,44 @@ local function in_mode()
+@@ -28597,17 +29370,44 @@ local function in_mode()
  	return Engine.IsInGame() and Engine.GetLevelNameShort() == "camp"
  end
  
@@ -1262,7 +1349,7 @@ index 9b5ff75..fbe8291 100644
  end
  
  function build.OnUpdate()
-@@ -28659,6 +29390,7 @@ end
+@@ -28659,6 +29459,7 @@ end
  
  function build.OnGameEnd()
  	dialog, shop.offers, shop.picked, shop.save_target, shop.state, shop.view = nil, {}, nil, nil, nil, nil

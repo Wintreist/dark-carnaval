@@ -18037,12 +18037,9 @@ function sready.mount_allies(hero, opts)
 		local p = Entity.GetAbsOrigin(u)
 		if not p then return end
 		local mounted = sready.has_ready_mod(u, opts)
-		if not mounted and opts and opts.unicycle then
-			local um = side.all_mods_str(u)
-			if um:find("unicycle", 1, true) or um:find("motorcycle", 1, true)
-				or um:find("motorbike", 1, true) or um:find("vehicle", 1, true) then
-				mounted = true
-			end
+		if not mounted and opts and opts.unicycle
+			and side.unicycle_mounted and side.unicycle_mounted(u) then
+			mounted = true
 		end
 		out[#out + 1] = {unit = u, pos = p, idx = idx, mounted = mounted}
 	end
@@ -19423,6 +19420,47 @@ function selfplay.OnLinearProjectileDestroy(data)
 	end
 end
 
+-- Souvenir/affix/relic modifiers must never look like a minigame mount. The Unicycle
+-- souvenir in particular carries "unicycle" in its modifier name; only a real race
+-- ability or a non-gear mount modifier means we are actually riding.
+local function side_gear_modifier(mn)
+	return mn:find("relic", 1, true) or mn:find("souvenir", 1, true) or mn:find("affix", 1, true)
+		or mn:find("item_dark_carnival", 1, true) or mn:find("item_dc_", 1, true)
+end
+
+function side.unicycle_mounted(unit)
+	if not unit then return false end
+	if side.find_ability_matching
+		and side.find_ability_matching(unit, {"unicycle_race", "motorcycle_race", "bike_boost"}) then
+		return true
+	end
+	-- Mount modifiers only count inside a bonus/sideshow/minigame room. This additionally
+	-- neuters the Unicycle souvenir when it is activated in a normal combat wave.
+	local enc = (run.encounter or ""):lower()
+	if not (enc:find("unicycle", 1, true) or enc:find("motorcycle", 1, true) or enc:find("motorbike", 1, true)
+		or enc:find("bike", 1, true) or enc:find("race", 1, true) or enc:find("derby", 1, true)
+		or enc:find("^bonus_") or enc:find("^sideshow_") or enc:find("^minigame_")) then
+		return false
+	end
+	for _, m in ipairs(NPC.GetModifiers(unit) or {}) do
+		local mn = (Modifier.GetName(m) or ""):lower()
+		if mn ~= "" and not side_gear_modifier(mn)
+			and not mn:find("cooldown", 1, true) and not mn:find("ready", 1, true)
+			and not mn:find("ambient", 1, true) and not mn:find("watcher", 1, true)
+			and not mn:find("reward", 1, true) and not mn:find("complete", 1, true)
+			and not mn:find("finished", 1, true) then
+			if mn:find("unicycle", 1, true) or mn:find("motorcycle", 1, true)
+				or mn:find("motorbike", 1, true) or mn:find("chopper", 1, true)
+				or mn:find("scooter", 1, true) or mn:find("trike", 1, true)
+				or mn:find("kart", 1, true) or mn:find("vehicle", 1, true)
+				or mn:find("derby", 1, true) then
+				return true
+			end
+		end
+	end
+	return false
+end
+
 -- Active sideshow auto-detector: catches Act 2 minigames even if the HUD class name omits `bonus_`
 -- (e.g. `sideshow_*`, `minigame_*`, or delayed HUD class update right after teleport).
 function side.detect_kind(hero)
@@ -19453,17 +19491,14 @@ function side.detect_kind(hero)
 	if NPC.GetAbility(hero, "dark_carnival_rolling_globe_mad_dash") then
 		return "globe"
 	end
-	if NPC.GetAbility(hero, "unicycle_race_speed_boost") or NPC.GetAbility(hero, "unicycle_race_slow_down")
-		or NPC.GetAbility(hero, "unicycle_race_bananas") or NPC.GetAbility(hero, "unicycle_race_summon_unicycle")
-		or side.find_ability_matching(hero, {"unicycle_race", "motorcycle_race", "bike_boost"}) then
+	-- Real race abilities or a non-gear mount modifier only. The Unicycle souvenir's
+	-- relic modifier contains "unicycle" and must never fake a minigame here.
+	if side.unicycle_mounted(hero) then
 		return "unicycle"
 	end
 	local hmods = side.all_mods_str(hero)
 	if hmods:find("tight_rope", 1, true) then return "rope" end
 	if hmods:find("rolling_globe", 1, true) or hmods:find("globetrot", 1, true) then return "globe" end
-	if hmods:find("unicycle", 1, true) or hmods:find("motorcycle", 1, true) or hmods:find("motorbike", 1, true) then
-		return "unicycle"
-	end
 	if enc:find("^bonus_") or enc:find("^sideshow_") or enc:find("^minigame_") then
 		return "other"
 	end
@@ -19882,35 +19917,9 @@ local function sideshow_step(hero, forced_kind)
 		-- Umbrella auto-plays the race itself: the bot handles ONLY entry (mounting a free vehicle directly),
 		-- yields completely while riding, and exits once backstage opens (even if still mounted & stationary)!
 		local pos = Entity.GetAbsOrigin(hero)
-		local function active_uni_ab(ab_name)
-			local ab = NPC.GetAbility(hero, ab_name)
-			if ab and not Ability.IsHidden(ab) and Ability.IsActivated(ab) then return ab end
-			return nil
-		end
-		local riding = (active_uni_ab("unicycle_race_speed_boost") ~= nil)
-			or (active_uni_ab("unicycle_race_slow_down") ~= nil)
-			or (active_uni_ab("unicycle_race_bananas") ~= nil)
-			or (active_uni_ab("unicycle_race_summon_unicycle") ~= nil)
-			or (side.find_ability_matching(hero, {"unicycle_race_speed", "unicycle_race_slow", "unicycle_jump", "motorcycle_boost", "race_boost", "race_jump"}) ~= nil)
-		if not riding then
-			for _, m in ipairs(NPC.GetModifiers(hero) or {}) do
-				local mn = (Modifier.GetName(m) or ""):lower()
-				if mn ~= "" and not mn:find("cooldown", 1, true) and not mn:find("ready", 1, true)
-					and not mn:find("souvenir", 1, true) and not mn:find("affix", 1, true)
-					and not mn:find("relic", 1, true) and not mn:find("ambient", 1, true)
-					and not mn:find("watcher", 1, true) and not mn:find("reward", 1, true)
-					and not mn:find("complete", 1, true) and not mn:find("finished", 1, true) then
-					if mn:find("unicycle", 1, true) or mn:find("motorcycle", 1, true)
-						or mn:find("motorbike", 1, true) or mn:find("chopper", 1, true)
-						or mn:find("scooter", 1, true) or mn:find("trike", 1, true)
-						or mn:find("kart", 1, true) or mn:find("vehicle", 1, true)
-						or mn:find("derby", 1, true) then
-						riding = true
-						break
-					end
-				end
-			end
-		end
+		-- The Unicycle souvenir's relic modifier also contains "unicycle"; only a real
+		-- race ability / non-gear mount modifier counts as riding.
+		local riding = side.unicycle_mounted(hero)
 		-- 1) Round is OVER (not riding): sweep nearby coins/drops first, then hand straight back to stage_step!
 		if backstage_open() and not riding then
 			if sready.post_round_loot(hero, pos) then return true end

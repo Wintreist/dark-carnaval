@@ -8387,7 +8387,7 @@ local function read_hud()
 		run.stage_teleported = false
 		-- Ready buttons in the airlock were pressed: after the gate opens, run into the new
 		-- arena center instead of idling at the doorway (user report: stuck at the entrance).
-		run.plate_done_at, run.arena_walk_next, run.revive_center_until = now(), nil, nil
+		run.plate_done_at, run.arena_walk_next = now(), nil
 		run.backstage_open, run.backstage_event, run.ten_left, run.backstage_since, run.timed_stage = false, false, nil, nil, nil
 		run.had_boss_obj, run.had_survive_obj, run.boss_killed, run.boss_killed_at = false, false, false, nil
 		run.gate_hold_since, run.gate_leave, run.leave_team_since, run.leave_clear_since = nil, nil, nil, nil
@@ -8660,10 +8660,6 @@ local function on_event(name, data)
 		if not explicit_other and run.revive_cast then
 			run.revive_cast = "done"
 			run.revive_done_at = now()
-			-- Boss room: after paying for the exit revive, path straight back to the middle.
-			if run.objectives.DefeatBoss == false or (run.had_boss_obj and not run.boss_killed) then
-				run.revive_center_until = now() + 16
-			end
 		end
 	elseif name == "ui_notification" and data.notification_type == 1 then
 		run.ten_left = now()
@@ -21888,13 +21884,8 @@ local function stage_step(hero)
 	end
 	-- Never idle on the last pre-round pad / at the door after the button room: run into the
 	-- arena center (usually the pre-boss room, where the boss/objective appears a moment later).
-	-- A fresh revive in a boss room also returns to the middle instead of staying at the exit.
 	local center_until = (run.plate_done_at and run.plate_done_at <= now()
 		and now() - run.plate_done_at <= 45) and (run.plate_done_at + 45) or nil
-	if is_boss_stage and run.revive_center_until and now() < run.revive_center_until
-		and run.revive_center_until - now() <= 60 then
-		center_until = math.max(center_until or 0, run.revive_center_until)
-	end
 	if center_until and not exit_priority and not open and not is_brawl and not run.in_airlock
 		and not run.survive_boss and not wants("StandOnPressurePlate")
 		and #fight.enemies(hero, pos, 3200) == 0 then
@@ -21909,7 +21900,7 @@ local function stage_step(hero)
 			end
 			return true
 		end
-		run.plate_done_at, run.revive_center_until = nil, nil
+		run.plate_done_at = nil
 	end
 	if not exit_priority and not open and not is_brawl then
 		if arena_inside then
@@ -22360,9 +22351,12 @@ local function pick_revive(hero)
 
 	local fell = Entity.GetAbsOrigin(hero)
 	local goal, gate_open = revive_goal(hero)
-	-- Boss room: revive at the exit (safe), then return to the center to fight.
-	if wants("DefeatBoss") or run.had_boss_obj or (run.encounter or ""):lower():find("boss", 1, true) then
-		run.revive_center_until = t + 16
+	-- Boss room: revive in the ARENA CENTER, not next to the sealed gate.
+	local boss_mode = (wants("DefeatBoss") or spot.boss ~= nil) and not gate_open
+	local boss_mid = boss_mode and spot.arena_center(hero, fell) or nil
+	if boss_mid then
+		goal = boss_mid
+		log("revive: boss stage -> anchoring to arena center", string.format("%.0f,%.0f", boss_mid.x, boss_mid.y))
 	end
 	local step = (run.revive_step or 0) + 1
 	if step > 6 then step = 1 end

@@ -20618,23 +20618,60 @@ end
 local function stage_step(hero)
 	local pos = Entity.GetAbsOrigin(hero)
 	if not run.safe then run.safe = pos end
-	-- R'shan's grab one-shots anything within ~400. Never chase or walk into him: curve away,
-	-- preferring the open exit/objective. This runs before channel/plate/fight logic.
+	-- R'shan's grab one-shots anything within ~400, and he is often dormant while approaching.
+	-- Open exit: go THROUGH the door (never kite at the threshold). Arena: sprint straight away
+	-- from him until he is out of reach.
+	local gate_open_now = backstage_open()
 	local rs_npc, rs_pos, rs_dist = plates.find_roshan_any(hero)
-	if rs_npc and rs_dist <= 700 and not run.in_airlock then
-		local gate = backstage_open() and (run.arrow or exit_spot(hero, true))
-		local goal = gate or hint_spot(hero) or run.arrow or exit_spot(hero, true)
-		local esc = plates.roshan_escape_pt(pos, goal, rs_pos)
-		if not esc then
-			local dx, dy = pos.x - rs_pos.x, pos.y - rs_pos.y
-			local len = math.max(1, math.sqrt(dx * dx + dy * dy))
-			local away = Vector(pos.x + dx / len * 450, pos.y + dy / len * 450, pos.z)
-			if GridNav.IsTraversable(away) then esc = away end
+	if gate_open_now and rs_npc and rs_dist <= 1100 then
+		local door = run.arrow or exit_spot(hero, true) or hint_spot(hero)
+		if door then
+			-- Direction from the arena side through the arch: stage start -> door.
+			local base = run.safe or run.stage_start_pos or pos
+			local bx, by = door.x - base.x, door.y - base.y
+			local blen = math.sqrt(bx * bx + by * by)
+			if blen < 1 then bx, by, blen = 1, 0, 1 end
+			local dirx, diry = bx / blen, by / blen
+			local through
+			for _, d in ipairs({650, 450, 300}) do
+				local p = Vector(door.x + dirx * d, door.y + diry * d, door.z)
+				if GridNav.IsTraversable(p) then through = p break end
+			end
+			local proj = (pos.x - door.x) * dirx + (pos.y - door.y) * diry
+			local d_door = (door - pos):Length2D()
+			if d_door <= 180 then run.in_vestibule = true end
+			if through and proj < 380 and (through - pos):Length2D() > 60 then
+				sustain(hero)
+				set_task("backstage", "R'shan")
+				run.last_move = nil
+				move_to(plates.roshan_escape_pt(pos, through, rs_pos) or through, false)
+				return true
+			end
 		end
-		if esc and (esc - pos):Length2D() > 40 then
+	end
+	if rs_npc and rs_dist <= 900 and not gate_open_now and not run.backstage_since
+		and not run.in_vestibule then
+		local z = pos.z
+		local dx, dy = pos.x - rs_pos.x, pos.y - rs_pos.y
+		local base = math.atan(dy, dx)
+		local best, best_d
+		for _, radius in ipairs({600, 350}) do
+			for _, off in ipairs({0, 0.4, -0.4, 0.8, -0.8, 1.2, -1.2, 1.6, -1.6, 2.0, -2.0}) do
+				local a = base + off
+				local x, y = pos.x + math.cos(a) * radius, pos.y + math.sin(a) * radius
+				if GridNav.IsTraversable(Vector(x, y, z)) then
+					local d = math.sqrt((x - rs_pos.x) ^ 2 + (y - rs_pos.y) ^ 2)
+					if not best_d or d > best_d then best, best_d = Vector(x, y, z), d end
+				end
+			end
+			if best then break end
+		end
+		if best and (best - pos):Length2D() > 60 then
 			sustain(hero)
 			set_task("evade", "R'shan")
-			move_to(esc, false)
+			-- re-issue every tick: a stale move marker would make the flee "stutter"
+			run.last_move = nil
+			move_to(best, false)
 			return true
 		end
 	end
@@ -20838,7 +20875,7 @@ local function stage_step(hero)
 				log(team_left and "gate hold: team crossed, leaving" or "gate hold: room clear, leaving")
 			end
 		end
-		if not run.gate_leave then
+		if not run.gate_leave and not run.in_vestibule then
 			run.gate_hold_since = run.gate_hold_since or t_now
 			local hold_pt = hold_spot(exit_goal)
 			if ui.fight:Get() and #guard_units > 0 then

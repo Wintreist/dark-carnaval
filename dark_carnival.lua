@@ -25174,6 +25174,9 @@ end
 
 --#region Panels
 local cached = {}
+-- Craft-container cache for read_craftable_specials. Must be declared before that function:
+-- the `shop` state table is declared later in this module and would be a nil global here.
+local craft_cache = {box = nil, scan_at = nil}
 local function find(id, prefer_custom)
 	local panel = cached[id]
 	local t_now = os.clock()
@@ -25932,10 +25935,10 @@ local function read_craftable_specials(specials, counts)
 	-- whole shop root costs ~100ms and used to run on every 1s shop refresh.
 	local now_t = os.clock()
 	local craft_box = nil
-	if shop.craft_box then
-		local ok_v, valid = pcall(B._pvalid, shop.craft_box)
-		local ok_vis, vis = pcall(B._pvis, shop.craft_box)
-		if ok_v and valid and ok_vis and vis then craft_box = shop.craft_box end
+	if craft_cache.box then
+		local ok_v, valid = pcall(B._pvalid, craft_cache.box)
+		local ok_vis, vis = pcall(B._pvis, craft_cache.box)
+		if ok_v and valid and ok_vis and vis then craft_box = craft_cache.box end
 	end
 	-- Method 1: known / probable Panorama container IDs (note: exact ID can be verified via dc_action_dumper.lua)
 	if not craft_box then
@@ -25956,8 +25959,8 @@ local function read_craftable_specials(specials, counts)
 	-- Method 2: locate "CRAFTABLE FROM INVENTORY" (EN/RU) label inside shop_root and inspect its row container.
 	-- Rate-limited: if no craft header is found, don't rescan the whole shop every second.
 	local craft_lbl = nil
-	if not craft_box and (not shop.craft_scan_at or now_t - shop.craft_scan_at > 3) then
-		shop.craft_scan_at = now_t
+	if not craft_box and (not craft_cache.scan_at or now_t - craft_cache.scan_at > 3) then
+		craft_cache.scan_at = now_t
 		each_child(shop_root, function(p)
 			if craft_lbl or not p:IsVisible() then return false end
 			local pid = p:GetID() or ""
@@ -25983,7 +25986,7 @@ local function read_craftable_specials(specials, counts)
 			craft_box = craft_lbl:GetParent()
 		end
 	end
-	shop.craft_box = craft_box
+	craft_cache.box = craft_box
 
 	if craft_box then
 		-- Scale max button dimensions with shop_root width so 1440p and 4K displays are never clipped!
@@ -28156,7 +28159,7 @@ local function recover_dialog()
 		if not shop_vis and t_now - (dialog.opened or 0) > 0.35 then
 			dialog = nil
 			shop.offers, shop.specials, shop.picked = {}, {scrolls = {}, offers = {}}, {}
-			shop.craft_box, shop.craft_scan_at = nil, nil
+			craft_cache.box, craft_cache.scan_at = nil, nil
 		end
 		return
 	end
@@ -32605,7 +32608,7 @@ local function refresh_shop()
 		shop.visit, shop.next = visit, 0
 		if opened then
 			-- new shop session: the craft container belongs to the previous frame
-			shop.craft_box, shop.craft_scan_at = nil, nil
+			craft_cache.box, craft_cache.scan_at = nil, nil
 		end
 	end
 	if now < shop.next then return end
@@ -32684,7 +32687,7 @@ end
 
 function build.OnGameEnd()
 	dialog, shop.offers, shop.picked, shop.save_target, shop.state, shop.view = nil, {}, nil, nil, nil, nil
-	shop.craft_box, shop.craft_scan_at, shop.opens = nil, nil, nil
+	craft_cache.box, craft_cache.scan_at, shop.opens = nil, nil, nil
 	buyer.active, buyer.socket, buyer.done, buyer.gold, buyer.plan_logged = nil, nil, false, nil, false
 	buyer.rerolls, buyer.free_rerolls, buyer.reroll_wait, buyer.reroll_blocked = 0, 0, nil, false
 	B.shop_rerolls_done = 0

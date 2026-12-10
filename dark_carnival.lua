@@ -23002,6 +23002,10 @@ local TEXT = {
 		heroes = "Hero Priority", heroes_tip = "Checked heroes are picked strictly from top to bottom.",
 		farm_tickets = "Farm Scarce Tickets",
 		farm_tickets_tip = "Picks the checked hero whose event tickets you have the fewest of. Uses ticket counts from the GC.",
+		tokens = {
+			[1] = {"The Fool", "The Magician", "The High Priestess", "The Devil", "The Emperor", "The Lovers", "Strength", "The Hermit", "The Star", "Wheel of Fortune", "Death"},
+			[2] = {"The Empress", "The Hierophant", "The Chariot", "Justice", "The Hanged Man", "Temperance", "The Tower", "The Moon", "The Sun", "Judgement", "The World"},
+		},
 		upgrades = "Upgrades", apply = "Auto-Spend Points",
 		apply_tip = "Applies the best upgrade path for the picked hero.",
 		buy_points = "Buy Points (Cogs)", buy_tip = "Spends Cogs on extra points. Cannot be refunded.",
@@ -23017,6 +23021,10 @@ local TEXT = {
 		heroes = "Список героев", heroes_tip = "Выбирает отмеченных героев строго сверху вниз.",
 		farm_tickets = "Фармить дефицитные билеты",
 		farm_tickets_tip = "Из отмеченных героев выбирает того, кто даёт самые дефицитные билеты события. Данные берутся из GC.",
+		tokens = {
+			[1] = {"Шут", "Маг", "Верховная жрица", "Дьявол", "Император", "Влюблённые", "Сила", "Отшельник", "Звезда", "Колесо фортуны", "Смерть"},
+			[2] = {"Императрица", "Верховный жрец", "Колесница", "Правосудие", "Повешенный", "Умеренность", "Башня", "Луна", "Солнце", "Суд", "Мир"},
+		},
 		upgrades = "Дерево улучшений", apply = "Тратить очки",
 		apply_tip = "Автоматически распределяет очки улучшений под выбранного героя.",
 		buy_points = "Покупать очки", buy_tip = "Тратит шестерёнки на очки улучшений. Не возвращаются.",
@@ -23489,11 +23497,17 @@ local function log_pick_preview()
 	if not hero or hero == preview_hero then return end
 	preview_hero = hero
 	local ids = HERO_TICKETS[gc.season] and HERO_TICKETS[gc.season][hero]
-	local counts = {}
+	local names = S.tokens and S.tokens[gc.season]
+	local parts, total = {}, 0
 	if ids then
-		for _, id in ipairs(ids) do counts[#counts + 1] = tostring(tickets.counts[id] or 0) end
+		for _, id in ipairs(ids) do
+			local n = tickets.counts[id] or 0
+			total = total + n
+			parts[#parts + 1] = string.format("%s=%d", (names and names[id]) or tostring(id), n)
+		end
 	end
-	dev_log(string.format("[DCAutoplay] Потенциальный пик: %s (билеты %s)", hero, table.concat(counts, "+")))
+	dev_log(string.format("[DCAutoplay] Потенциальный пик: %s (%s; сумма %d)",
+		hero, table.concat(parts, ", "), total))
 end
 
 local function level_cost(level)

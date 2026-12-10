@@ -23000,6 +23000,8 @@ local TEXT = {
 		pick_tip = "Picks the first available unlocked hero from the list below.",
 		ready_tip = "Clicks Ready once your hero is locked and upgrades are applied.",
 		heroes = "Hero Priority", heroes_tip = "Checked heroes are picked strictly from top to bottom.",
+		farm_tickets = "Farm Scarce Tickets", tickets_label = "Tickets",
+		farm_tickets_tip = "Picks the checked hero whose event tickets you have the fewest of. Uses ticket counts from the GC.",
 		upgrades = "Upgrades", apply = "Auto-Spend Points",
 		apply_tip = "Applies the best upgrade path for the picked hero.",
 		buy_points = "Buy Points (Cogs)", buy_tip = "Spends Cogs on extra points. Cannot be refunded.",
@@ -23013,6 +23015,8 @@ local TEXT = {
 		pick_tip = "Берёт первого свободного открытого героя из списка ниже.",
 		ready_tip = "Нажимает «Готов» после выбора героя и прокачки дерева.",
 		heroes = "Список героев", heroes_tip = "Выбирает отмеченных героев строго сверху вниз.",
+		farm_tickets = "Фармить дефицитные билеты", tickets_label = "Билеты",
+		farm_tickets_tip = "Из отмеченных героев выбирает того, кто даёт самые дефицитные билеты события. Данные берутся из GC.",
 		upgrades = "Дерево улучшений", apply = "Тратить очки",
 		apply_tip = "Автоматически распределяет очки улучшений под выбранного героя.",
 		buy_points = "Покупать очки", buy_tip = "Тратит шестерёнки на очки улучшений. Не возвращаются.",
@@ -23078,6 +23082,7 @@ local MSG = {
 	buy_level = 9131, buy_level_reply = 9132,
 	save = 9133, save_reply = 9134,
 	unlock = 9139, unlock_reply = 9140,
+	ow_get = 8944, ow_get_reply = 8945,
 }
 
 local BLESSINGS = {
@@ -23182,6 +23187,80 @@ local ORDER = {
 	"bex", "dawnbreaker",
 }
 
+-- Event season -> overworld id (from scripts/events/dark_carnival.eventdef / .vdata).
+local SEASON_OVERWORLD = { [1] = 11, [2] = 12 }
+
+-- Hero -> ticket token ids, extracted from darkcarnival_act1/act2.vdata (m_vecHeroRewards).
+-- Index = event season. Sum of these tokens decides who to pick when farming scarce tickets.
+local HERO_TICKETS = {
+	[1] = {
+		gyrocopter = {1, 7, 9}, -- TheFool, Strength, TheStar
+		crystal_maiden = {2, 1, 1}, -- TheMagician, TheFool, TheFool
+		shredder = {1, 10, 1}, -- TheFool, WheelOfFortune, TheFool
+		legion_commander = {5, 5, 11}, -- TheEmperor, TheEmperor, Death
+		lina = {2, 2, 4}, -- TheMagician, TheMagician, TheDevil
+		axe = {8, 7, 7}, -- TheHermit, Strength, Strength
+		sniper = {8, 8, 7}, -- TheHermit, TheHermit, Strength
+		mirana = {9, 5, 6}, -- TheStar, TheEmperor, TheLovers
+		kunkka = {7, 5, 5}, -- Strength, TheEmperor, TheEmperor
+		dark_seer = {3, 3, 8}, -- TheHighPriestess, TheHighPriestess, TheHermit
+		hoodwink = {1, 6, 2}, -- TheFool, TheLovers, TheMagician
+		troll_warlord = {4, 5, 7}, -- TheDevil, TheEmperor, Strength
+		venomancer = {11, 11, 10}, -- Death, Death, WheelOfFortune
+		snapfire = {6, 9, 1}, -- TheLovers, TheStar, TheFool
+		void_spirit = {8, 3, 3}, -- TheHermit, TheHighPriestess, TheHighPriestess
+		muerta = {11, 11, 11}, -- Death, Death, Death
+		ursa = {5, 9, 6}, -- TheEmperor, TheStar, TheLovers
+		mars = {5, 7, 5}, -- TheEmperor, Strength, TheEmperor
+		windrunner = {8, 7, 9}, -- TheHermit, Strength, TheStar
+		keeper_of_the_light = {9, 9, 9}, -- TheStar, TheStar, TheStar
+		spirit_breaker = {10, 7, 10}, -- WheelOfFortune, Strength, WheelOfFortune
+		techies = {1, 1, 11}, -- TheFool, TheFool, Death
+		marci = {8, 7, 7}, -- TheHermit, Strength, Strength
+		kez = {7, 7, 5}, -- Strength, Strength, TheEmperor
+		dazzle = {9, 6, 6}, -- TheStar, TheLovers, TheLovers
+		oracle = {3, 3, 3}, -- TheHighPriestess, TheHighPriestess, TheHighPriestess
+		arc_warden = {6, 9, 6}, -- TheLovers, TheStar, TheLovers
+		invoker = {2, 2, 4}, -- TheMagician, TheMagician, TheDevil
+		largo = {9, 3, 9}, -- TheStar, TheHighPriestess, TheStar
+		bex = {9, 11, 6}, -- TheStar, Death, TheLovers
+		dawnbreaker = {1, 7, 9}, -- TheFool, Strength, TheStar
+	},
+	[2] = {
+		gyrocopter = {3, 9, 10}, -- TheChariot, TheSun, Judgement
+		crystal_maiden = {1, 5, 6}, -- TheEmpress, TheHangedMan, Temperance
+		shredder = {7, 8, 3}, -- TheTower, TheMoon, TheChariot
+		legion_commander = {4, 4, 3}, -- Justice, Justice, TheChariot
+		lina = {6, 7, 9}, -- Temperance, TheTower, TheSun
+		axe = {10, 10, 3}, -- Judgement, Judgement, TheChariot
+		sniper = {4, 4, 9}, -- Justice, Justice, TheSun
+		mirana = {8, 8, 3}, -- TheMoon, TheMoon, TheChariot
+		kunkka = {7, 10, 11}, -- TheTower, Judgement, TheWorld
+		dark_seer = {2, 2, 11}, -- TheHierophant, TheHierophant, TheWorld
+		hoodwink = {1, 5, 8}, -- TheEmpress, TheHangedMan, TheMoon
+		troll_warlord = {3, 6, 7}, -- TheChariot, Temperance, TheTower
+		venomancer = {1, 1, 6}, -- TheEmpress, TheEmpress, Temperance
+		snapfire = {1, 1, 9}, -- TheEmpress, TheEmpress, TheSun
+		void_spirit = {11, 6, 11}, -- TheWorld, Temperance, TheWorld
+		muerta = {10, 10, 8}, -- Judgement, Judgement, TheMoon
+		ursa = {1, 1, 3}, -- TheEmpress, TheEmpress, TheChariot
+		mars = {3, 3, 4}, -- TheChariot, TheChariot, Justice
+		windrunner = {9, 1, 3}, -- TheSun, TheEmpress, TheChariot
+		keeper_of_the_light = {9, 9, 11}, -- TheSun, TheSun, TheWorld
+		spirit_breaker = {3, 3, 3}, -- TheChariot, TheChariot, TheChariot
+		techies = {7, 7, 9}, -- TheTower, TheTower, TheSun
+		marci = {3, 9, 1}, -- TheChariot, TheSun, TheEmpress
+		kez = {4, 3, 6}, -- Justice, TheChariot, Temperance
+		dazzle = {2, 2, 10}, -- TheHierophant, TheHierophant, Judgement
+		oracle = {2, 2, 11}, -- TheHierophant, TheHierophant, TheWorld
+		arc_warden = {11, 11, 6}, -- TheWorld, TheWorld, Temperance
+		invoker = {6, 6, 11}, -- Temperance, Temperance, TheWorld
+		largo = {9, 6, 1}, -- TheSun, Temperance, TheEmpress
+		bex = {8, 11, 10}, -- TheMoon, TheWorld, Judgement
+		dawnbreaker = {9, 9, 10}, -- TheSun, TheSun, Judgement
+	},
+}
+
 --#endregion
 
 local GS = (Enum and Enum.GameState) or {}
@@ -23202,6 +23281,28 @@ do
 	ui.heroes:ToolTip(S.heroes_tip)
 end
 
+do
+	-- CMenuMultiSelect has no :Gear() in this build, so the gear sits on a small
+	-- "Tickets" row right under the hero list. Fall back to the Auto Pick switch
+	-- (and then to a plain switch) if a label cannot host a gear.
+	local row = pick_group:Find("Ticket Farm") or pick_group:Label("Ticket Farm", "\u{f145}")
+	row:ForceLocalization(S.tickets_label)
+	local gear
+	local ok, g = pcall(function() return row:Gear("Ticket Farm Settings") end)
+	if ok and g then gear = g end
+	if not gear then
+		local ok2, g2 = pcall(function() return ui.auto_pick:Gear("Ticket Farm Settings") end)
+		if ok2 and g2 then gear = g2 end
+	end
+	if gear then
+		ui.farm_tickets = gear:Find("Farm Scarce Tickets") or gear:Switch("Farm Scarce Tickets", false, "\u{f145}")
+	else
+		ui.farm_tickets = pick_group:Find("Farm Scarce Tickets") or pick_group:Switch("Farm Scarce Tickets", false, "\u{f145}")
+	end
+	ui.farm_tickets:ForceLocalization(S.farm_tickets)
+	ui.farm_tickets:ToolTip(S.farm_tickets_tip)
+end
+
 local gc = {
 	account = nil,
 	known = false,
@@ -23211,12 +23312,35 @@ local gc = {
 	pending_since = 0,
 	saved = false,
 	asked_at = -100,
+	season = nil,
+}
+
+-- Ticket farming state (populated from the GC when the gear switch is on).
+local tickets = {
+	season = nil,          -- season the counts belong to
+	counts = {},           -- token_id -> owned count
+	ow = nil,              -- overworld the counts were read from
+	requested_ow = nil,
+	season_asked_at = -100,
+	ow_asked_at = -100,
+	fetched_at = 0,
+	first_frame = true,
 }
 
 local pick = {tried = {}, current = nil, since = 0, done = false, ready_sent = false, ready_at = 0}
 local post = {in_match_since = nil, saw_in_progress = false, end_seen_at = nil, next_dc = 0, tries = 0, next_ui_scan = 0}
 
 local function now() return os.clock() end
+
+-- Autoplay diagnostics only in Developer Mode (never spam the normal log).
+local _dev_mode
+local function dev_log(msg)
+	if not (Log and Log.Write) then return end
+	if _dev_mode == nil and Menu and Menu.Find then
+		_dev_mode = Menu.Find("SettingsHidden", "", "", "", "Main", "Developer Mode") or false
+	end
+	if _dev_mode and _dev_mode:Get() then Log.Write(msg) end
+end
 
 local function json_encode(tbl)
 	if not JSON_MOD then return nil end
@@ -23263,12 +23387,50 @@ local function send_gc(name, body, msg_type, reply)
 	return true
 end
 
+-- Send without touching gc.pending, so ticket polling never blocks upgrades.
+local function send_gc_plain(name, body, msg_type)
+	if not (protobuf and protobuf.encodeFromJSON and GC and GC.SendMessage) then return false end
+	local payload = json_encode(body)
+	if not payload then return false end
+	local ok, request = pcall(protobuf.encodeFromJSON, name, payload)
+	if not (ok and request and request.binary) then return false end
+	local ok_s = pcall(GC.SendMessage, request.binary, msg_type, request.size)
+	return ok_s == true
+end
+
 local function ask_event_points()
 	local account = account_id()
 	if not account then return end
 	gc.asked_at = now()
 	send_gc("CMsgDOTAGetEventPoints", {event_id = EVENT_ID, account_id = account}, MSG.points, MSG.points_reply)
 end
+
+-- Refresh the selected act and its ticket inventory (only when the gear switch is on).
+-- Event-driven: script start, game end, new match, hero select (before auto-pick),
+-- switch toggled on. `force` also re-requests the act; otherwise only chains the
+-- overworld request after the act response.
+local function ask_tickets(force)
+	if not (ui.farm_tickets and ui.farm_tickets:Get()) then return end
+	if not protobuf then return end
+	local t = os.time()
+	if force and t - tickets.season_asked_at >= 1 then
+		tickets.season_asked_at = t
+		send_gc_plain("CMsgDOTAGetEventPoints", {event_id = EVENT_ID, account_id = account_id()}, MSG.points)
+	end
+	local season = gc.season
+	local ow = season and SEASON_OVERWORLD[season]
+	if not ow then return end
+	if (force or tickets.ow ~= ow) and t - tickets.ow_asked_at >= 1 then
+		tickets.ow_asked_at = t
+		tickets.requested_ow = ow
+		send_gc_plain("CMsgClientToGCOverworldGetUserData", {overworld_id = ow}, MSG.ow_get)
+	end
+end
+
+-- Toggling the gear switch on requests fresh data immediately.
+ui.farm_tickets:SetCallback(function()
+	if ui.farm_tickets:Get() then ask_tickets(true) end
+end, true)
 
 local function is_unlocked(name)
 	local hero = HEROES[name]
@@ -23297,6 +23459,58 @@ local function hero_order()
 		end
 	end
 	return out
+end
+
+-- Lower = the hero gives tickets you own fewer of (sum over its 3 tickets).
+local function ticket_score(name)
+	local season = gc.season
+	local map = season and HERO_TICKETS[season]
+	local ids = map and map[name]
+	if not ids then return nil end
+	local total = 0
+	for _, id in ipairs(ids) do
+		total = total + (tickets.counts[id] or 0)
+	end
+	return total
+end
+
+-- Same as hero_order, but when farming scarce tickets the checked heroes are
+-- re-sorted: the hero whose ticket set is the least-owned goes first.
+local function pick_order()
+	local out = hero_order()
+	if not (ui.farm_tickets and ui.farm_tickets:Get()) then return out end
+	if not next(tickets.counts) then return out end
+	local scored = {}
+	for i, name in ipairs(out) do
+		scored[#scored + 1] = {name = name, score = ticket_score(name) or 1e9, idx = i}
+	end
+	table.sort(scored, function(a, b)
+		if a.score == b.score then return a.idx < b.idx end
+		return a.score < b.score
+	end)
+	local sorted = {}
+	for _, e in ipairs(scored) do sorted[#sorted + 1] = e.name end
+	return sorted
+end
+
+-- Main-menu preview (Developer Mode only): which checked hero auto-pick would take.
+local preview_hero, preview_at = nil, 0
+local function log_pick_preview()
+	if not (ui.farm_tickets and ui.farm_tickets:Get()) then return end
+	if not next(tickets.counts) then return end
+	local t = os.time()
+	if t == preview_at then return end
+	preview_at = t
+	local order = pick_order()
+	local hero = order[1]
+	if not hero or hero == preview_hero then return end
+	preview_hero = hero
+	local ids = HERO_TICKETS[gc.season] and HERO_TICKETS[gc.season][hero]
+	local counts = {}
+	if ids then
+		for _, id in ipairs(ids) do counts[#counts + 1] = tostring(tickets.counts[id] or 0) end
+	end
+	dev_log(string.format("[DCAutoplay] Потенциальный пик: %s (билеты %s)", hero, table.concat(counts, "+")))
 end
 
 local function level_cost(level)
@@ -23502,6 +23716,16 @@ end
 
 local function read_points(response)
 	if response.event_id ~= EVENT_ID then return end
+	local season = response.active_season_id
+	if season ~= nil and season ~= gc.season then
+		gc.season = season
+		-- Counts are per act; never rank heroes against another act's tickets.
+		if tickets.season ~= season then
+			tickets.season = season
+			tickets.counts = {}
+			tickets.ow = nil
+		end
+	end
 	local granted, spent = 0, 0
 	gc.level, gc.unlocked = 0, {}
 	for _, action in ipairs(response.completed_actions or {}) do
@@ -23513,7 +23737,9 @@ local function read_points(response)
 	end
 	gc.cogs = granted - spent
 	gc.known = true
-	Log.Write(string.format("[DCAutoplay] " .. S.status_points, math.floor(gc.level), math.floor(gc.cogs)))
+	dev_log(string.format("[DCAutoplay] " .. S.status_points, math.floor(gc.level), math.floor(gc.cogs)))
+	-- Chain the overworld (ticket inventory) request for the act we just learned.
+	ask_tickets(false)
 end
 
 local function decode(name, msg)
@@ -23535,15 +23761,31 @@ function autoplay.OnGCMessage(msg)
 	elseif t == MSG.buy_level_reply then
 		local r = decode("CMsgClientToGCDarkCarnivalPurchaseBlessingLevelResponse", msg)
 		gc.pending, gc.known = nil, false
-		if r then Log.Write("[DCAutoplay] buy points: " .. tostring(r.result) .. " level " .. tostring(r.blessing_level)) end
+		if r then dev_log("[DCAutoplay] buy points: " .. tostring(r.result) .. " level " .. tostring(r.blessing_level)) end
 	elseif t == MSG.unlock_reply then
 		local r = decode("CMsgClientToGCDarkCarnivalPurchaseHeroUnlockResponse", msg)
 		gc.pending, gc.known = nil, false
-		if r then Log.Write("[DCAutoplay] unlock: " .. tostring(r.result)) end
+		if r then dev_log("[DCAutoplay] unlock: " .. tostring(r.result)) end
 	elseif t == MSG.save_reply then
 		local r = decode("CMsgClientToGCDarkCarnivalSaveActivatedBlessingsResponse", msg)
 		gc.pending, gc.saved = nil, true
-		if r then Log.Write("[DCAutoplay] save upgrades: " .. tostring(r.result)) end
+		if r then dev_log("[DCAutoplay] save upgrades: " .. tostring(r.result)) end
+	elseif t == MSG.ow_get_reply then
+		local r = decode("CMsgClientToGCOverworldGetUserDataResponse", msg)
+		local list = r and r.user_data and r.user_data.token_inventory
+			and r.user_data.token_inventory.token_counts
+		if list then
+			local counts = {}
+			for _, tc in ipairs(list) do
+				local id = tonumber(tc.token_id)
+				if id then counts[id] = tonumber(tc.token_count) or 0 end
+			end
+			tickets.counts = counts
+			tickets.ow = tickets.requested_ow
+			tickets.fetched_at = os.time()
+			dev_log(string.format("[DCAutoplay] Билеты: сезон %s, overworld %s, типов %d.",
+				tostring(gc.season), tostring(tickets.ow), #list))
+		end
 	end
 	return true
 end
@@ -23575,18 +23817,18 @@ local function try_pick()
 		end
 	end
 	pick.current = nil
-	local order = hero_order()
+	local order = pick_order()
 	local sig = table.concat(order, ",")
 	if pick.last_order ~= sig then
 		pick.last_order = sig
-		Log.Write("[DCAutoplay] Порядок пика: " .. (sig ~= "" and sig or "(пусто)"))
+		dev_log("[DCAutoplay] Порядок пика: " .. (sig ~= "" and sig or "(пусто)"))
 	end
 	for pass = 1, 2 do
 		for _, name in ipairs(order) do
 			if not pick.tried[name] and (pass == 2 or is_unlocked(name)) then
 				pick.current, pick.since = name, now()
 				gc.saved = false
-				Log.Write("[DCAutoplay] Авто-пик героя: " .. name .. (pass == 2 and " (GC-данные неполные — берём по списку галочек)" or ""))
+				dev_log("[DCAutoplay] Авто-пик героя: " .. name .. (pass == 2 and " (GC-данные неполные — берём по списку галочек)" or ""))
 				pcall(Engine.ExecuteCommand, "dota_select_hero npc_dota_hero_" .. name)
 				return
 			end
@@ -23695,6 +23937,13 @@ local manual = false
 
 function autoplay.OnFrame()
 	local t = now()
+	-- Ticket farming: one refresh after script start (no periodic polling).
+	if tickets.first_frame then
+		tickets.first_frame = false
+		ask_tickets(true)
+	end
+	-- Main menu: show which hero auto-pick would take (Developer Mode only).
+	if not in_mode() then log_pick_preview() end
 	if not manual and t < (post.frame_next or 0) then return end
 	if STATS and STATS.load_hero and t >= (gc.stats_next or 0) then
 		gc.stats_next = t + 5.0
@@ -23758,7 +24007,7 @@ function autoplay.OnFrame()
 				if t - post.end_seen_at >= delay and t >= (post.next_dc or 0) and post.tries < 3 then
 					post.next_dc = t + 4.5
 					post.tries = post.tries + 1
-					Log.Write(string.format("[DCAutoplay] Матч завершён (state=%s, end_t=%.1f, why=%s) — быстрый disconnect (попытка %d/3).",
+					dev_log(string.format("[DCAutoplay] Матч завершён (state=%s, end_t=%.1f, why=%s) — быстрый disconnect (попытка %d/3).",
 						tostring(state), end_t, by_state and "POST_GAME" or "end_time", math.floor(post.tries)))
 					pcall(Engine.ExecuteCommand, "disconnect")
 				end
@@ -23779,6 +24028,10 @@ function autoplay.OnFrame()
 		gc.known, gc.saved, gc.pending = false, false, nil
 		pick.tried, pick.current, pick.done, pick.ready_sent, pick.ready_at, pick.ready_tries = {}, nil, false, false, 0, 0
 		pick.last_state = state
+		-- Force a fresh act + ticket poll at hero select (the act may have been switched in the menu).
+		tickets.season_asked_at, tickets.ow_asked_at = -100, -100
+		tickets.wait_since = os.time()
+		ask_tickets(true)
 	elseif selecting and pick.last_state ~= state then
 		-- Transition HERO_SELECTION -> STRATEGY: allow immediate Ready Up click again on the Strategy screen!
 		pick.last_state = state
@@ -23790,7 +24043,17 @@ function autoplay.OnFrame()
 	if ui.apply:Get() or ui.buy_points:Get() or ui.unlock:Get() then
 		upgrade_step()
 	end
-	if state == STATE_HERO_SELECTION and ui.auto_pick:Get() and (gc.known or t - gc.asked_at > 4) then
+	-- When farming scarce tickets, wait briefly for the ticket inventory before
+	-- committing to a hero (the GC replies in ~1s; fall back after 5s anyway).
+	local farm_ready = true
+	if ui.farm_tickets and ui.farm_tickets:Get() then
+		local have = next(tickets.counts) ~= nil
+		local waited = os.time() - (tickets.wait_since or os.time())
+		farm_ready = have or waited >= 5
+	end
+	if state == STATE_HERO_SELECTION and ui.auto_pick:Get() and farm_ready
+		and (gc.known or t - gc.asked_at > 4) then
+		ask_tickets(false) -- before auto-pick: refresh if the act changed
 		try_pick()
 	end
 	if ui.ready:Get() and selected_hero_id() > 0 then
@@ -23800,7 +24063,7 @@ function autoplay.OnFrame()
 				pick.ready_sent = true
 				pick.ready_at = t
 				pick.ready_tries = 1
-				Log.Write("[DCAutoplay] Герой выбран — жмём Ready Up (skip_into_game + UI).")
+				dev_log("[DCAutoplay] Герой выбран — жмём Ready Up (skip_into_game + UI).")
 				send_ready()
 			elseif (pick.ready_tries or 0) < 8 and t - (pick.ready_at or 0) >= 3.0 then
 				pick.ready_at = t
@@ -23816,6 +24079,8 @@ function autoplay.OnGameEnd()
 	post.match_id = nil
 	post.frame_next = nil
 	was_selecting = false
+	-- Tickets were just earned: refresh for the next pick.
+	ask_tickets(true)
 end
 
 ui.apply_now:SetCallback(function()

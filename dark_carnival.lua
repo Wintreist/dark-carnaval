@@ -2438,7 +2438,7 @@ end
 ---@param name string|nil
 ---@param npc userdata|nil
 ---@return boolean
-local function is_boss_unit(name, npc)
+function fight.is_boss_unit(name, npc)
 	if name and name ~= "" then
 		local ln = name:lower()
 		if ln:find("dagger", 1, true) or ln:find("bounce_ball", 1, true) or ln:find("thinker", 1, true)
@@ -2461,6 +2461,8 @@ local function is_boss_unit(name, npc)
 	end
 	return false
 end
+-- Local alias for the hot paths inside this module (cast_spell etc.).
+local is_boss_unit = fight.is_boss_unit
 
 -- Assassinate pressed by the generic autoplay caster is allowed only on bosses:
 -- captains belong to the Sniper module (which owns the augment gate), creeps never eat the ult.
@@ -12574,8 +12576,9 @@ function spot.reset()
 	spot._any_boss = nil
 end
 
--- Shared with the generic spell caster (see `is_boss_unit` above).
-spot.is_boss_unit = is_boss_unit
+-- Shared with the generic spell caster: fight.is_boss_unit lives in the fight module
+-- (a selfplay-module local would be nil across module chunks).
+spot.is_boss_unit = fight.is_boss_unit
 
 -- Map-wide boss finder (no small radius cap; also tracks temporarily invulnerable bosses on the same stage plane
 -- so the bot never stands AFK in "reposition" when a boss jumps or spawns across a wide arena!)
@@ -20730,7 +20733,8 @@ local function stage_step(hero)
 				end
 			end
 		end
-		if rs_by_name then
+		if rs_by_name and (not run.rs_name_log_at or t_now - run.rs_name_log_at >= 2) then
+			run.rs_name_log_at = t_now
 			Log.Write("[Rshan] detected by exact name; find_roshan missed it (dormant?)")
 		end
 		if roshan_live and (not run.rs_log_at or t_now - run.rs_log_at >= 1) then
@@ -25208,6 +25212,7 @@ local function find(id, prefer_custom)
 	return cached[id]
 end
 
+local diag_nodes = 0
 local function each_child(panel, fn, depth)
 	if not panel then return end
 	depth = depth or 0
@@ -25221,6 +25226,7 @@ local function each_child(panel, fn, depth)
 		if ok_c and child then
 			local ok_cv, cvalid = pcall(B._pvalid, child)
 			if ok_cv and cvalid then
+				diag_nodes = diag_nodes + 1
 				local ok_f, res = pcall(fn, child)
 				if ok_f and res ~= false then each_child(child, fn, depth + 1) end
 			end
@@ -25922,24 +25928,36 @@ local function read_craftable_specials(specials, counts)
 		end
 	end
 
-	-- Method 1: known / probable Panorama container IDs (note: exact ID can be verified via dc_action_dumper.lua)
+	-- Reuse the located craft container while it stays visible: the fallback text scan over the
+	-- whole shop root costs ~100ms and used to run on every 1s shop refresh.
+	local now_t = os.clock()
 	local craft_box = nil
-	for _, cid in ipairs({
-		"CraftableItemsContainer", "CraftableFromInventory", "CraftableContainer",
-		"InventoryCraftContainer", "CraftableRecipesContainer", "CraftableItems",
-		"RecipeUpgradesContainer", "UpgradeItemsContainer", "InventoryUpgradesContainer",
-		"AvailableUpgradesContainer", "AvailableRecipesContainer", "CombineItemsContainer",
-		"QuickCraftContainer", "QuickUpgradeContainer", "OwnedRecipesContainer",
-		"ShopCraftableContainer", "BottomCraftContainer", "CraftableRow", "CraftableRecipes",
-		"RecipeBar", "CraftableBar",
-	}) do
-		local c = find(cid) or (shop_root.FindChildTraverse and shop_root:FindChildTraverse(cid))
-		if c and c:IsVisible() then craft_box = c break end
+	if shop.craft_box then
+		local ok_v, valid = pcall(B._pvalid, shop.craft_box)
+		local ok_vis, vis = pcall(B._pvis, shop.craft_box)
+		if ok_v and valid and ok_vis and vis then craft_box = shop.craft_box end
+	end
+	-- Method 1: known / probable Panorama container IDs (note: exact ID can be verified via dc_action_dumper.lua)
+	if not craft_box then
+		for _, cid in ipairs({
+			"CraftableItemsContainer", "CraftableFromInventory", "CraftableContainer",
+			"InventoryCraftContainer", "CraftableRecipesContainer", "CraftableItems",
+			"RecipeUpgradesContainer", "UpgradeItemsContainer", "InventoryUpgradesContainer",
+			"AvailableUpgradesContainer", "AvailableRecipesContainer", "CombineItemsContainer",
+			"QuickCraftContainer", "QuickUpgradeContainer", "OwnedRecipesContainer",
+			"ShopCraftableContainer", "BottomCraftContainer", "CraftableRow", "CraftableRecipes",
+			"RecipeBar", "CraftableBar",
+		}) do
+			local c = find(cid) or (shop_root.FindChildTraverse and shop_root:FindChildTraverse(cid))
+			if c and c:IsVisible() then craft_box = c break end
+		end
 	end
 
-	-- Method 2: locate "CRAFTABLE FROM INVENTORY" (EN/RU) label inside shop_root and inspect its row container
+	-- Method 2: locate "CRAFTABLE FROM INVENTORY" (EN/RU) label inside shop_root and inspect its row container.
+	-- Rate-limited: if no craft header is found, don't rescan the whole shop every second.
 	local craft_lbl = nil
-	if not craft_box then
+	if not craft_box and (not shop.craft_scan_at or now_t - shop.craft_scan_at > 3) then
+		shop.craft_scan_at = now_t
 		each_child(shop_root, function(p)
 			if craft_lbl or not p:IsVisible() then return false end
 			local pid = p:GetID() or ""
@@ -25965,6 +25983,7 @@ local function read_craftable_specials(specials, counts)
 			craft_box = craft_lbl:GetParent()
 		end
 	end
+	shop.craft_box = craft_box
 
 	if craft_box then
 		-- Scale max button dimensions with shop_root width so 1440p and 4K displays are never clipped!
@@ -28137,6 +28156,7 @@ local function recover_dialog()
 		if not shop_vis and t_now - (dialog.opened or 0) > 0.35 then
 			dialog = nil
 			shop.offers, shop.specials, shop.picked = {}, {scrolls = {}, offers = {}}, {}
+			shop.craft_box, shop.craft_scan_at = nil, nil
 		end
 		return
 	end
@@ -32570,17 +32590,44 @@ local function in_mode()
 	return v
 end
 
+local function keys_n(t)
+	local n = 0
+	for _ in pairs(t or {}) do n = n + 1 end
+	return n
+end
+
 -- also called from OnDraw, since OnUpdate stops while paused
 local function refresh_shop()
 	local now = os.clock()
-	if shop.visit ~= (dialog and dialog.opened) then
-		shop.visit, shop.next = dialog and dialog.opened, 0
+	local visit = dialog and dialog.opened
+	local opened = visit ~= nil and visit ~= shop.visit
+	if visit ~= shop.visit then
+		shop.visit, shop.next = visit, 0
+		if opened then
+			-- new shop session: the craft container belongs to the previous frame
+			shop.craft_box, shop.craft_scan_at = nil, nil
+		end
 	end
 	if now < shop.next then return end
 	shop.next = now + 1.0
+	local nodes0 = diag_nodes
+	local t0 = os.clock()
 	local profile_started = shop.profile_start()
 	read_shop()
 	shop.profile_finish("read", profile_started)
+	if opened then
+		shop.opens = (shop.opens or 0) + 1
+		local mem = select(2, pcall(collectgarbage, "count"))
+		Log.Write(string.format(
+			"[ShopDiag] open#%d read=%.0fms nodes=%d offers=%d picked=%d crafts=%d scrolls=%d lto=%d cache=%d imgs=%d sizes=%d loose=%d seen=%d def=%d mem=%sKB",
+			shop.opens, (os.clock() - t0) * 1000, diag_nodes - nodes0,
+			#(shop.offers or {}), #(shop.picked or {}),
+			#((shop.specials or {}).crafts or {}), #((shop.specials or {}).scrolls or {}),
+			#((shop.specials or {}).offers or {}),
+			keys_n(cached), keys_n(images), sizes_n,
+			#(B.loose_queue or {}), keys_n(B.seen_affixes), keys_n(B.deferred_loose),
+			mem and string.format("%.0f", mem) or "?"))
+	end
 end
 
 function build.OnUpdate()
@@ -32637,6 +32684,7 @@ end
 
 function build.OnGameEnd()
 	dialog, shop.offers, shop.picked, shop.save_target, shop.state, shop.view = nil, {}, nil, nil, nil, nil
+	shop.craft_box, shop.craft_scan_at, shop.opens = nil, nil, nil
 	buyer.active, buyer.socket, buyer.done, buyer.gold, buyer.plan_logged = nil, nil, false, nil, false
 	buyer.rerolls, buyer.free_rerolls, buyer.reroll_wait, buyer.reroll_blocked = 0, 0, nil, false
 	B.shop_rerolls_done = 0

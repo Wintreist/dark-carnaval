@@ -21612,8 +21612,10 @@ local function stage_step(hero)
 	-- Never idle on the last pre-round pad / at the door after the button room: run into the
 	-- arena center (usually the pre-boss room, where the boss/objective appears a moment later).
 	-- A fresh revive in a boss room also returns to the middle instead of staying at the exit.
-	local center_until = (run.plate_done_at and now() - run.plate_done_at <= 45) and (run.plate_done_at + 45) or nil
-	if is_boss_stage and run.revive_center_until and now() < run.revive_center_until then
+	local center_until = (run.plate_done_at and run.plate_done_at <= now()
+		and now() - run.plate_done_at <= 45) and (run.plate_done_at + 45) or nil
+	if is_boss_stage and run.revive_center_until and now() < run.revive_center_until
+		and run.revive_center_until - now() <= 60 then
 		center_until = math.max(center_until or 0, run.revive_center_until)
 	end
 	if center_until and not exit_priority and not open and not is_brawl and not run.in_airlock

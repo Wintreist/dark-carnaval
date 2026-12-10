@@ -1,8 +1,8 @@
 diff --git a/dark_carnival.lua b/dark_carnival.lua
-index 9b5ff75..b01e8f7 100644
+index 368ab82..1d717b4 100644
 --- a/dark_carnival.lua
 +++ b/dark_carnival.lua
-@@ -2158,6 +2158,10 @@ local function disabled(npc)
+@@ -2199,6 +2199,10 @@ local function disabled(npc)
  	return NPC.IsStunned(npc) or NPC.HasState(npc, HEXED)
  end
  
@@ -12,32 +12,31 @@ index 9b5ff75..b01e8f7 100644
 +
  -- last two sightings of each unit, to lead moving targets
  local seen = {}
- 
-@@ -2188,6 +2192,9 @@ end
- 
- function fight.forget()
- 	seen = {}
+ local seen_n = 0
+@@ -2301,6 +2305,10 @@ function fight.forget()
+ 	fight._hspells = nil
+ 	fight._combo_order = nil
+ 	if fight._reset_brains then fight._reset_brains() end
++	-- Shrapnel charges are spread over separate clumps: forget the old zones on reset.
 +	if shrapnel_mem then
 +		shrapnel_mem.zones, shrapnel_mem.next_at = {}, 0
 +	end
  end
  
  ---@param npc userdata
-@@ -2216,9 +2223,11 @@ function fight.enemies(hero, center, radius)
- 	end
- 	for _, npc in ipairs(list) do
- 		local name = NPC.GetUnitName(npc)
--		-- crates/vases are loot; Cogliacci daggers and bounce balls are hazard movers, not attack targets
-+		-- crates/vases are loot; Cogliacci daggers and bounce balls are hazard movers, not attack targets.
-+		-- R'shan is never a target: his grab one-shots, so the bot must not chase him.
- 		if hittable(npc) and name ~= "npc_dota_thinker" and name ~= "npc_dota_crate" and name ~= "npc_dota_vase"
--			and name ~= "npc_dota_cogliacci_impalement_dagger" and name ~= "npc_dota_cogliacci_bounce_ball" then
-+			and name ~= "npc_dota_cogliacci_impalement_dagger" and name ~= "npc_dota_cogliacci_bounce_ball"
-+			and name ~= "npc_dota_cosmic_roshan" then
- 			local x, y, vx, vy = motion(npc)
- 			local oz = Entity.GetAbsOrigin(npc).z
- 			local is_hero = NPC.IsHero(npc)
-@@ -2282,6 +2291,44 @@ function fight.skipped(name)
+@@ -2342,8 +2350,10 @@ function fight.enemies(hero, center, radius)
+ 				if is_foe and hittable(npc) then
+ 					local name = NPC.GetUnitName(npc)
+ 					-- crates/vases are loot; Cogliacci daggers and bounce balls are hazard movers, not attack targets
++					-- R'shan is never a target: his grab one-shots, so the bot must not chase him.
+ 					if name ~= "npc_dota_thinker" and name ~= "npc_dota_crate" and name ~= "npc_dota_vase"
+-						and name ~= "npc_dota_cogliacci_impalement_dagger" and name ~= "npc_dota_cogliacci_bounce_ball" then
++						and name ~= "npc_dota_cogliacci_impalement_dagger" and name ~= "npc_dota_cogliacci_bounce_ball"
++						and name ~= "npc_dota_cosmic_roshan" then
+ 						local x, y, vx, vy, oz = motion(npc, nil, now_t)
+ 						if not is_hero then is_hero = NPC.IsHero(npc) end
+ 						-- finale bosses (the automatons, Cogliacci) by name too, in case the flags don't say so
+@@ -2425,6 +2435,44 @@ function fight.skipped(name)
  	return false
  end
  
@@ -82,7 +81,7 @@ index 9b5ff75..b01e8f7 100644
  local function is_save(name)
  	local base = name:gsub("_dc$", "")
  	for key in pairs(SAVES) do
-@@ -2544,17 +2591,63 @@ local function single_ok_spell(ability)
+@@ -2927,17 +2975,63 @@ local function single_ok_spell(ability)
  	return false
  end
  
@@ -147,7 +146,7 @@ index 9b5ff75..b01e8f7 100644
  local function cast_point(ability, x, y, ctx)
  	Ability.CastPosition(ability, Vector(x, y, Entity.GetAbsOrigin(ctx.hero).z), false, ctx.push == true, true, ctx.tag)
  	mark(ability)
-@@ -2708,6 +2801,15 @@ function fight.cast_spell(ability, ctx)
+@@ -3123,6 +3217,15 @@ function fight.cast_spell(ability, ctx)
  	local range = info.range + NPC.GetCastRangeBonus(hero)
  	local units = ctx.units
  
@@ -162,8 +161,8 @@ index 9b5ff75..b01e8f7 100644
 +
  	if info.kind == "save" then
  		local near = fight.nearest(hx, hy, units)
- 		if ctx.hp > 0.3 or not near or dist(hx, hy, near.x, near.y) > 900 then return false end
-@@ -2794,12 +2896,20 @@ function fight.cast_spell(ability, ctx)
+ 		if ctx.hp <= 0.30 and near and dist(hx, hy, near.x, near.y) <= 950 then
+@@ -3292,7 +3395,15 @@ function fight.cast_spell(ability, ctx)
  		mark(ability)
  		return true
  	elseif info.kind == "unit" then
@@ -178,6 +177,10 @@ index 9b5ff75..b01e8f7 100644
 +		end
 +		local u = fight.best_unit(hx, hy, pool, math.max(range, 150), info.radius, ctx.focus, true)
  		if not u then return false end
+ 		-- Never waste a single-target ultimate (Laguna, Finger, Assassinate, Nether Strike, Omni Slash...) on a low-HP trash creep!
+ 		if precious(ability) and not u.big and not u.hero and (u.hp or 0) < attack_damage(hero) * 2.5 then
+@@ -3300,8 +3411,8 @@ function fight.cast_spell(ability, ctx)
+ 		end
  		local score, burn = u.weight, hp_in({u}, function() return true end, hero)
  		if info.radius > 0 then
 -			score = circle_score(units, u.x, u.y, info.radius, 0)
@@ -187,7 +190,7 @@ index 9b5ff75..b01e8f7 100644
  		end
  		if not spell_worth(ability, ctx, score, burn) then return false end
  		Ability.CastTarget(ability, u.npc, false, ctx.push == true, true, ctx.tag)
-@@ -2807,11 +2917,44 @@ function fight.cast_spell(ability, ctx)
+@@ -3309,11 +3420,44 @@ function fight.cast_spell(ability, ctx)
  		return true
  	elseif info.kind == "ground" then
  		local radius = math.max(info.radius, 150)
@@ -234,7 +237,7 @@ index 9b5ff75..b01e8f7 100644
  		return cast_point(ability, x, y, ctx)
  	elseif info.kind == "line" then
  		local x, y, score, hits = fight.best_line(hx, hy, units, info.width, info.length, info.speed, info.delay, ctx.focus)
-@@ -3803,6 +3946,12 @@ function fight.use_item(item, ctx)
+@@ -5614,6 +5758,12 @@ function fight.use_item(item, ctx)
  	local hero = ctx.hero
  	local spec = fight.item_spec(item)
  	if not spec or NPC.HasState(hero, MUTED) or not Ability.IsCastable(item, NPC.GetMana(hero)) then return false end
@@ -247,7 +250,7 @@ index 9b5ff75..b01e8f7 100644
  	local active, beh = item_is_active(item)
  	if not active then return false end
  	local last = sent[Entity.GetIndex(item)]
-@@ -3989,6 +4138,54 @@ function fight.recall_chakram(hero, tag, push)
+@@ -5852,6 +6002,54 @@ function fight.recall_chakram(hero, tag, push)
  	return false
  end
  
@@ -302,7 +305,7 @@ index 9b5ff75..b01e8f7 100644
  ---@param hero userdata
  ---@return boolean
  function fight.busy(hero)
-@@ -4947,6 +5144,7 @@ local TEXT = {
+@@ -6776,6 +6974,7 @@ local TEXT = {
  		auto_dc_end = "Fast Leave After Match", auto_dc_end_tip = "Disconnects on the post-game screen so Auto-Search queues faster.",
  		auto_dc_delay = "Leave Delay", auto_dc_delay_tip = "Seconds to wait after victory or defeat before disconnecting.",
  		fight = "Cast Spells", fight_tip = "Uses abilities in combat and aims AoE at groups.",
@@ -310,7 +313,7 @@ index 9b5ff75..b01e8f7 100644
  		fight_style = "Combat Style", fight_style_tip = "Careful (old, pre-2.5) attacks less and plays safer: pulls back earlier, keeps more berth, saves ults for bosses. Aggressive (current) dives in the same way it does now.",
  		fight_style_modes = {"Careful (old)", "Aggressive (current)"},
  		level = "Auto-Level", level_tip = "Levels ultimate first, then priority spells for your hero.",
-@@ -4998,6 +5196,7 @@ local TEXT = {
+@@ -6827,6 +7026,7 @@ local TEXT = {
  		auto_dc_end = "Быстрый выход в конце", auto_dc_end_tip = "Сразу делает disconnect после матча, чтобы быстрее искать новый.",
  		auto_dc_delay = "Задержка выхода", auto_dc_delay_tip = "Пауза на экране итогов перед выходом.",
  		fight = "Скиллы в бою", fight_tip = "Использует способности и кидает AoE в скопления врагов.",
@@ -318,7 +321,7 @@ index 9b5ff75..b01e8f7 100644
  		fight_style = "Стиль боя", fight_style_tip = "Старый (до 2.5) — меньше агрессии: отступает раньше, держит дистанцию, бережёт ульту под босса. Нынешний — как сейчас, врывается в толпу.",
  		fight_style_modes = {"Старый (аккуратный)", "Нынешний (агрессивный)"},
  		level = "Прокачка скиллов", level_tip = "Автоматически качает ульту и приоритетные навыки героя.",
-@@ -5070,6 +5269,7 @@ do
+@@ -6899,6 +7099,7 @@ do
  	ui.status = switch(main, "Show Status", true, "\u{f108}", S.status, S.status_tip)
  
  	ui.fight = switch(tasks, "Fight", true, "\u{f71d}", S.fight, S.fight_tip)
@@ -326,7 +329,7 @@ index 9b5ff75..b01e8f7 100644
  	-- 0 = Careful (old, pre-2.5), 1 = Aggressive (current). Read everywhere combat decides how bold to be.
  	ui.fight_style = tasks:Find("Combat Style") or tasks:Combo("Combat Style", S.fight_style_modes, 0)
  	ui.fight_style:Icon("\u{f6e3}")
-@@ -5488,7 +5688,11 @@ function ext.on_order(src, data)
+@@ -7322,7 +7523,11 @@ function ext.on_order(src, data)
  			if not ext.yield_orders[ord] and ord ~= ORDER.DOTA_UNIT_ORDER_ATTACK_TARGET then return end
  			is_manual = true
  		else
@@ -339,7 +342,7 @@ index 9b5ff75..b01e8f7 100644
  		end
  	else
  		if not ext.yield_orders[ord] then return end
-@@ -6339,8 +6543,14 @@ local function read_hud()
+@@ -8180,8 +8385,14 @@ local function read_hud()
  		run.stage_start_at = now()
  		run.stage_start_pos = lh and Entity.GetAbsOrigin(lh) or run.last_al_pos
  		run.stage_teleported = false
@@ -353,23 +356,31 @@ index 9b5ff75..b01e8f7 100644
 +		run.gate_hold_until, run.gate_exit_goal = nil, nil
  		run.last_boss_pos, run.boss_center_pt = nil, nil
  		run.opened_chests, run.chest_watch, run.chest_loot_until = {}, nil, nil
- 		run.pickup_watch, run.pickup_skip_temp = nil, {}
-@@ -6439,7 +6649,14 @@ local function read_hud()
- 			end
+ 		run.pickup_watch, run.pickup_skip_temp, run.pickup_meta = nil, {}, nil
+@@ -8234,6 +8445,7 @@ local function read_hud()
  		end
  	end
-+	local prev_plate_obj = run.objectives and run.objectives.StandOnPressurePlate
- 	run.objectives = out
+ 	if run.encounter ~= prev_enc then
++		run._plate_obj_prev = nil
+ 		run.plate_avoid, run.plate_entered_at, run.plate_overlap_since, run.plate_lock_until = nil, nil, nil, nil
+ 		run.nav_cache, run.nav_cache_n, run.path_ok_cache, run.ent_cache = nil, 0, nil, nil
+ 		run.boss_center_pt, run.last_boss_pos, run.pickup_watch, run.brawl_state, run.brawl_done, run.last_ping = nil, nil, nil, nil, false, nil
+@@ -8286,6 +8498,14 @@ local function read_hud()
+ 		run.objectives = out
+ 	end
+ 	local out = run.objectives or {}
 +	-- Last pre-round start pad just completed (arena or airlock ready plate): remember it so
 +	-- the bot runs into the next room's center instead of idling on the last button.
++	local prev_plate_obj = run._plate_obj_prev
 +	if out.StandOnPressurePlate == true and prev_plate_obj == false then
 +		run.plate_done_at = now()
 +		run.arena_walk_next = nil
 +	end
++	run._plate_obj_prev = out.StandOnPressurePlate
  	if out.Survive ~= nil or out.DefeatBoss ~= nil then run.timed_stage = true end
  	if out.DefeatBoss == false then run.had_boss_obj = true end
  	if out.Survive == false then run.had_survive_obj = true end
-@@ -6588,6 +6805,10 @@ local function on_event(name, data)
+@@ -8440,6 +8660,10 @@ local function on_event(name, data)
  		if not explicit_other and run.revive_cast then
  			run.revive_cast = "done"
  			run.revive_done_at = now()
@@ -380,7 +391,7 @@ index 9b5ff75..b01e8f7 100644
  		end
  	elseif name == "ui_notification" and data.notification_type == 1 then
  		run.ten_left = now()
-@@ -6617,6 +6838,9 @@ local function on_event(name, data)
+@@ -8469,6 +8693,9 @@ local function on_event(name, data)
  		run.nav_stick = nil
  	run.plate_unmet_since = nil
  		run.had_boss_obj, run.had_survive_obj, run.boss_killed, run.boss_killed_at = false, false, false, nil
@@ -390,7 +401,7 @@ index 9b5ff75..b01e8f7 100644
  		local in_brawl_n0 = (run.encounter == "bonus_player_battle")
  		if in_brawl_n0 and run.brawl_state then
  			if run.brawl_state.done or run.brawl_done then
-@@ -6778,6 +7002,49 @@ local function next_skill(hero)
+@@ -8651,6 +8878,49 @@ local function next_skill(hero)
  		return fight.skipped(nm)
  	end
  
@@ -440,7 +451,7 @@ index 9b5ff75..b01e8f7 100644
  	-- 1) Live dc-build-brain skill_order (exact order used by winners at this difficulty)
  	local view = STATS and STATS.view and STATS.view(npc_name) or nil
  	local sorder = view and view.data and view.data.skill_order
-@@ -8520,6 +8787,36 @@ function plates.find_roshan(hero)
+@@ -10744,6 +11014,36 @@ function plates.find_roshan(hero)
  	return nil, nil, math.huge
  end
  
@@ -477,7 +488,7 @@ index 9b5ff75..b01e8f7 100644
  -- Compute a safe sprint point that curves around R'shan's 400u insta-kill grab ring (560u buffer)
  -- while keeping progress toward `goal` (the backstage exit). Returns nil if direct path to `goal` is already clear.
  function plates.roshan_escape_pt(pos, goal, rpos)
-@@ -8649,8 +8946,10 @@ function plates.explore_corridor(hero)
+@@ -10877,8 +11177,10 @@ function plates.explore_corridor(hero)
  	local pos = Entity.GetAbsOrigin(hero)
  	-- Stand STILL once on/settled at a ready plate or airlock is active; otherwise stage right up at the blue barrier!
  	local peers, ready = plates.ally_info(hero)
@@ -489,8 +500,8 @@ index 9b5ff75..b01e8f7 100644
  		run.explore_pt = nil
  		set_task("wait", "backstage")
  		return true
-@@ -10071,29 +10370,9 @@ function spot.reset()
- 	spot.active, spot.aim, spot.best, spot.logged_far, spot.last_phase = false, nil, nil, 0, 0
+@@ -12395,29 +12697,9 @@ function spot.reset()
+ 	spot._any_boss = nil
  end
  
 -function spot.is_boss_unit(name, npc)
@@ -522,7 +533,7 @@ index 9b5ff75..b01e8f7 100644
  
  -- Map-wide boss finder (no small radius cap; also tracks temporarily invulnerable bosses on the same stage plane
  -- so the bot never stands AFK in "reposition" when a boss jumps or spawns across a wide arena!)
-@@ -11300,9 +11579,10 @@ local function combat_step(hero, units, goal, pull, anchor, goal_final, exit_rus
+@@ -13762,9 +14044,10 @@ local function combat_step(hero, units, goal, pull, anchor, goal_final, exit_rus
  
  	-- Gate open — or we are standing by the barrier with the door inside arm's reach:
  	-- walk INTO it. No dithering micro-moves at the threshold (user report: stood oscillating at the door).
@@ -534,16 +545,22 @@ index 9b5ff75..b01e8f7 100644
  		walk_to(goal_final or goal, false)
  		return true
  	end
-@@ -11392,7 +11672,7 @@ local function combat_step(hero, units, goal, pull, anchor, goal_final, exit_rus
- 			or un:find("crypt", 1, true) or un:find("revive", 1, true) or un:find("respawn", 1, true) then
- 			sc = sc + 2600
- 		end
+@@ -13856,8 +14139,12 @@ local function combat_step(hero, units, goal, pull, anchor, goal_final, exit_rus
+ 		local sc = ud + (same_lane and 0 or 900)
+ 		-- Teammate-revival coffin / tombstone marker: beating it revives a fallen ally but it is NEVER
+ 		-- worth more than the live fight — hit the boss first (user report). Deprioritize hard.
+-		if u.decoy then sc = sc + 2600 end
 -		if is_boss_stage and u.big and same_lane then sc = sc - 350 end
++		local un = NPC.GetUnitName(u.npc) or ""
++		if un:find("coffin", 1, true) or un:find("casket", 1, true) or un:find("tombstone", 1, true)
++			or un:find("crypt", 1, true) or un:find("revive", 1, true) or un:find("respawn", 1, true) then
++			sc = sc + 2600
++		end
 +		if is_boss_stage and u.big and same_lane then sc = sc - 900 end
  		if u.ranged and ud < 1000 and same_lane then sc = sc - 250 end
  		if anchor and not u.ranged then
  			sc = sc + 0.8 * math.max(0, fight.dist(anchor.x, anchor.y, u.x, u.y) - 900)
-@@ -16257,6 +16537,277 @@ local function sideshow_dump(hero, kind)
+@@ -19267,6 +19554,277 @@ local function sideshow_dump(hero, kind)
  	Log.Write(string.format("[dump] --- end of %s survey ---", tostring(kind)))
  end
  
@@ -821,7 +838,7 @@ index 9b5ff75..b01e8f7 100644
  local function sideshow_step(hero, forced_kind)
  	scan_field(hero)
  	local t = now()
-@@ -16423,7 +16974,8 @@ local function sideshow_step(hero, forced_kind)
+@@ -19435,7 +19993,8 @@ local function sideshow_step(hero, forced_kind)
  			plates.clear_nav_cache()
  			return false
  		end
@@ -831,7 +848,7 @@ index 9b5ff75..b01e8f7 100644
  		if has_mount_mod then
  			if not g.open then
  				g.open = true
-@@ -16442,6 +16994,8 @@ local function sideshow_step(hero, forced_kind)
+@@ -19454,6 +20013,8 @@ local function sideshow_step(hero, forced_kind)
  			else
  				g.exit_pos, g.exit_still_t = nil, nil
  			end
@@ -840,7 +857,7 @@ index 9b5ff75..b01e8f7 100644
  			set_task("sideshow", "globe")
  			return true
  		end
-@@ -17258,16 +17812,277 @@ local function airlock_step(hero)
+@@ -20266,16 +20827,277 @@ local function airlock_step(hero)
  	run.chest_watch = nil
  	run.talk_watch = nil
  	run.approach_watch = nil
@@ -1119,7 +1136,7 @@ index 9b5ff75..b01e8f7 100644
  	-- Never interrupt an active outpost/objective channel (unless spotlight forces moving, the door is open,
  	-- a washout crowd is closing in, or we're critically hurt — then the channel is over, run!)
  	local ch_foes = ui.fight:Get() and fight.enemies(hero, pos, 520) or {}
-@@ -17293,7 +18108,12 @@ local function stage_step(hero)
+@@ -20301,7 +21123,12 @@ local function stage_step(hero)
  	local bonus_done_early = run.brawl_done or side.brawl_done or side.mbox_done or side.cannon_done or side.globe_done or side.uni_done or side.rope_done
  	if ui.objectives:Get() and wants("StandOnPressurePlate") and not backstage_open() and not bonus_done_early then
  		local near_e = ui.fight:Get() and fight.enemies(hero, pos, 600) or {}
@@ -1133,7 +1150,7 @@ index 9b5ff75..b01e8f7 100644
  			if sready.holdout_plate_step(hero) then return true end
  			if stand_on_plate(hero) then return true end
  			local _, rp_st, tc_st = plates.ally_info(hero)
-@@ -17348,19 +18168,39 @@ local function stage_step(hero)
+@@ -20356,10 +21183,22 @@ local function stage_step(hero)
  	end
  	local _, roshan_pos, roshan_dist = plates.find_roshan(hero)
  	local roshan_live = roshan_pos ~= nil
@@ -1156,6 +1173,14 @@ index 9b5ff75..b01e8f7 100644
 +	end
  	if want_exit and exit_goal then
  		local t_now = now()
+ 		-- FINALE urgency phases for the OPEN door (Survive curtain), by seconds left on the clock:
+@@ -20369,13 +21208,25 @@ local function stage_step(hero)
+ 		local fleft = phase_left()
+ 		local finale_phase = fleft and (fleft > 20 and 1 or (fleft > 8 and 2 or 3)) or 2
+ 		if finale_phase == 3 then run.finale_commit_until = t_now + 1.3 end
++		-- In the last seconds upstream commits into the door; that overrides our hold-and-defend.
++		local door_commit = finale_phase == 3 or (run.finale_commit_until and t_now < run.finale_commit_until)
++		-- Sticky gate context: a single HUD flicker must not drop the hold/exit branch.
 +		run.gate_hold_until, run.gate_exit_goal = t_now + 2.5, exit_goal
 +		-- Occupied the hold spot with enemies around: no loot runs at all. The door is where
 +		-- every monster piles up, so stepping out for a coin is what gets the hero killed.
@@ -1170,12 +1195,13 @@ index 9b5ff75..b01e8f7 100644
  		local boss_just_died = (not roshan_live) and (run.boss_killed or run.objectives.DefeatBoss == true)
  			and (ui.boss_coins and ui.boss_coins:Get())
  		if boss_just_died and not run.boss_killed_at then run.boss_killed_at = t_now end
--		if boss_just_died and (t_now - (run.boss_killed_at or t_now)) < 9.5 and hp_frac(hero) > 0.25 then
-+		if boss_just_died and not hold_guard and (t_now - (run.boss_killed_at or t_now)) < 9.5 and hp_frac(hero) > 0.25 then
+-		if boss_just_died and finale_phase ~= 3 and (t_now - (run.boss_killed_at or t_now)) < 9.5 and hp_frac(hero) > 0.25 then
++		if boss_just_died and finale_phase ~= 3 and not hold_guard
++			and (t_now - (run.boss_killed_at or t_now)) < 9.5 and hp_frac(hero) > 0.25 then
  			local b_coin, b_info = nearest_pickup(hero, 2200, {fast = true, coins_only = true, safe_only = true, include_physical = true})
  			-- A coin sitting safely inside the Puppet King's ring is fair game; nothing else is worth it while spotlighting
  			local in_spot_ok = (not spot.active) or (b_info and spot.point_inside(b_info.pos.x, b_info.pos.y, 44))
-@@ -17379,6 +18219,120 @@ local function stage_step(hero)
+@@ -20394,6 +21245,120 @@ local function stage_step(hero)
  				return true
  			end
  		end
@@ -1242,7 +1268,7 @@ index 9b5ff75..b01e8f7 100644
 +				log(team_left and "gate hold: team crossed, leaving" or "gate hold: room clear, leaving")
 +			end
 +		end
-+		if not run.gate_leave and not run.in_vestibule then
++		if not run.gate_leave and not run.in_vestibule and not door_commit then
 +			run.gate_hold_since = run.gate_hold_since or t_now
 +			local hold_pt = hold_spot(exit_goal)
 +			local at_hold = (hold_pt - pos):Length2D() <= 200
@@ -1296,65 +1322,17 @@ index 9b5ff75..b01e8f7 100644
  		if not run.backstage_since then
  			-- Gate JUST opened: purge stale closed-curtain nav cache & drop any old kite heading immediately!
  			run.backstage_since = t_now
-@@ -17619,6 +18573,9 @@ local function stage_step(hero)
- 		run.backstage_since = nil
+@@ -20687,6 +21652,9 @@ local function stage_step(hero)
  		run.rush_commit_until, run.rush_blk_at = nil, nil
  		run.in_vestibule, run.barrier_locked, run.door_hyst = nil, nil, nil
+ 		run.exit_push, run.exit_push_ban = nil, nil
 +		run.gate_hold_since = nil
 +		run.leave_team_since, run.leave_clear_since = nil, nil
 +		run.gate_hold_until, run.gate_exit_goal = nil, nil
  	end
  	-- Adaptive exit positioning on Survive stages (auto balance, no user setting):
  	-- On easy/safe rooms (healthy HP, manageable crowd), fight actively across the ENTIRE arena for 3★ Cogs & gold
-@@ -17649,8 +18606,10 @@ local function stage_step(hero)
- 			local lim_s = engage_limit(hero, hp_now)
- 			local overwhelmed = (hp_now < 0.72 and cw > lim_s * 1.45) or (cw > lim_s * 2.25)
- 			local in_danger = hp_now < 0.44 or overwhelmed
--			-- Buffer before gate opens: 8s standard (14s when hurt/overwhelmed, 11s in long corridors)
--			local buf = (in_danger and 14 or (corridor and 11 or 8))
-+			-- Buffer before gate opens: 4s standard (7s when hurt/overwhelmed, 5s in long corridors).
-+			-- The old 8/11/14 buffer started the retreat around 20s left, which made the bot abandon
-+			-- the fight far too early. Now it keeps clearing enemies and only edges toward the door.
-+			local buf = (in_danger and 7 or (corridor and 5 or 4))
- 			local flood_raw = left < travel + buf
- 			local t_fl = now()
- 			-- 1.8s hysteresis stops fight <-> to_exit flip-flopping every 0.3s when crowd oscillates near the threshold
-@@ -17662,24 +18621,23 @@ local function stage_step(hero)
- 			local flood = flood_raw or (run.exit_commit_until ~= nil and left < travel + buf + 2.5)
- 			if ui.optional:Get() and carrying_crystal(hero) and optional_safe(hero) and optional_step(hero) then return true end
- 			if not flood and ui.optional:Get() and optional_safe(hero) and optional_step(hero) then return true end
--			local leash = left <= 6 and 210 or (flood and (in_danger and 380 or 540) or 2600)
-+			local leash = left <= 5 and 210 or (flood and (in_danger and 420 or 620) or 2600)
- 			-- Gentle kite bias toward exit early; tighten only during the final approach
--			local pull_win = in_danger and 24 or 16
--			if left <= math.max(10, buf + 3) then
--				anchor_pull = 1.25 + (1 - left / math.max(10, buf + 3)) * 1.15
-+			local pull_win = in_danger and 12 or 8
-+			if left <= math.max(7, buf + 2) then
-+				anchor_pull = 1.25 + (1 - left / math.max(7, buf + 2)) * 1.15
- 			elseif left <= pull_win then
- 				anchor_pull = 0.38 + (pull_win - left) / math.max(6, pull_win) * 0.55
- 			else
- 				anchor_pull = (in_danger and 0.24) or 0.08
- 			end
- 			local hurt = not flood and hp_now < 0.42
--			-- Never truncate room reach 36s early on easy rooms! Only shrink when clock approaches `travel + buf`.
--			-- Once `flood` is active (or left <= 10), NEVER leave the exit path to chase creeps away from `hold`!
--			local shrink_t = in_danger and 18 or 11
--			local reach = math.max(leash, (left - shrink_t) * speed * 0.78)
--			local fighting = (not flood or (left > 10 and d <= 380 and not in_danger)) and #units > 0 and eff_d <= reach
--			hunt_reach = (left > 18 and not in_danger) and 5800
--				or (left > 12 and math.max(2600, reach) or (left > 8 and 650 or 320))
-+			-- Keep fighting while retreating; shrink reach only when the clock is really close.
-+			local shrink_t = in_danger and 10 or 7
-+			local reach = math.max(leash, (left - shrink_t) * speed * 0.90)
-+			local fighting = (not flood or (left > 4 and not in_danger and d <= 1200)) and #units > 0 and eff_d <= reach
-+			hunt_reach = (left > 12 and not in_danger) and 5800
-+				or (left > 8 and math.max(2600, reach) or (left > 5 and 1250 or 520))
- 			if fighting then run.progress = nil end
- 			if corridor and fighting and eff_d > leash then corridor_goal = hold end
- 			local stuck, closest, slow = false, nil, 0
-@@ -17745,8 +18703,17 @@ local function stage_step(hero)
+@@ -20821,8 +21789,17 @@ local function stage_step(hero)
  	end
  	local is_boss_stage = (not open and not run.boss_killed)
  		and (wants("DefeatBoss") or run.had_boss_obj or spot.boss ~= nil or live_boss ~= nil or is_boss_enc)
@@ -1373,7 +1351,7 @@ index 9b5ff75..b01e8f7 100644
  		local hp_low = hp_frac(hero)
  		if hp_low < 0.46 then
  			local hdrop, hinfo = nearest_pickup(hero, 2400, {fast = true, safe_only = true, heal_priority = true, heal_only = true, hp_thresh = 0.62, include_physical = true})
-@@ -17765,6 +18732,46 @@ local function stage_step(hero)
+@@ -20841,6 +21818,46 @@ local function stage_step(hero)
  	end
  	-- Mid-fight boss coin pickup DISABLED (bug: robbed boss DPS, got the hero killed).
  	-- Coins don't despawn — the post-kill sweep above collects them.
@@ -1420,7 +1398,7 @@ index 9b5ff75..b01e8f7 100644
  	if ui.fight:Get() then
  		-- Boss & Brawl arenas are wide spaces: engage up to 3400u directly before dropping to map-wide hunt!
  		local raw_units = fight.enemies(hero, pos, (is_boss_stage or is_brawl) and 3400 or 1400)
-@@ -17778,12 +18785,76 @@ local function stage_step(hero)
+@@ -20854,12 +21871,76 @@ local function stage_step(hero)
  				-- On killable boss stages, NEVER drift toward the exit — keep full aggression on the boss!
  				local eff_hold = (is_boss_stage and not run.survive_boss) and nil or hold
  				local eff_pull = (is_boss_stage and not run.survive_boss) and nil or anchor_pull
@@ -1496,19 +1474,26 @@ index 9b5ff75..b01e8f7 100644
 +	end
  	-- Quiet room button/plate pickup: includes penultimate / pre-boss 4-button rooms when no enemies have spawned yet!
  	-- NEVER run pre-round start-button fallback after any minigame has already finished or while Big Top Brawl is active!
- 	local quiet_no_enemies = #fight.enemies(hero, pos, 3200) == 0
-@@ -18147,6 +19218,10 @@ local function pick_revive(hero)
+ 	-- DefeatBoss stages have NO pressure-plate objective: never stand/wait on star pads silently there.
+@@ -21279,14 +22360,9 @@ local function pick_revive(hero)
  
  	local fell = Entity.GetAbsOrigin(hero)
  	local goal, gate_open = revive_goal(hero)
-+	-- Boss room: revive at the exit (revive_goal does that), then go back to the middle.
+-	-- Boss stages: the fight happens at the ARENA CENTER — revive there, not next to the
+-	-- sealed gate (user: "возраждается не у ворот а по центру примерно").
+-	-- Once the gate/backstage is open we keep the exit rush (escape, not fight).
+-	local boss_mode = (wants("DefeatBoss") or spot.boss ~= nil) and not gate_open
+-	local boss_mid = boss_mode and spot.arena_center(hero, fell) or nil
+-	if boss_mid then
+-		goal = boss_mid
+-		log("revive: boss stage -> anchoring to arena center", string.format("%.0f,%.0f", boss_mid.x, boss_mid.y))
++	-- Boss room: revive at the exit (safe), then return to the center to fight.
 +	if wants("DefeatBoss") or run.had_boss_obj or (run.encounter or ""):lower():find("boss", 1, true) then
 +		run.revive_center_until = t + 16
-+	end
+ 	end
  	local step = (run.revive_step or 0) + 1
  	if step > 6 then step = 1 end
- 	run.revive_step = step
-@@ -18217,6 +19292,87 @@ local function pick_revive(hero)
+@@ -21359,6 +22435,87 @@ local function pick_revive(hero)
  		tag_name, best.x, best.y, (best - fell):Length2D(), dex, best_c))
  end
  
@@ -1596,7 +1581,7 @@ index 9b5ff75..b01e8f7 100644
  local function think(hero)
  	if not Entity.IsAlive(hero) then
  		set_task("dead")
-@@ -18295,6 +19451,18 @@ local function selfplay_on_update_body()
+@@ -21473,6 +22630,18 @@ local function selfplay_on_update_body()
  	end
  	if ext.check_auto_leave(hero, t) then return end
  	read_hud()
@@ -1615,7 +1600,7 @@ index 9b5ff75..b01e8f7 100644
  	survey_optional(hero)
  	if Entity.IsAlive(hero) then spot.scan(hero, t) else spot.active, spot.aim, spot.best = false, nil, nil end
  	if ext.enabled() then ext.tick(hero, t) end
-@@ -18389,6 +19557,7 @@ local function selfplay_on_update_body()
+@@ -21571,6 +22740,7 @@ local function selfplay_on_update_body()
  		run.next_ground = t + 0.3
  		mark_ground(hero)
  	end
@@ -1623,16 +1608,16 @@ index 9b5ff75..b01e8f7 100644
  	think(hero)
  	-- Keep auto-leave countdown visible in the status bar while still ticking safely
  	if ext.leave_countdown_at then
-@@ -18539,6 +19708,7 @@ end
- 
- function selfplay.OnGameEnd()
+@@ -21766,6 +22936,7 @@ function selfplay.OnGameEnd()
+ 	run._unit_stat_c, run._obj_hud_next = nil, nil
+ 	__reset_pchan()
  	run.on, run.armed = false, false
 +	pets.last, pets.pid, pets.pid_at, pets.next = {}, nil, 0, 0
  	run.arrow, run.hints, run.dialog, run.talked, run.visits, run.talk_retries, run.talk_watch, run.airlock = nil, {}, nil, {}, {}, {}, nil, nil
  	run.shop_finishes, run.shop_closed, run.talk_direct_until, run.walk_direct = {}, nil, nil, nil
  	run.airlock_at, run.last_dialog_end, run.backstage_since, run.plate_direct_until = nil, nil, nil, nil
-@@ -18547,6 +19717,10 @@ function selfplay.OnGameEnd()
- 	run.old_npc_pts, run.old_al_pts, run.bad_airlock_npcs, run.cur_airlock_seen = {}, {}, {}, {npcs = {}, als = {}}
+@@ -21774,6 +22945,10 @@ function selfplay.OnGameEnd()
+ 	run.old_npc_pts, run.old_al_pts, run.old_plate_pts, run.bad_airlock_npcs, run.cur_airlock_seen = {}, {}, {}, {}, {npcs = {}, als = {}}
  	run.nav_cache, run.nav_cache_n, run.path_ok_cache, run.ent_cache, run.walk_detour = nil, 0, nil, nil, nil
  	run.had_boss_obj, run.had_survive_obj, run.boss_killed, run.backstage_event = false, false, false, false
 +	run.gate_hold_since = nil
@@ -1642,15 +1627,15 @@ index 9b5ff75..b01e8f7 100644
  	run.escort_vip, run.escort_since, run.escort_rocks, run.escort_watch, run.escort_roam = nil, nil, nil, nil, nil
  	run.approach_watch, run.explore_pt, run.explore_next, run.last_al_pos, run.next_al_track = nil, nil, nil, nil, nil
  	run.barrier_cache, run.barrier_locked, run.barrier_tgt, run.in_vestibule, run.exit_commit_until, run.cap_peel_until = nil, nil, nil, nil, nil, nil
-@@ -18770,6 +19944,7 @@ local ORDER = {
- 	"void_spirit", "muerta", "keeper_of_the_light", "spirit_breaker", "techies", "marci", "kez",
+@@ -22004,6 +23179,7 @@ local ORDER = {
  	"dazzle", "oracle", "arc_warden", "invoker",
+ 	"bex", "dawnbreaker",
  }
 +
  --#endregion
  
  local GS = (Enum and Enum.GameState) or {}
-@@ -18875,12 +20050,13 @@ local function hero_order()
+@@ -22109,12 +23285,13 @@ local function hero_order()
  			for _, name in ipairs(enabled) do
  				if HEROES[name] then out[#out + 1] = name end
  			end
@@ -1668,7 +1653,7 @@ index 9b5ff75..b01e8f7 100644
  		end
  	end
  	return out
-@@ -19627,16 +20803,23 @@ local sniper = {}
+@@ -22920,16 +24097,23 @@ local sniper = {}
  
  local PAGES = __require("assets.dc_menu")
  local shared = __require("assets.dc_shared")
@@ -1692,7 +1677,7 @@ index 9b5ff75..b01e8f7 100644
  	},
  }
  
-@@ -19652,11 +20835,27 @@ local ui = {}
+@@ -22945,11 +24129,27 @@ local ui = {}
  ui.enable = menu:Find("Assassinate Captains") or menu:Switch("Assassinate Captains", true, "\u{f05b}")
  ui.enable:ForceLocalization(S.enable)
  ui.enable:ToolTip(S.enable_tip)
@@ -1720,7 +1705,7 @@ index 9b5ff75..b01e8f7 100644
  
  -- captains count as heroes for the game; bosses do too, so they're left out by name
  ---@return boolean captain
-@@ -19676,8 +20875,86 @@ local function worth(npc)
+@@ -22969,8 +24169,86 @@ local function worth(npc)
  	return true, scale
  end
  
@@ -1809,7 +1794,7 @@ index 9b5ff75..b01e8f7 100644
  end
  
  function sniper.OnUpdate()
-@@ -19687,13 +20964,14 @@ function sniper.OnUpdate()
+@@ -22980,13 +24258,14 @@ function sniper.OnUpdate()
  	next_check = t + 0.1
  	local hero = Heroes.GetLocal()
  	if not hero or NPC.GetUnitName(hero) ~= "npc_dota_hero_sniper" or not Entity.IsAlive(hero) then return end
@@ -1825,7 +1810,7 @@ index 9b5ff75..b01e8f7 100644
  	local best, best_hp
  	for _, npc in ipairs(NPCs.InRadius(Entity.GetAbsOrigin(hero), range, Entity.GetTeamNum(hero), Enum.TeamType.TEAM_ENEMY, true, true) or {}) do
  		if not NPC.IsHero(npc) and Entity.IsAlive(npc) and not Entity.IsDormant(npc) and not NPC.IsWaitingToSpawn(npc) then
-@@ -19720,6 +20998,7 @@ local protobuf = __require("protobuf")
+@@ -23013,6 +24292,7 @@ local protobuf = __require("protobuf")
  local JSON = __require("assets.JSON")
  local PAGES = __require("assets.dc_menu")
  local STATS = __require("assets.dc_stats")
@@ -1833,7 +1818,7 @@ index 9b5ff75..b01e8f7 100644
  
  --#region Text
  local TEXT = {
-@@ -19754,6 +21033,7 @@ local TEXT = {
+@@ -23047,6 +24327,7 @@ local TEXT = {
  			ditto = "Duplicate on the item with main-spell augments", doozy = "Augment Amplifier on your best item",
  			egg_keeper = "Take the egg, turn it in after the boss", rubick = "Buy the Tome of Aghanim",
  			souvenir = "Best souvenir: %s (%s tier)",
@@ -1841,7 +1826,7 @@ index 9b5ff75..b01e8f7 100644
  		},
  	},
  	ru = {
-@@ -19787,6 +21067,7 @@ local TEXT = {
+@@ -23080,6 +24361,7 @@ local TEXT = {
  			ditto = "Копировать на предмете с примочками главного навыка", doozy = "Усилитель на лучший предмет",
  			egg_keeper = "Взять яйцо и сдать после босса", rubick = "Купить Tome of Aghanim",
  			souvenir = "Лучший сувенир: %s (ранг %s)",
@@ -1849,7 +1834,7 @@ index 9b5ff75..b01e8f7 100644
  		},
  	},
  }
-@@ -21380,12 +22661,32 @@ local function strip_dc(name)
+@@ -24673,12 +25955,32 @@ local function strip_dc(name)
  	return (name:gsub("_dc$", ""))
  end
  
@@ -1882,7 +1867,7 @@ index 9b5ff75..b01e8f7 100644
  	if short:sub(1, #key + 1) ~= key .. "_" then return nil end
  	for i, stem in ipairs(plan().abilities) do
  		if short:find(stem, 1, true) then return i == 1 and 1.6 or 1.2, i == 1 end
-@@ -21405,6 +22706,9 @@ end
+@@ -24698,6 +26000,9 @@ end
  
  --#region Panels
  local cached = {}
@@ -1891,8 +1876,8 @@ index 9b5ff75..b01e8f7 100644
 +local craft_cache = {box = nil, scan_at = nil}
  local function find(id, prefer_custom)
  	local panel = cached[id]
- 	if panel then
-@@ -21436,6 +22740,7 @@ local function find(id, prefer_custom)
+ 	local t_now = os.clock()
+@@ -24736,6 +26041,7 @@ local function find(id, prefer_custom)
  	return cached[id]
  end
  
@@ -1900,7 +1885,7 @@ index 9b5ff75..b01e8f7 100644
  local function each_child(panel, fn, depth)
  	if not panel then return end
  	depth = depth or 0
-@@ -21449,6 +22754,7 @@ local function each_child(panel, fn, depth)
+@@ -24749,6 +26055,7 @@ local function each_child(panel, fn, depth)
  		if ok_c and child then
  			local ok_cv, cvalid = pcall(B._pvalid, child)
  			if ok_cv and cvalid then
@@ -1908,7 +1893,7 @@ index 9b5ff75..b01e8f7 100644
  				local ok_f, res = pcall(fn, child)
  				if ok_f and res ~= false then each_child(child, fn, depth + 1) end
  			end
-@@ -22150,24 +23456,36 @@ local function read_craftable_specials(specials, counts)
+@@ -25450,24 +26757,36 @@ local function read_craftable_specials(specials, counts)
  		end
  	end
  
@@ -1961,7 +1946,7 @@ index 9b5ff75..b01e8f7 100644
  		each_child(shop_root, function(p)
  			if craft_lbl or not p:IsVisible() then return false end
  			local pid = p:GetID() or ""
-@@ -22193,6 +23511,7 @@ local function read_craftable_specials(specials, counts)
+@@ -25493,6 +26812,7 @@ local function read_craftable_specials(specials, counts)
  			craft_box = craft_lbl:GetParent()
  		end
  	end
@@ -1969,9 +1954,9 @@ index 9b5ff75..b01e8f7 100644
  
  	if craft_box then
  		-- Scale max button dimensions with shop_root width so 1440p and 4K displays are never clipped!
-@@ -23056,6 +24375,19 @@ end
- function B.build_mult(name, v, counts, free_slots, surv_owned, prof, fallback_cost, is_upgrade, consumed_max_c, base_worth)
- 	if not name or B.NEVER_BUY[name] then return 0, "banned", false end
+@@ -26365,6 +27685,19 @@ function B.build_mult(name, v, counts, free_slots, surv_owned, prof, fallback_co
+ 	if prof and not prof.attacker and (name == "item_mask_of_madness" or name == "item_morbid_mask") then
+ 		return 0, "banned_caster", false end
  	if B.same_count(counts, name) > 0 then return 0.25, "copy", false end
 +	-- Training Scope (Sniper only): Aghanim's Scepter is a core Assassinate upgrade even
 +	-- though replay stats usually don't list it for Sniper.
@@ -1989,7 +1974,7 @@ index 9b5ff75..b01e8f7 100644
  	local d = ITEM_DATA[name]
  	local c = B.item_cost(name, fallback_cost)
  	local raw_comp = B.is_raw_component(name)
-@@ -23454,6 +24786,17 @@ local function item_worth(item, prof, copies, fallback_cost)
+@@ -26763,6 +28096,17 @@ local function item_worth(item, prof, copies, fallback_cost)
  	-- a second copy keeps its stats, but unique passives and actives don't stack
  	if copies and copies > 0 then effect = effect * 0.15 end
  	local total = B.clamp(stats + effect, c * 0.50, c * 1.15)
@@ -2007,7 +1992,7 @@ index 9b5ff75..b01e8f7 100644
  	return total, stats, effect
  end
  
-@@ -23626,6 +24969,9 @@ local function augment_worth(aug, host, prof, v, state)
+@@ -26941,6 +28285,9 @@ local function augment_worth(aug, host, prof, v, state)
  	end
  
  	local factor, main = ability_factor(id)
@@ -2017,7 +2002,7 @@ index 9b5ff75..b01e8f7 100644
  	local kinds = 0
  	for _, line in ipairs(aug.lines) do
  		local lf = line_factor(line)
-@@ -23642,7 +24988,7 @@ local function augment_worth(aug, host, prof, v, state)
+@@ -26957,7 +28304,7 @@ local function augment_worth(aug, host, prof, v, state)
  	kinds = #aug.lines > 0 and kinds / #aug.lines or 1
  
  	local f = factor or (id:find("relic_", 1, true) and 1.05 or 0.78)
@@ -2026,7 +2011,7 @@ index 9b5ff75..b01e8f7 100644
  		or (factor ~= nil and factor >= 1.2 and kinds >= 1.25) or (rarity >= 4 and f >= 1.0 and kinds >= 1.05)
  	if is_great then
  		aug.fit = "great"
-@@ -23654,11 +25000,11 @@ local function augment_worth(aug, host, prof, v, state)
+@@ -26969,11 +28316,11 @@ local function augment_worth(aug, host, prof, v, state)
  
  	if has_stat and is_scroll then
  		local heur = B.clamp((factor or 0.95) * kinds, 0.72, 1.38)
@@ -2040,7 +2025,7 @@ index 9b5ff75..b01e8f7 100644
  	end
  	-- Item-attached augment: apply both ability/line fit AND dc-build-brain stat_mult!
  	local fit_val = base * f * kinds
-@@ -24329,6 +25675,7 @@ local function recover_dialog()
+@@ -27665,6 +29012,7 @@ local function recover_dialog()
  		if not shop_vis and t_now - (dialog.opened or 0) > 0.35 then
  			dialog = nil
  			shop.offers, shop.specials, shop.picked = {}, {scrolls = {}, offers = {}}, {}
@@ -2048,7 +2033,7 @@ index 9b5ff75..b01e8f7 100644
  		end
  		return
  	end
-@@ -25527,6 +26874,80 @@ local function best_souvenir(dialog_panel)
+@@ -29001,6 +30349,80 @@ local function best_souvenir(dialog_panel)
  	return best, best_points, best_panel
  end
  
@@ -2129,7 +2114,7 @@ index 9b5ff75..b01e8f7 100644
  local function option_panel(dialog_panel, key)
  	local titles = key and OPTION_TITLES[key]
  	if not titles then return nil end
-@@ -25572,6 +26993,12 @@ local function npc_target(panel)
+@@ -29046,6 +30468,12 @@ local function npc_target(panel)
  	local relic, points, souvenir_panel
  	-- souvenir pictures linger in the dialog panel; Crumpy's event calls him souvenir_dealer
  	if dnpc:find("door_prize", 1, true) or dnpc:find("crumpy", 1, true) or dnpc:find("souvenir_dealer", 1, true) then
@@ -2142,8 +2127,8 @@ index 9b5ff75..b01e8f7 100644
  		relic, points, souvenir_panel = best_souvenir(panel)
  	end
  	if relic and points and points > 0 then
-@@ -28597,17 +30024,44 @@ local function in_mode()
- 	return Engine.IsInGame() and Engine.GetLevelNameShort() == "camp"
+@@ -32098,17 +33526,44 @@ local function in_mode()
+ 	return v
  end
  
 +local function keys_n(t)
@@ -2189,7 +2174,7 @@ index 9b5ff75..b01e8f7 100644
  end
  
  function build.OnUpdate()
-@@ -28659,6 +30113,7 @@ end
+@@ -32165,6 +33620,7 @@ end
  
  function build.OnGameEnd()
  	dialog, shop.offers, shop.picked, shop.save_target, shop.state, shop.view = nil, {}, nil, nil, nil, nil

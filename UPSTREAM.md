@@ -11,7 +11,8 @@
 | `main` | актуальный upstream + наши правки |
 | `upstream-import` | коммит «Импорт upstream X» (файл приведён к корню репо), база для rebase |
 | `ours-2.5.1` | старый снимок 2.5.1 + наши правки (для истории) |
-| `patches/dark_carnival-ours.patch` | текущий патч наших правок в формате `git am` / `git apply` |
+| `backup-main-2.5.4` | снимок `main` до перехода на 2.5.5 (для истории) |
+| `patches/dark_carnival-ours.patch` | текущий кумулятивный патч наших правок (`git diff` / `git apply`) |
 | теги `dark-carnival-vX.Y.Z` | официальные версии автора |
 
 Файл автора в его репозитории лежит в `dark_carnival/dark_carnival.lua`.
@@ -21,7 +22,7 @@
 
 ```bat
 git fetch upstream --tags --force
-update-upstream.cmd dark-carnival-v2.5.4
+update-upstream.cmd dark-carnival-v2.5.5
 ```
 
 Скрипт `update-upstream.cmd`:
@@ -47,7 +48,7 @@ git branch -f upstream-import import-<tag>
 :: проверка синтаксиса
 node <local-tools>\check2.js
 :: пересобрать патч-файл
-cmd /c "git format-patch -1 main --stdout > patches\dark_carnival-ours.patch"
+cmd /c "git diff upstream-import main -- dark_carnival.lua > patches\dark_carnival-ours.patch"
 :: задеплоить в чит
 copy /Y dark_carnival.lua <cheat_dir>\scripts\dark_carnival.lua
 ```
@@ -70,10 +71,21 @@ copy /Y dark_carnival.lua <cheat_dir>\scripts\dark_carnival.lua
 
 ## Наши правки (что внутри патча)
 
-- удержание открытого выхода (защёлки, HP ≤ 30%, R'shan, союзники);
-- R'shan = `npc_dota_cosmic_roshan` (включая dormant) + диагностика `[Rshan]`;
-- Снайпер: Assassinate только с примочкой; общий кастер — только по боссам;
-- не уступать «внешнему доджеру» безымянным ордерам чужих скриптов;
-- сход с плит при старте раунда;
-- heartbeat `[State]` для диагностики залипаний;
-- из авто-пика убрана логика билетов.
+- удержание открытого выхода: защёлки, уход при HP ≤ 30%, 2+ союзниках за дверью,
+  R'shan у двери, без лута под давлением; в последние секунды — приоритет входа;
+- R'shan = `npc_dota_cosmic_roshan` (включая dormant): не цель, проход в дверь,
+  спринт от зоны захвата;
+- Снайпер + Training Scope (только Sniper): авто-добивание капитанов, учёт стаков
+  и урона, резерв маны под Assassinate, приоритет примочек Assassinate и Training
+  Scope, Aghanim's Scepter как core, редкая/легендарная примочка вместо нового
+  сувенира у Door Prize/Crumpy;
+- общий кастер: Assassinate только по боссам; Shrapnel раскладывается по разным
+  кучам, Take Aim не жмётся при врагах ближе ~700;
+- Legion Commander: follow при готовой ульте, стойка в арене Gladiators Unite,
+  на босс-этапах LC/арена игнорируются;
+- управление призывами/клонами/иллюзиями (Control Units);
+- Rolling Globe: самостоятельный сбор attribute-томов и сердец с уклонением;
+- выход в центр арены после кнопок/airlock; после ревайва у выхода — возврат в центр;
+- магазин: кэш craft-контейнера, rate-limit текстового скана, `[ShopDiag]` под Perf Log;
+- исправлен порядок героев в авто-пике; чужие безымянные ордера не блокируют Self-Play;
+- диагностика `[State]`/`[Rshan]` только под Debug Log.

@@ -20555,6 +20555,69 @@ end
 
 ---@return boolean active
 ---@return number radius
+-- The Gladiators Unite arena is a point-target AoE (radius 625, 12s) at the cast location.
+-- Allied units inside get a "gladiators unite" buff, so that buff is our client-side way to
+-- find active arenas: stand near a buffed ally, not behind the LC.
+local GLADIATOR_MODS = {
+	"modifier_legion_commander_gladiators_unite",
+	"modifier_dark_carnival_gladiators_unite",
+}
+
+local function gladiator_buffed(unit)
+	if not unit then return false end
+	for _, m in ipairs(GLADIATOR_MODS) do
+		local ok, v = pcall(NPC.HasModifier, unit, m)
+		if ok and v == true then return true end
+	end
+	for _, m in ipairs(NPC.GetModifiers(unit) or {}) do
+		local mn = (Modifier.GetName(m) or ""):lower()
+		-- Only the arena buff itself; permanent damage/armor stacks also contain "gladiators_unite"
+		-- in their names and must NOT be treated as an active arena.
+		if mn:find("gladiators_unite", 1, true)
+			and not mn:find("permanent", 1, true) and not mn:find("bonus", 1, true)
+			and not mn:find("cooldown", 1, true) and not mn:find("passive", 1, true) then
+			return true
+		end
+	end
+	return false
+end
+
+local legion_arena_cache = {at = 0, pt = nil, inside = false}
+local legion_arena_last = {pt = nil, until_t = 0}
+
+---@return Vector|nil nearest active arena center, boolean hero_inside
+local function legion_arena_pt(hero, lc)
+	local t = now()
+	if t < legion_arena_cache.at then return legion_arena_cache.pt, legion_arena_cache.inside end
+	local hpos = Entity.GetAbsOrigin(hero)
+	local inside = gladiator_buffed(hero)
+	local team = Entity.GetTeamNum(hero)
+	local best, best_d
+	local function consider(unit)
+		if unit ~= hero and Entity.IsAlive(unit) and gladiator_buffed(unit) then
+			local p = Entity.GetAbsOrigin(unit)
+			local d = (p - hpos):Length2D()
+			if not best_d or d < best_d then best, best_d = p, d end
+		end
+	end
+	for _, h in ipairs(Heroes.GetAll()) do consider(h) end
+	if not best then
+		local ok, allies = pcall(NPCs.InRadius, hpos, 2600, team, Enum.TeamType.TEAM_FRIEND, true, false)
+		if ok and type(allies) == "table" then
+			for _, a in ipairs(allies) do consider(a) end
+		end
+	end
+	if not best and lc and Entity.IsAlive(lc) and gladiator_buffed(lc) then
+		best = Entity.GetAbsOrigin(lc)
+	end
+	if not best and inside then best = hpos end
+	if best then
+		legion_arena_last.pt, legion_arena_last.until_t = best, t + 12.0
+	end
+	legion_arena_cache.at, legion_arena_cache.pt, legion_arena_cache.inside = t + 0.25, best, inside
+	return best, inside
+end
+
 local function legion_ult_state(lc, t)
 	if not lc then return false, 700 end
 	local idx = Entity.GetIndex(lc)
@@ -20611,8 +20674,9 @@ local function legion_ult_state(lc, t)
 	local function has_mod(unit)
 		for _, m in ipairs(NPC.GetModifiers(unit) or {}) do
 			local mn = (Modifier.GetName(m) or ""):lower()
-			if (mn:find("gladiators_unite", 1, true) or mn:find("gladiator", 1, true)
-				or (mn:find("legion_commander", 1, true) and mn:find("unite", 1, true)))
+			-- Arena buff only: permanent damage/armor stacks contain the same words.
+			if mn:find("gladiators_unite", 1, true)
+				and not mn:find("permanent", 1, true) and not mn:find("bonus", 1, true)
 				and not mn:find("cooldown", 1, true) and not mn:find("passive", 1, true)
 				and not mn:find("talent", 1, true) then
 				return true
@@ -21430,15 +21494,33 @@ local function stage_step(hero)
 	if legion and not exit_priority then
 		legion_ult, legion_ult_r, legion_ready = legion_ult_state(legion, now())
 	end
-	if legion_ult and legion_pos then
-		local ld = (legion_pos - pos):Length2D()
-		if ld > math.max(120, legion_ult_r - 100) then
+	-- Active Gladiators Unite arenas are detected by the ally buff (they are placed at the cast
+	-- point, not on the LC). Follow the nearest buffed ally, not the LC's movement.
+	local arena_pt, arena_inside = nil, false
+	if not exit_priority then
+		arena_pt, arena_inside = legion_arena_pt(hero, legion)
+	end
+	local arena_mem = (legion_arena_last.pt and now() < legion_arena_last.until_t) and legion_arena_last.pt or nil
+	if not legion_ult and not arena_pt then legion_arena_last.pt, legion_arena_last.until_t = nil, 0 end
+	local legion_zone = arena_pt or (legion_ult and (arena_mem or legion_pos)) or nil
+	local close_foes = fight.enemies(hero, pos, 720)
+	local in_danger = #close_foes > 0
+	local zone_dist = legion_zone and (legion_zone - pos):Length2D() or math.huge
+	-- Do not spend the fight running to the LC/arena: if monsters are already on top of us,
+	-- only step into the zone when it is right next to us.
+	local can_run_zone = legion_zone ~= nil and zone_dist <= 1200 and (not in_danger or zone_dist <= 450)
+	if legion_zone and not exit_priority and (arena_inside or can_run_zone) then
+		local inside = arena_inside
+		if not inside and arena_pt == nil then
+			inside = zone_dist <= math.max(120, legion_ult_r - 120)
+		end
+		if not inside then
 			if ui.fight:Get() then
 				local zone_units = fight.enemies(hero, pos, 900)
 				if #zone_units > 0 then fight_step(hero, zone_units, true, true, {kiting = true, max_cp = 0.20}) end
 			end
 			set_task("fight", "legion zone")
-			walk_to(legion_pos, false)
+			walk_to(legion_zone, false)
 			return true
 		end
 	end
@@ -21455,9 +21537,14 @@ local function stage_step(hero)
 				-- On killable boss stages, NEVER drift toward the exit — keep full aggression on the boss!
 				local eff_hold = (is_boss_stage and not run.survive_boss) and nil or hold
 				local eff_pull = (is_boss_stage and not run.survive_boss) and nil or anchor_pull
-				if legion_pos and (not is_boss_stage or (legion_pos - pos):Length2D() <= 1000) then
-					eff_hold = legion_pos
-					eff_pull = legion_ult and 1.6 or math.max(eff_pull or 0, 0.95)
+				local follow_ok = legion_ready and not in_danger and legion_pos
+					and (legion_pos - pos):Length2D() <= 900
+				local anchor_zone = legion_zone and (arena_inside or can_run_zone) or nil
+				local leg_anchor = anchor_zone or (follow_ok and legion_pos) or nil
+				if leg_anchor and (not is_boss_stage or (leg_anchor - pos):Length2D() <= 1000) then
+					eff_hold = leg_anchor
+					local strong_zone = anchor_zone ~= nil and (arena_inside or zone_dist <= 450)
+					eff_pull = strong_zone and 1.6 or math.max(eff_pull or 0, 0.9)
 				end
 				if combat_step(hero, units, nil, eff_pull, eff_hold) then return true end
 			end
@@ -21465,27 +21552,31 @@ local function stage_step(hero)
 			run.combat_since = nil
 		end
 	end
-	if legion_pos and not exit_priority and not open and not is_brawl then
-		local ld = (legion_pos - pos):Length2D()
-		if legion_ult then
-			-- Inside an active Gladiators Unite: stay in the zone until it ends, even with
-			-- nothing to attack. No loot runs, no wandering.
-			if ld > math.max(120, legion_ult_r - 120) then
+	if not exit_priority and not open and not is_brawl then
+		if arena_inside then
+			-- Already inside an active arena: hold it, fighting whatever is in reach.
+			sustain(hero)
+			set_task("fight", "legion zone")
+			return true
+		elseif legion_zone and can_run_zone then
+			local inside = arena_pt == nil and zone_dist <= math.max(120, legion_ult_r - 120)
+			if not inside then
 				set_task("fight", "legion zone")
-				walk_to(legion_pos, false)
+				walk_to(legion_zone, false)
 				return true
 			end
 			sustain(hero)
 			set_task("fight", "legion zone")
 			return true
-		elseif legion_ready then
-			-- Her ult is ready (not on cooldown): stay close so we are inside when she casts.
-			if ld > 500 then
+		elseif legion_ready and legion_pos and not in_danger
+			and (legion_pos - pos):Length2D() <= 900 then
+			if (legion_pos - pos):Length2D() > 500 then
 				set_task("hunt", "legion ready")
 				walk_to(legion_pos, false)
 				return true
 			end
-		elseif #fight.enemies(hero, pos, 900) == 0 and ld > 650 then
+		elseif legion_pos and not in_danger and #fight.enemies(hero, pos, 900) == 0
+			and (legion_pos - pos):Length2D() > 650 and (legion_pos - pos):Length2D() <= 1200 then
 			set_task("hunt")
 			walk_to(legion_pos)
 			return true

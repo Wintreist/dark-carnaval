@@ -8445,6 +8445,7 @@ local function read_hud()
 		end
 	end
 	if run.encounter ~= prev_enc then
+		run._plate_obj_prev = nil
 		run.plate_avoid, run.plate_entered_at, run.plate_overlap_since, run.plate_lock_until = nil, nil, nil, nil
 		run.nav_cache, run.nav_cache_n, run.path_ok_cache, run.ent_cache = nil, 0, nil, nil
 		run.boss_center_pt, run.last_boss_pos, run.pickup_watch, run.brawl_state, run.brawl_done, run.last_ping = nil, nil, nil, nil, false, nil
@@ -21207,6 +21208,8 @@ local function stage_step(hero)
 		local fleft = phase_left()
 		local finale_phase = fleft and (fleft > 20 and 1 or (fleft > 8 and 2 or 3)) or 2
 		if finale_phase == 3 then run.finale_commit_until = t_now + 1.3 end
+		-- In the last seconds upstream commits into the door; that overrides our hold-and-defend.
+		local door_commit = finale_phase == 3 or (run.finale_commit_until and t_now < run.finale_commit_until)
 		-- Sticky gate context: a single HUD flicker must not drop the hold/exit branch.
 		run.gate_hold_until, run.gate_exit_goal = t_now + 2.5, exit_goal
 		-- Occupied the hold spot with enemies around: no loot runs at all. The door is where
@@ -21305,7 +21308,7 @@ local function stage_step(hero)
 				log(team_left and "gate hold: team crossed, leaving" or "gate hold: room clear, leaving")
 			end
 		end
-		if not run.gate_leave and not run.in_vestibule then
+		if not run.gate_leave and not run.in_vestibule and not door_commit then
 			run.gate_hold_since = run.gate_hold_since or t_now
 			local hold_pt = hold_spot(exit_goal)
 			local at_hold = (hold_pt - pos):Length2D() <= 200
@@ -22357,14 +22360,9 @@ local function pick_revive(hero)
 
 	local fell = Entity.GetAbsOrigin(hero)
 	local goal, gate_open = revive_goal(hero)
-	-- Boss stages: the fight happens at the ARENA CENTER — revive there, not next to the
-	-- sealed gate (user: "возраждается не у ворот а по центру примерно").
-	-- Once the gate/backstage is open we keep the exit rush (escape, not fight).
-	local boss_mode = (wants("DefeatBoss") or spot.boss ~= nil) and not gate_open
-	local boss_mid = boss_mode and spot.arena_center(hero, fell) or nil
-	if boss_mid then
-		goal = boss_mid
-		log("revive: boss stage -> anchoring to arena center", string.format("%.0f,%.0f", boss_mid.x, boss_mid.y))
+	-- Boss room: revive at the exit (safe), then return to the center to fight.
+	if wants("DefeatBoss") or run.had_boss_obj or (run.encounter or ""):lower():find("boss", 1, true) then
+		run.revive_center_until = t + 16
 	end
 	local step = (run.revive_step or 0) + 1
 	if step > 6 then step = 1 end

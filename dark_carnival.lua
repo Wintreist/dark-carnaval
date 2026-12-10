@@ -14087,8 +14087,12 @@ local function combat_step(hero, units, goal, pull, anchor, goal_final, exit_rus
 		local sc = ud + (same_lane and 0 or 900)
 		-- Teammate-revival coffin / tombstone marker: beating it revives a fallen ally but it is NEVER
 		-- worth more than the live fight — hit the boss first (user report). Deprioritize hard.
-		if u.decoy then sc = sc + 2600 end
-		if is_boss_stage and u.big and same_lane then sc = sc - 350 end
+		local un = NPC.GetUnitName(u.npc) or ""
+		if un:find("coffin", 1, true) or un:find("casket", 1, true) or un:find("tombstone", 1, true)
+			or un:find("crypt", 1, true) or un:find("revive", 1, true) or un:find("respawn", 1, true) then
+			sc = sc + 2600
+		end
+		if is_boss_stage and u.big and same_lane then sc = sc - 900 end
 		if u.ranged and ud < 1000 and same_lane then sc = sc - 250 end
 		if anchor and not u.ranged then
 			sc = sc + 0.8 * math.max(0, fight.dist(anchor.x, anchor.y, u.x, u.y) - 900)
@@ -21486,7 +21490,9 @@ local function stage_step(hero)
 	end
 	-- Mid-fight boss coin pickup DISABLED (bug: robbed boss DPS, got the hero killed).
 	-- Coins don't despawn — the post-kill sweep above collects them.
-	local legion = (not open and not is_brawl) and allied_legion(hero, 2400) or nil
+	-- On boss stages the LC arena is a distraction: full damage on the boss + dodging its
+	-- attacks matters more than stacking next to the Legion Commander.
+	local legion = (not open and not is_brawl and not is_boss_stage) and allied_legion(hero, 2400) or nil
 	local legion_pos = legion and Entity.GetAbsOrigin(legion) or nil
 	local left_now = phase_left()
 	local exit_priority = open or run.exit_commit_until ~= nil or (left_now ~= nil and left_now <= 12)
@@ -21497,7 +21503,7 @@ local function stage_step(hero)
 	-- Active Gladiators Unite arenas are detected by the ally buff (they are placed at the cast
 	-- point, not on the LC). Follow the nearest buffed ally, not the LC's movement.
 	local arena_pt, arena_inside = nil, false
-	if not exit_priority then
+	if not exit_priority and not is_boss_stage then
 		arena_pt, arena_inside = legion_arena_pt(hero, legion)
 	end
 	local arena_mem = (legion_arena_last.pt and now() < legion_arena_last.until_t) and legion_arena_last.pt or nil

@@ -2350,8 +2350,10 @@ function fight.enemies(hero, center, radius)
 				if is_foe and hittable(npc) then
 					local name = NPC.GetUnitName(npc)
 					-- crates/vases are loot; Cogliacci daggers and bounce balls are hazard movers, not attack targets
+					-- R'shan is never a target: his grab one-shots, so the bot must not chase him.
 					if name ~= "npc_dota_thinker" and name ~= "npc_dota_crate" and name ~= "npc_dota_vase"
-						and name ~= "npc_dota_cogliacci_impalement_dagger" and name ~= "npc_dota_cogliacci_bounce_ball" then
+						and name ~= "npc_dota_cogliacci_impalement_dagger" and name ~= "npc_dota_cogliacci_bounce_ball"
+						and name ~= "npc_dota_cosmic_roshan" then
 						local x, y, vx, vy, oz = motion(npc, nil, now_t)
 						if not is_hero then is_hero = NPC.IsHero(npc) end
 						-- finale bosses (the automatons, Cogliacci) by name too, in case the flags don't say so
@@ -10916,6 +10918,36 @@ function plates.find_roshan(hero)
 		end
 	end
 	run.roshan_cache = {npc = found, until_t = t + 0.25}
+	if found then
+		local rp = Entity.GetAbsOrigin(found)
+		if rp then return found, rp, (rp - pos):Length2D() end
+	end
+	return nil, nil, math.huge
+end
+
+-- R'shan (npc_dota_cosmic_roshan) can be dormant/invulnerable while he is already approaching,
+-- and find_roshan skips dormant units. This exact-name scan (short cache) never misses him.
+function plates.find_roshan_any(hero)
+	if not hero then return nil, nil, math.huge end
+	local t = now()
+	local pos = Entity.GetAbsOrigin(hero)
+	local rc = run.roshan_any_cache
+	if rc and t < rc.until_t then
+		local rn = rc.npc
+		if rn and Entities.Contains(rn) and Entity.IsAlive(rn) then
+			local rp = Entity.GetAbsOrigin(rn)
+			if rp then return rn, rp, (rp - pos):Length2D() end
+		end
+		return nil, nil, math.huge
+	end
+	local found = nil
+	for _, n in ipairs(NPCs.GetAll()) do
+		if (NPC.GetUnitName(n) or "") == "npc_dota_cosmic_roshan" and Entity.IsAlive(n) then
+			found = n
+			break
+		end
+	end
+	run.roshan_any_cache = {npc = found, until_t = t + 0.25}
 	if found then
 		local rp = Entity.GetAbsOrigin(found)
 		if rp then return found, rp, (rp - pos):Length2D() end
@@ -20574,6 +20606,26 @@ end
 local function stage_step(hero)
 	local pos = Entity.GetAbsOrigin(hero)
 	if not run.safe then run.safe = pos end
+	-- R'shan's grab one-shots anything within ~400. Never chase or walk into him: curve away,
+	-- preferring the open exit/objective. This runs before channel/plate/fight logic.
+	local rs_npc, rs_pos, rs_dist = plates.find_roshan_any(hero)
+	if rs_npc and rs_dist <= 700 and not run.in_airlock then
+		local gate = backstage_open() and (run.arrow or exit_spot(hero, true))
+		local goal = gate or hint_spot(hero) or run.arrow or exit_spot(hero, true)
+		local esc = plates.roshan_escape_pt(pos, goal, rs_pos)
+		if not esc then
+			local dx, dy = pos.x - rs_pos.x, pos.y - rs_pos.y
+			local len = math.max(1, math.sqrt(dx * dx + dy * dy))
+			local away = Vector(pos.x + dx / len * 450, pos.y + dy / len * 450, pos.z)
+			if GridNav.IsTraversable(away) then esc = away end
+		end
+		if esc and (esc - pos):Length2D() > 40 then
+			sustain(hero)
+			set_task("evade", "R'shan")
+			move_to(esc, false)
+			return true
+		end
+	end
 	-- Never interrupt an active outpost/objective channel (unless spotlight forces moving, the door is open,
 	-- a washout crowd is closing in, or we're critically hurt — then the channel is over, run!)
 	local ch_foes = ui.fight:Get() and fight.enemies(hero, pos, 520) or {}

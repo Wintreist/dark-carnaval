@@ -2975,11 +2975,41 @@ local function single_ok_spell(ability)
 	return false
 end
 
+-- Training Scope makes Assassinate the win condition: keep enough mana for the ult so
+-- smaller spells/items can never drink the last of the pool it needs.
+local ASSASSINATE_ULT = "sniper_assassinate_dc"
+local RESERVED_RELIC = "item_dark_carnival_relic_training_scope"
+local ult_reserve_cache = {at = -10, ok = false}
+local function assassinate_reserve(hero, casting)
+	if not (hero and NPC.GetUnitName(hero) == "npc_dota_hero_sniper") then return 0 end
+	local t = os.clock()
+	if t - ult_reserve_cache.at >= 1.0 then
+		ult_reserve_cache.at = t
+		ult_reserve_cache.ok = fight.has_relic and fight.has_relic(hero, RESERVED_RELIC) or false
+	end
+	if not ult_reserve_cache.ok then return 0 end
+	local ult = NPC.GetAbility(hero, ASSASSINATE_ULT)
+	if not ult or ult == casting or Ability.GetLevel(ult) <= 0 then return 0 end
+	local cost = Ability.GetManaCost(ult) or 0
+	if cost <= 0 then return 0 end
+	-- A pool below the cost can never fire the ult; don't starve everything else.
+	if (NPC.GetMaxMana(hero) or 0) < cost then return 0 end
+	return cost
+end
+fight.assassinate_reserve = assassinate_reserve
+
 local function ready(hero, ability)
 	if not ability or Ability.GetLevel(ability) <= 0 or Ability.IsHidden(ability) then return false end
 	local last = sent[Entity.GetIndex(ability)]
 	if last and GameRules.GetGameTime() - last < 0.32 + (Ability.GetCastPoint(ability, true) or 0) then return false end
-	return Ability.IsCastable(ability, NPC.GetMana(hero))
+	if not Ability.IsCastable(ability, NPC.GetMana(hero)) then return false end
+	local reserve = assassinate_reserve(hero, ability)
+	local cost = Ability.GetManaCost(ability) or 0
+	if reserve > 0 and cost > 0 and not is_save(Ability.GetName(ability) or "")
+		and NPC.GetMana(hero) - cost < reserve then
+		return false
+	end
+	return true
 end
 
 -- a chakram keeps burning mana until called back; where ours landed
@@ -5728,6 +5758,12 @@ function fight.use_item(item, ctx)
 	local hero = ctx.hero
 	local spec = fight.item_spec(item)
 	if not spec or NPC.HasState(hero, MUTED) or not Ability.IsCastable(item, NPC.GetMana(hero)) then return false end
+	local item_cost = Ability.GetManaCost(item) or 0
+	local reserve = assassinate_reserve(hero, item)
+	local defensive = spec.role == "heal"
+		or ((spec.role == "self" or spec.role == "buff")
+			and (spec.when == "hurt" or spec.when == "danger" or spec.when == "close_danger"))
+	if reserve > 0 and item_cost > 0 and not defensive and NPC.GetMana(hero) - item_cost < reserve then return false end
 	local active, beh = item_is_active(item)
 	if not active then return false end
 	local last = sent[Entity.GetIndex(item)]
@@ -8349,6 +8385,9 @@ local function read_hud()
 		run.stage_start_at = now()
 		run.stage_start_pos = lh and Entity.GetAbsOrigin(lh) or run.last_al_pos
 		run.stage_teleported = false
+		-- Ready buttons in the airlock were pressed: after the gate opens, run into the new
+		-- arena center instead of idling at the doorway (user report: stuck at the entrance).
+		run.plate_done_at, run.arena_walk_next, run.revive_center_until = now(), nil, nil
 		run.backstage_open, run.backstage_event, run.ten_left, run.backstage_since, run.timed_stage = false, false, nil, nil, nil
 		run.had_boss_obj, run.had_survive_obj, run.boss_killed, run.boss_killed_at = false, false, false, nil
 		run.gate_hold_since, run.gate_leave, run.leave_team_since, run.leave_clear_since = nil, nil, nil, nil
@@ -8458,6 +8497,14 @@ local function read_hud()
 		run.objectives = out
 	end
 	local out = run.objectives or {}
+	-- Last pre-round start pad just completed (arena or airlock ready plate): remember it so
+	-- the bot runs into the next room's center instead of idling on the last button.
+	local prev_plate_obj = run._plate_obj_prev
+	if out.StandOnPressurePlate == true and prev_plate_obj == false then
+		run.plate_done_at = now()
+		run.arena_walk_next = nil
+	end
+	run._plate_obj_prev = out.StandOnPressurePlate
 	if out.Survive ~= nil or out.DefeatBoss ~= nil then run.timed_stage = true end
 	if out.DefeatBoss == false then run.had_boss_obj = true end
 	if out.Survive == false then run.had_survive_obj = true end
@@ -8612,6 +8659,10 @@ local function on_event(name, data)
 		if not explicit_other and run.revive_cast then
 			run.revive_cast = "done"
 			run.revive_done_at = now()
+			-- Boss room: after paying for the exit revive, path straight back to the middle.
+			if run.objectives.DefeatBoss == false or (run.had_boss_obj and not run.boss_killed) then
+				run.revive_center_until = now() + 16
+			end
 		end
 	elseif name == "ui_notification" and data.notification_type == 1 then
 		run.ten_left = now()
@@ -21558,6 +21609,29 @@ local function stage_step(hero)
 			run.combat_since = nil
 		end
 	end
+	-- Never idle on the last pre-round pad / at the door after the button room: run into the
+	-- arena center (usually the pre-boss room, where the boss/objective appears a moment later).
+	-- A fresh revive in a boss room also returns to the middle instead of staying at the exit.
+	local center_until = (run.plate_done_at and now() - run.plate_done_at <= 45) and (run.plate_done_at + 45) or nil
+	if is_boss_stage and run.revive_center_until and now() < run.revive_center_until then
+		center_until = math.max(center_until or 0, run.revive_center_until)
+	end
+	if center_until and not exit_priority and not open and not is_brawl and not run.in_airlock
+		and not run.survive_boss and not wants("StandOnPressurePlate")
+		and #fight.enemies(hero, pos, 3200) == 0 then
+		local amid = spot.arena_center(hero, pos) or hint_spot(hero)
+		if amid and (amid - pos):Length2D() > 180 then
+			set_task("plate_go", "arena")
+			-- re-issue at most every 1.3s: other systems overwrite last_move and the hero
+			-- would otherwise stand still at the entrance (user report).
+			if now() >= (run.arena_walk_next or 0) then
+				run.arena_walk_next = now() + 1.3
+				walk_to(amid, false)
+			end
+			return true
+		end
+		run.plate_done_at, run.revive_center_until = nil, nil
+	end
 	if not exit_priority and not open and not is_brawl then
 		if arena_inside then
 			-- Already inside an active arena: hold it, fighting whatever is in reach.
@@ -23979,6 +24053,7 @@ local TEXT = {
 			ditto = "Duplicate on the item with main-spell augments", doozy = "Augment Amplifier on your best item",
 			egg_keeper = "Take the egg, turn it in after the boss", rubick = "Buy the Tome of Aghanim",
 			souvenir = "Best souvenir: %s (%s tier)",
+			scope_augment = "Training Scope: take the rare/legendary augment, not a new souvenir",
 		},
 	},
 	ru = {
@@ -24012,6 +24087,7 @@ local TEXT = {
 			ditto = "Копировать на предмете с примочками главного навыка", doozy = "Усилитель на лучший предмет",
 			egg_keeper = "Взять яйцо и сдать после босса", rubick = "Купить Tome of Aghanim",
 			souvenir = "Лучший сувенир: %s (ранг %s)",
+			scope_augment = "Training Scope: берём редкую/легендарную примочку, а не новый сувенир",
 		},
 	},
 }
@@ -29975,6 +30051,80 @@ local function best_souvenir(dialog_panel)
 	return best, best_points, best_panel
 end
 
+local function option_class(panel, cls)
+	local ok, val = pcall(B._pclass, panel, cls)
+	return ok and val == true
+end
+
+local function card_text(card)
+	local parts = {}
+	each_child(card, function(p)
+		if not p:IsVisible() then return false end
+		local t = text_of(p)
+		if t and t ~= "" then parts[#parts + 1] = upper(t) end
+	end)
+	return table.concat(parts, " ")
+end
+
+local function card_is_souvenir(card)
+	local pic = false
+	each_child(card, function(p)
+		local id = p:GetID() or ""
+		if id == "EventOptionSouvenirImage" or id == "EventOptionSouvenir" then pic = true end
+	end)
+	return pic or option_class(card, "SouvenirVisible") or card_souvenir(card) ~= nil
+end
+
+local function card_has_augment(card)
+	local img = false
+	each_child(card, function(p)
+		if (p:GetID() or "") == "EventOptionAugmentImage" and p:IsVisible() then img = true end
+	end)
+	return img or option_class(card, "AugmentVisible")
+end
+
+local function card_rarity(card)
+	local best = 0
+	each_child(card, function(p)
+		for name, level in pairs(GEAR_RARITY) do
+			if level > 0 and level > best and option_class(p, name) then best = level end
+		end
+	end)
+	return best
+end
+
+-- Door Prize / Crumpy: with Training Scope an augment upgrades what we already built,
+-- while one more souvenir is usually a downgrade. Pick the best augment card.
+local function augment_prize_card(dialog_panel)
+	local best, best_score = nil, -1
+	each_child(dialog_panel, function(p)
+		if not (p:GetID() or ""):match("^EventOption%d+$") then return end
+		if card_is_souvenir(p) then return false end
+		local txt = card_text(p)
+		local is_aug = card_has_augment(p)
+		-- A "random souvenir" card may mention rare/legendary in its own rarity text;
+		-- never mistake it for the augment option.
+		if not is_aug and (txt:find("SOUVENIR", 1, true) or txt:find("СУВЕНИР", 1, true)) then
+			return false
+		end
+		if not is_aug then
+			-- Fallback for localized/renamed cards: any non-souvenir option that talks
+			-- about an augment or a rare/legendary prize.
+			is_aug = txt:find("AUGMENT", 1, true) or txt:find("ПРИМОЧ", 1, true) or txt:find("АФФИКС", 1, true)
+				or txt:find("RARE", 1, true) or txt:find("LEGEND", 1, true)
+				or txt:find("РЕДК", 1, true) or txt:find("ЛЕГЕНД", 1, true)
+		end
+		if is_aug then
+			local score = card_rarity(p) * 10
+			if txt:find("LEGEND", 1, true) or txt:find("ЛЕГЕНД", 1, true) then score = score + 3 end
+			if txt:find("RARE", 1, true) or txt:find("РЕДК", 1, true) then score = score + 2 end
+			if score > best_score then best, best_score = p, score end
+		end
+		return false
+	end)
+	return best
+end
+
 local function option_panel(dialog_panel, key)
 	local titles = key and OPTION_TITLES[key]
 	if not titles then return nil end
@@ -30020,6 +30170,12 @@ local function npc_target(panel)
 	local relic, points, souvenir_panel
 	-- souvenir pictures linger in the dialog panel; Crumpy's event calls him souvenir_dealer
 	if dnpc:find("door_prize", 1, true) or dnpc:find("crumpy", 1, true) or dnpc:find("souvenir_dealer", 1, true) then
+		-- Training Scope is already the win condition: an offered rare/legendary augment
+		-- upgrades it / Assassinate, while another souvenir just dilutes the build.
+		if training_scope_owned() then
+			local aug_card = augment_prize_card(panel)
+			if aug_card then return aug_card, S.npc_hint.scope_augment end
+		end
 		relic, points, souvenir_panel = best_souvenir(panel)
 	end
 	if relic and points and points > 0 then

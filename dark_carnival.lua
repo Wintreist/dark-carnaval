@@ -20637,7 +20637,11 @@ local function legion_ult_state(lc, t)
 		end
 	end
 	mem.t = t
-	return active, radius
+	local ready = false
+	if ult and Ability.GetLevel(ult) > 0 then
+		ready = (Ability.GetCooldown(ult) or 0) <= 0.05 and not active
+	end
+	return active, radius, ready
 end
 
 local function stage_step(hero)
@@ -20812,13 +20816,21 @@ local function stage_step(hero)
 		if finale_phase == 3 then run.finale_commit_until = t_now + 1.3 end
 		-- Sticky gate context: a single HUD flicker must not drop the hold/exit branch.
 		run.gate_hold_until, run.gate_exit_goal = t_now + 2.5, exit_goal
+		-- Occupied the hold spot with enemies around: no loot runs at all. The door is where
+		-- every monster piles up, so stepping out for a coin is what gets the hero killed.
+		local hold_pt0 = hold_spot(exit_goal)
+		local near_foes = #fight.enemies(hero, pos, 1800)
+		local close_foes = #fight.enemies(hero, pos, 700)
+		local hold_guard = (not run.gate_leave) and hp_frac(hero) > 0.30 and not roshan_live
+			and (hold_pt0 - pos):Length2D() <= 260 and (near_foes >= 3 or close_foes > 0)
 		-- Post-kill boss coin sweep (controlled by UI toggle "Loot Boss Coins"):
 		-- grab dropped boss coins / bonus lives / affixes within 2200u right after boss death (up to 9.5s cap)
 		-- before rushing into the backstage exit! NEVER stop for coins if R'shan is alive!
 		local boss_just_died = (not roshan_live) and (run.boss_killed or run.objectives.DefeatBoss == true)
 			and (ui.boss_coins and ui.boss_coins:Get())
 		if boss_just_died and not run.boss_killed_at then run.boss_killed_at = t_now end
-		if boss_just_died and finale_phase ~= 3 and (t_now - (run.boss_killed_at or t_now)) < 9.5 and hp_frac(hero) > 0.25 then
+		if boss_just_died and finale_phase ~= 3 and not hold_guard
+			and (t_now - (run.boss_killed_at or t_now)) < 9.5 and hp_frac(hero) > 0.25 then
 			local b_coin, b_info = nearest_pickup(hero, 2200, {fast = true, coins_only = true, safe_only = true, include_physical = true})
 			-- A coin sitting safely inside the Puppet King's ring is fair game; nothing else is worth it while spotlighting
 			local in_spot_ok = (not spot.active) or (b_info and spot.point_inside(b_info.pos.x, b_info.pos.y, 44))
@@ -20903,6 +20915,37 @@ local function stage_step(hero)
 		if not run.gate_leave and not run.in_vestibule then
 			run.gate_hold_since = run.gate_hold_since or t_now
 			local hold_pt = hold_spot(exit_goal)
+			local at_hold = (hold_pt - pos):Length2D() <= 200
+			if at_hold and #guard_units > 0 then
+				-- Position occupied and enemies around: do not move at all. Attack only what is
+				-- already within reach; monsters will come to the door on their own.
+				if ui.fight:Get() then
+					local reach = (NPC.GetAttackRange(hero) or 600) + 220
+					local in_range = fight.enemies(hero, pos, reach)
+					local target
+					for _, e in ipairs(in_range) do
+						if run.focus and e.npc == run.focus then target = e break end
+					end
+					if not target then
+						local bd
+						for _, e in ipairs(in_range) do
+							local d = fight.dist(pos.x, pos.y, e.x, e.y)
+							if not bd or d < bd then target, bd = e, d end
+						end
+					end
+					if target then
+						if run.gate_attack_target ~= target.npc or not NPC.IsAttacking(hero) then
+							order(ORDER.DOTA_UNIT_ORDER_ATTACK_TARGET, target.npc)
+							run.gate_attack_target = target.npc
+						end
+					else
+						run.gate_attack_target = nil
+					end
+				end
+				sustain(hero)
+				set_task("backstage", "guard")
+				return true
+			end
 			if ui.fight:Get() and #guard_units > 0 then
 				local reachable = spot.filter_reachable(pos, guard_units, t_now)
 				local list = (#reachable > 0) and reachable or guard_units
@@ -21350,8 +21393,17 @@ local function stage_step(hero)
 	end
 	local is_boss_stage = (not open and not run.boss_killed)
 		and (wants("DefeatBoss") or run.had_boss_obj or spot.boss ~= nil or live_boss ~= nil or is_boss_enc)
+	-- While holding the exit with enemies around, never run out for a healing cube: the door area
+	-- is where the whole crowd is. Only pick up when the position is not under threat.
+	local exit_hold_danger = false
+	if backstage_open() then
+		local door0 = run.arrow or exit_spot(hero, true)
+		if door0 and (door0 - pos):Length2D() <= 900 and #fight.enemies(hero, pos, 1800) > 0 then
+			exit_hold_danger = true
+		end
+	end
 	-- Urgent low-HP healing cube / orb grab on boss stages (even when Loot Boss Coins is off!)
-	if is_boss_stage then
+	if is_boss_stage and not exit_hold_danger then
 		local hp_low = hp_frac(hero)
 		if hp_low < 0.46 then
 			local hdrop, hinfo = nearest_pickup(hero, 2400, {fast = true, safe_only = true, heal_priority = true, heal_only = true, hp_thresh = 0.62, include_physical = true})
@@ -21370,13 +21422,13 @@ local function stage_step(hero)
 	end
 	-- Mid-fight boss coin pickup DISABLED (bug: robbed boss DPS, got the hero killed).
 	-- Coins don't despawn — the post-kill sweep above collects them.
-	local legion = (not open and not is_brawl) and allied_legion(hero, 1600) or nil
+	local legion = (not open and not is_brawl) and allied_legion(hero, 2400) or nil
 	local legion_pos = legion and Entity.GetAbsOrigin(legion) or nil
 	local left_now = phase_left()
 	local exit_priority = open or run.exit_commit_until ~= nil or (left_now ~= nil and left_now <= 12)
-	local legion_ult, legion_ult_r = false, 700
+	local legion_ult, legion_ult_r, legion_ready = false, 700, false
 	if legion and not exit_priority then
-		legion_ult, legion_ult_r = legion_ult_state(legion, now())
+		legion_ult, legion_ult_r, legion_ready = legion_ult_state(legion, now())
 	end
 	if legion_ult and legion_pos then
 		local ld = (legion_pos - pos):Length2D()
@@ -21405,7 +21457,7 @@ local function stage_step(hero)
 				local eff_pull = (is_boss_stage and not run.survive_boss) and nil or anchor_pull
 				if legion_pos and (not is_boss_stage or (legion_pos - pos):Length2D() <= 1000) then
 					eff_hold = legion_pos
-					eff_pull = legion_ult and 1.35 or math.max(eff_pull or 0, 0.95)
+					eff_pull = legion_ult and 1.6 or math.max(eff_pull or 0, 0.95)
 				end
 				if combat_step(hero, units, nil, eff_pull, eff_hold) then return true end
 			end
@@ -21413,9 +21465,27 @@ local function stage_step(hero)
 			run.combat_since = nil
 		end
 	end
-	if legion_pos and not exit_priority and not open and not is_brawl and #fight.enemies(hero, pos, 900) == 0 then
-		local keep_r = legion_ult and math.max(120, legion_ult_r - 100) or 650
-		if (legion_pos - pos):Length2D() > keep_r then
+	if legion_pos and not exit_priority and not open and not is_brawl then
+		local ld = (legion_pos - pos):Length2D()
+		if legion_ult then
+			-- Inside an active Gladiators Unite: stay in the zone until it ends, even with
+			-- nothing to attack. No loot runs, no wandering.
+			if ld > math.max(120, legion_ult_r - 120) then
+				set_task("fight", "legion zone")
+				walk_to(legion_pos, false)
+				return true
+			end
+			sustain(hero)
+			set_task("fight", "legion zone")
+			return true
+		elseif legion_ready then
+			-- Her ult is ready (not on cooldown): stay close so we are inside when she casts.
+			if ld > 500 then
+				set_task("hunt", "legion ready")
+				walk_to(legion_pos, false)
+				return true
+			end
+		elseif #fight.enemies(hero, pos, 900) == 0 and ld > 650 then
 			set_task("hunt")
 			walk_to(legion_pos)
 			return true

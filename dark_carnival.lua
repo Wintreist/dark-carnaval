@@ -19434,12 +19434,11 @@ function side.unicycle_mounted(unit)
 		and side.find_ability_matching(unit, {"unicycle_race", "motorcycle_race", "bike_boost"}) then
 		return true
 	end
-	-- Mount modifiers only count inside a bonus/sideshow/minigame room. This additionally
-	-- neuters the Unicycle souvenir when it is activated in a normal combat wave.
+	-- Mount modifiers only count in the Unicycle mission itself. This additionally neuters
+	-- the Unicycle souvenir when it is activated in combat or in another minigame.
 	local enc = (run.encounter or ""):lower()
 	if not (enc:find("unicycle", 1, true) or enc:find("motorcycle", 1, true) or enc:find("motorbike", 1, true)
-		or enc:find("bike", 1, true) or enc:find("race", 1, true) or enc:find("derby", 1, true)
-		or enc:find("^bonus_") or enc:find("^sideshow_") or enc:find("^minigame_")) then
+		or enc:find("bike", 1, true) or enc:find("race", 1, true) or enc:find("derby", 1, true)) then
 		return false
 	end
 	for _, m in ipairs(NPC.GetModifiers(unit) or {}) do

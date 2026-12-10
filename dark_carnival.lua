@@ -23285,11 +23285,19 @@ do
 	-- CMenuMultiSelect has no :Gear() in this build, so the gear sits on a small
 	-- "Tickets" row right under the hero list. Fall back to the Auto Pick switch
 	-- (and then to a plain switch) if a label cannot host a gear.
-	local row = pick_group:Find("Ticket Farm") or pick_group:Label("Ticket Farm", "\u{f145}")
-	row:ForceLocalization(S.tickets_label)
+	local row
+	local ok_row, r = pcall(function()
+		return pick_group:Find("Ticket Farm") or pick_group:Label("Ticket Farm", "\u{f145}")
+	end)
+	if ok_row and r then
+		row = r
+		pcall(row.ForceLocalization, row, S.tickets_label)
+	end
 	local gear
-	local ok, g = pcall(function() return row:Gear("Ticket Farm Settings") end)
-	if ok and g then gear = g end
+	if row then
+		local ok, g = pcall(function() return row:Gear("Ticket Farm Settings") end)
+		if ok and g then gear = g end
+	end
 	if not gear then
 		local ok2, g2 = pcall(function() return ui.auto_pick:Gear("Ticket Farm Settings") end)
 		if ok2 and g2 then gear = g2 end
@@ -23299,8 +23307,10 @@ do
 	else
 		ui.farm_tickets = pick_group:Find("Farm Scarce Tickets") or pick_group:Switch("Farm Scarce Tickets", false, "\u{f145}")
 	end
-	ui.farm_tickets:ForceLocalization(S.farm_tickets)
-	ui.farm_tickets:ToolTip(S.farm_tickets_tip)
+	if ui.farm_tickets then
+		ui.farm_tickets:ForceLocalization(S.farm_tickets)
+		ui.farm_tickets:ToolTip(S.farm_tickets_tip)
+	end
 end
 
 local gc = {

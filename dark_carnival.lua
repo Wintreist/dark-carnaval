@@ -20862,8 +20862,17 @@ local function allies_past_exit(hero, exit)
 	local base = run.safe or run.stage_start_pos
 	local team = Entity.GetTeamNum(hero)
 	local count = 0
+	-- Abandoned allies are now driven by our own unit controller; they must not
+	-- count as "the team crossed the door" and force the main hero to leave.
+	local lp = Players.GetLocal()
+	local pid
+	if lp and Player and Player.GetPlayerID then
+		local ok, v = pcall(Player.GetPlayerID, lp)
+		if ok and type(v) == "number" and v >= 0 then pid = v end
+	end
 	for _, h in ipairs(Heroes.GetAll()) do
-		if h ~= hero and Entity.IsAlive(h) and Entity.GetTeamNum(h) == team and not NPC.IsIllusion(h) then
+		if h ~= hero and Entity.IsAlive(h) and Entity.GetTeamNum(h) == team and not NPC.IsIllusion(h)
+			and not (pid and NPC.IsControllableByPlayer(h, pid)) then
 			local p = Entity.GetAbsOrigin(h)
 			local crossed = false
 			if base then
@@ -21224,10 +21233,12 @@ local function stage_step(hero)
 		-- 2 = clock running out: push hard, the door matters more than another soaked pack.
 		-- 3 = last seconds: commit at the doorway — the dodger does not get a say, we go IN.
 		local fleft = phase_left()
-		local finale_phase = fleft and (fleft > 20 and 1 or (fleft > 8 and 2 or 3)) or 2
-		if finale_phase == 3 then run.finale_commit_until = t_now + 1.3 end
-		-- In the last seconds upstream commits into the door; that overrides our hold-and-defend.
-		local door_commit = finale_phase == 3 or (run.finale_commit_until and t_now < run.finale_commit_until)
+		local finale_phase = fleft and (fleft > 20 and 1 or (fleft > 3 and 2 or 3)) or 2
+		-- Hold the door and keep fighting: only commit through it in the genuine
+		-- last ~3 seconds (or when the team/room conditions already decided to go).
+		local gate_commit = fleft ~= nil and fleft <= 3
+		if gate_commit then run.finale_commit_until = t_now + 1.3 end
+		local door_commit = gate_commit or (run.finale_commit_until and t_now < run.finale_commit_until)
 		-- Sticky gate context: a single HUD flicker must not drop the hold/exit branch.
 		run.gate_hold_until, run.gate_exit_goal = t_now + 2.5, exit_goal
 		-- Occupied the hold spot with enemies around: no loot runs at all. The door is where

@@ -449,7 +449,11 @@ local function ask_tickets(force)
 	local season = gc.season
 	local ow = season and SEASON_OVERWORLD[season]
 	if not ow then
-		dev_log("[Tickets] no overworld for season=" .. tostring(season))
+		-- season == nil is the normal "GC has not replied yet" state:
+		-- do not log it on every retry. Log only a real unmapped season.
+		if season ~= nil then
+			dev_log("[Tickets] no overworld for season=" .. tostring(season))
+		end
 		return
 	end
 	if (force or tickets.ow ~= ow) and t - tickets.ow_asked_at >= 1 then

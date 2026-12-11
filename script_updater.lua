@@ -1,7 +1,17 @@
 -- Generic updater for Umbrella Lua scripts.
--- No Dark Carnival specifics: the caller passes target paths, versions and URLs.
+-- No Dark Carnival specifics: the caller passes menu group, version and URLs.
 --
 --   local updater = require("script_updater")
+--   local widget = updater.attach({
+--       parent = menu_group,
+--       manifest_url = "https://.../manifest.json",
+--       current_version = "1.2.3",
+--       config = "my_script",          -- optional: last-check timestamp
+--       texts = { auto=..., check=..., status=..., ... },
+--   })
+--   widget:tick()                      -- call from OnUpdateEx
+--
+-- Also available:
 --   updater.check_for_updates(target, current_version, version_url, script_url, done[, validate])
 --   updater.update_all(manifest_url, current_version, done[, validate])
 --
@@ -9,15 +19,17 @@
 -- {
 --   "version": "1.2.3",
 --   "base": "https://example.com/v1.2.3/",
+--   "tree": "https://example.com/v1.2.3/tree.json",   -- optional if no directories
+--   "directories": [
+--     {"source": "DarkCarnaval", "target": "scripts/DarkCarnaval"}
+--   ],
 --   "files": [
---     {"target": "scripts/my_script.lua", "source": "my_script.lua"},
---     {"target": "scripts/MyScript/module.lua", "source": "MyScript/module.lua"}
+--     {"target": "scripts/my_script.lua", "source": "my_script.lua"}
 --   ]
 -- }
 --
--- `target` is absolute or relative to the cheat directory.
--- `done(ok, reason, version)` is called when the operation finishes.
--- `validate(target, body)` is optional and returns `ok, reason`.
+-- `tree.json` is {"files":["path1","path2",...]} relative to `base`.
+-- `directories` expands to every path under `source/` from that tree.
 
 local ok_json, JSON = pcall(require, "assets.JSON")
 if not ok_json then JSON = nil end
@@ -102,8 +114,6 @@ function M.fetch_text(url, prefix, cb)
 end
 
 ---Single-file update.
----Reads remote_url_file_version; if its content equals current_version, does nothing.
----Otherwise downloads remote_url_new_script and replaces script_name.
 function M.check_for_updates(script_name, current_version, remote_url_file_version, remote_url_new_script, done, validate)
 	done = done or function() end
 	local function fail(reason, code)
@@ -130,13 +140,57 @@ function M.check_for_updates(script_name, current_version, remote_url_file_versi
 	end)
 end
 
----Manifest update: main script + any number of modules.
+local function decode_tree(body)
+	if not JSON then return nil end
+	local ok, doc = pcall(function() return JSON:decode(body) end)
+	if not ok or type(doc) ~= "table" then return nil end
+	local list = doc.files or doc
+	if type(list) ~= "table" then return nil end
+	return list
+end
+
+---Build the explicit target/source list from `files` + `directories` + tree.
+local function build_plan(doc, tree_files)
+	local list, seen = {}, {}
+	local function add(target, source)
+		if target == "" or source == "" or seen[target] then return end
+		seen[target] = true
+		list[#list + 1] = { target = target, source = source }
+	end
+
+	for _, f in ipairs(doc.files or {}) do
+		add(tostring(f.target or ""), tostring(f.source or ""))
+	end
+
+	local dirs = doc.directories
+	if type(dirs) == "table" and #dirs > 0 then
+		if type(tree_files) ~= "table" then return nil, "tree" end
+		for _, d in ipairs(dirs) do
+			local src = tostring(d.source or ""):gsub("^/+", ""):gsub("/+$", "")
+			local tgt = tostring(d.target or ""):gsub("^/+", ""):gsub("/+$", "")
+			if src ~= "" and tgt ~= "" then
+				local prefix = src .. "/"
+				for _, path in ipairs(tree_files) do
+					path = tostring(path or "")
+					if path:sub(1, #prefix) == prefix then
+						add(tgt .. "/" .. path:sub(#prefix + 1), path)
+					end
+				end
+			end
+		end
+	end
+
+	return list
+end
+
+---Manifest update: main script + explicit files + whole directories.
 function M.update_all(manifest_url, current_version, done, validate)
 	done = done or function() end
 	local function fail(reason, code)
 		pcall(done, false, tostring(reason or "error") .. (code and (":" .. tostring(code)) or ""))
 	end
 	if not JSON then return fail("no_json") end
+
 	M.fetch_text(manifest_url, "su_manifest", function(mbody, mcode)
 		if not mbody then return fail("manifest_net", mcode) end
 		local okj, doc = pcall(function() return JSON:decode(mbody) end)
@@ -147,33 +201,48 @@ function M.update_all(manifest_url, current_version, done, validate)
 			pcall(done, true, "latest", version)
 			return
 		end
+
 		local base = tostring(doc.base or "")
-		local files = doc.files
-		if type(files) ~= "table" or #files == 0 then return fail("manifest_files") end
-		local i = 0
-		local function next_file()
-			i = i + 1
-			if i > #files then
-				M.reload_at = os.time() + 1
-				pcall(done, true, "updated", version)
-				return
-			end
-			local f = files[i]
-			local target = tostring(f and f.target or "")
-			local source = tostring(f and f.source or "")
-			if target == "" or source == "" then return fail("manifest_entry:" .. tostring(i)) end
-			M.fetch_text(base .. source, "su_file", function(body, code)
-				if not body then return fail("file_net:" .. target, code) end
-				if validate then
-					local okv, why = validate(target, body)
-					if not okv then return fail("validate:" .. target .. ":" .. tostring(why), code) end
+		local function start(tree_files)
+			local plan, why = build_plan(doc, tree_files)
+			if not plan then return fail("manifest_" .. tostring(why or "plan")) end
+			if #plan == 0 then return fail("manifest_files") end
+
+			local i = 0
+			local function next_file()
+				i = i + 1
+				if i > #plan then
+					M.reload_at = os.time() + 1
+					pcall(done, true, "updated", version)
+					return
 				end
-				local okw, werr = M.save_atomic(target, body)
-				if not okw then return fail("write:" .. target .. ":" .. tostring(werr), code) end
-				next_file()
-			end)
+				local f = plan[i]
+				M.fetch_text(base .. f.source, "su_file", function(body, code)
+					if not body then return fail("file_net:" .. f.target, code) end
+					if validate then
+						local okv, vwhy = validate(f.target, body)
+						if not okv then return fail("validate:" .. f.target .. ":" .. tostring(vwhy), code) end
+					end
+					local okw, werr = M.save_atomic(f.target, body)
+					if not okw then return fail("write:" .. f.target .. ":" .. tostring(werr), code) end
+					next_file()
+				end)
+			end
+			next_file()
 		end
-		next_file()
+
+		local dirs = doc.directories
+		if type(dirs) == "table" and #dirs > 0 then
+			local tree_url = tostring(doc.tree or (base .. "tree.json"))
+			M.fetch_text(tree_url, "su_tree", function(tbody, tcode)
+				if not tbody then return fail("tree_net", tcode) end
+				local tree_files = decode_tree(tbody)
+				if not tree_files then return fail("tree_json", tcode) end
+				start(tree_files)
+			end)
+		else
+			start(nil)
+		end
 	end)
 end
 
@@ -183,6 +252,81 @@ function M.tick()
 		M.reload_at = nil
 		pcall(Engine.ReloadScriptSystem)
 	end
+end
+
+---Create a universal update widget inside `opts.parent` (a menu group).
+---@param opts table
+---@return table|nil widget
+function M.attach(opts)
+	opts = opts or {}
+	local parent = opts.parent
+	if not parent then return nil end
+
+	local T = opts.texts or {}
+	local config = opts.config
+	local check_every = tonumber(opts.check_every) or 3600
+	local start_delay = tonumber(opts.start_delay) or 6
+
+	local id_auto = opts.id_auto or "Auto-Update"
+	local id_status = opts.id_status or "Status"
+	local id_check = opts.id_check or "Check"
+
+	local ui = {}
+	ui.auto = parent:Find(id_auto) or parent:Switch(id_auto, opts.auto_default ~= false, opts.icon_auto or "\u{f033}")
+	if T.auto then pcall(function() ui.auto:ForceLocalization(T.auto) end) end
+	if T.auto_tip then pcall(function() ui.auto:ToolTip(T.auto_tip) end) end
+	ui.status = parent:Find(id_status) or parent:Label(T.status or id_status)
+	if T.status then pcall(function() ui.status:ForceLocalization(T.status) end) end
+	ui.button = parent:Find(id_check) or parent:Button(id_check, function() end)
+	if ui.button.Icon then pcall(function() ui.button:Icon(opts.icon_check or "\u{e064}") end) end
+	if T.check then pcall(function() ui.button:ForceLocalization(T.check) end) end
+
+	local widget = { ui = ui }
+	local next_check = os.time() + start_delay
+	local shown_text
+
+	local function set_status(text)
+		if text and text ~= shown_text then
+			shown_text = text
+			pcall(function() ui.status:ForceLocalization(text) end)
+		end
+	end
+
+	function widget:check()
+		if not opts.manifest_url or opts.manifest_url == "" then
+			set_status(T.no_manifest or "manifest_url is not set")
+			return
+		end
+		set_status(T.checking or "checking...")
+		M.update_all(opts.manifest_url, opts.current_version, function(ok, reason, version)
+			if ok then
+				if reason == "latest" then
+					set_status(string.format(T.latest or "latest version %s", tostring(version)))
+				else
+					set_status(string.format(T.updated or "updated to %s, reloading...", tostring(version)))
+				end
+				if config then pcall(Config.WriteInt, config, "upd_checked", os.time()) end
+			else
+				set_status(string.format(T.failed or "error: %s", tostring(reason)))
+			end
+			if opts.on_status then pcall(opts.on_status, ok, reason, version) end
+		end, opts.validate)
+	end
+
+	function widget:tick()
+		M.tick()
+		if ui.auto.Get and not ui.auto:Get() then return end
+		local t = os.time()
+		if t < next_check then return end
+		next_check = t + 300
+		if config and Config and Config.ReadInt then
+			if t - Config.ReadInt(config, "upd_checked", 0) < check_every then return end
+		end
+		self:check()
+	end
+
+	ui.button:SetCallback(function() widget:check() end)
+	return widget
 end
 
 -- No-op callback: the cheat may auto-load this file from scripts/ before another

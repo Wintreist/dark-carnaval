@@ -126,7 +126,7 @@ __modules[#__modules + 1] = {"build", require("DarkCarnaval.modules.build")(ENV)
 
 __modules[#__modules + 1] = {"stats", require("DarkCarnaval.modules.stats")(ENV)}
 
-__modules[#__modules + 1] = {"updater", require("DarkCarnaval.modules.updater")(ENV)}
+__modules[#__modules + 1] = {"update", require("DarkCarnaval.update")(ENV)}
 
 __modules[#__modules + 1] = {"helper", require("DarkCarnaval.modules.helper")(ENV)}
 

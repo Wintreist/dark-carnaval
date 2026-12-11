@@ -1,0 +1,157 @@
+# Dark Carnival — модульная версия
+
+## Раскладка
+
+```text
+%cheat_dir%/scripts/
+  dark_carnival.lua              -- entry: return require("DarkCarnaval.main")
+  script_updater.lua             -- универсальный updater для любых скриптов
+
+  DarkCarnaval/
+    main.lua                     -- bootstrap: версия, __require, ENV, сборка колбэков
+    menu.lua                  -- меню
+    shared.lua                -- общий blackboard
+    net.lua                   -- CustomGameEvent / base64 / KV
+    item_ids.lua              -- ID предметов
+    hero_plan.lua             -- планы героев
+    fight.lua                 -- общий бой/касты/предметы
+    stats.lua                 -- dc-build-brain
+    update.lua                -- панель обновлений + MANIFEST_URL
+    modules/
+      selfplay.lua
+      autoplay.lua
+      combo.lua
+      sniper.lua
+      build.lua
+      stats.lua
+      helper.lua
+```
+
+`scripts/dark_carnival.lua` — единственный файл, который чит загружает сам.
+Подпапки `scripts/` он **не** сканирует (проверено), поэтому entry обязателен,
+но он занимает 3 строки:
+
+```lua
+return require("DarkCarnaval.main")
+```
+
+`require("DarkCarnaval.dc_menu")` работает потому, что `package.path` чита
+включает `scripts/?.lua`.
+
+## Как устроен модуль
+
+Библиотеки и callback-модули возвращают фабрику:
+
+```lua
+return function(env)
+    local __require = env.require
+    local __reset_pchan = env.reset_pchan
+    local __hero_channel_like = env.hero_channel_like
+    local DC_VERSION = env.version
+
+    local module = {}
+    -- ...
+    return module
+end
+```
+
+`main.lua` создаёт общий `ENV` и подключает всё через `require`.
+
+## Универсальный updater
+
+`script_updater.lua` не знает про Dark Carnival. Он сам создаёт виджет
+обновления в переданной группе меню и умеет обновлять файлы/директории.
+
+```lua
+local updater = require("script_updater")
+
+local widget = updater.attach({
+    parent = menu_group,           -- CMenuGroup, куда положить виджет
+    manifest_url = "...",
+    current_version = "1.2.3",
+    config = "my_script",          -- optional: ключ для времени последней проверки
+    texts = {
+        auto = "Auto-Update", check = "Check", status = "Status",
+        checking = "checking...", latest = "latest version %s",
+        updated = "updated to %s, reloading...", failed = "error: %s",
+    },
+    validate = function(target, body) return true end,
+})
+
+-- в OnUpdateEx:
+widget:tick()
+```
+
+`attach` создаёт switch / label / button в `parent` и возвращает `widget` с
+методами `:check()` и `:tick()`. Вызов `widget:tick()` из `OnUpdateEx`
+перезагружает скрипты после успешного обновления и раз в час запускает проверку.
+
+Также доступны:
+
+```lua
+updater.check_for_updates(target_path, current_version, version_url, script_url, done, validate)
+updater.update_all(manifest_url, current_version, done, validate)
+```
+
+`done(ok, reason, version)` вызывается по завершении.
+`validate(target, body)` — необязательная проверка скачанного файла.
+
+`update_all` скачивает манифест, сравнивает `version`, обновляет `files`
+и целые `directories`, делает `.backup`, пишет `.tmp`, атомарно заменяет и
+после успеха перезагружает скрипты через `Engine.ReloadScriptSystem()`.
+
+### Манифест
+
+```json
+{
+  "version": "2.5.6",
+  "base": "https://raw.githubusercontent.com/Wintreist/dark-carnaval/main/",
+  "tree": "https://raw.githubusercontent.com/Wintreist/dark-carnaval/main/tree.json",
+  "directories": [
+    {"source": "DarkCarnaval", "target": "scripts/DarkCarnaval"}
+  ],
+  "files": [
+    {"target": "scripts/dark_carnival.lua", "source": "dark_carnival.lua"},
+    {"target": "scripts/script_updater.lua", "source": "script_updater.lua"}
+  ]
+}
+```
+
+`files` — явные пары. `directories` — директории: updater берёт все пути
+из `tree.json`, у которых есть префикс `source/`, и раскладывает их в `target/`.
+Поэтому новые файлы внутри `DarkCarnaval/` не нужно вручную добавлять в манифест.
+
+`tree.json`:
+
+```json
+{"files":["dark_carnival.lua","script_updater.lua","DarkCarnaval/main.lua","DarkCarnaval/menu.lua"]}
+```
+
+`target` — путь относительно `%cheat_dir%`. `source` — путь относительно
+`base`. Обычно они совпадают, если релизная папка повторяет структуру чита.
+
+### URL и манифест
+
+URL зашит в `DarkCarnaval/update.lua`:
+
+```lua
+local MANIFEST_URL = "https://raw.githubusercontent.com/Wintreist/dark-carnaval/main/manifest.json"
+```
+
+`DarkCarnaval/update.lua` только создаёт группу меню и вызывает
+`script_updater.attach(...)`. Никакого `configs/dc_updater.ini` не нужно.
+Если версия в манифесте совпадает с `DC_VERSION`, панель пишет
+«последняя версия». Репозиторий: `https://github.com/Wintreist/dark-carnaval`.
+
+## Выпуск новой версии
+
+1. Поднять `DC_VERSION` в `DarkCarnaval/main.lua`.
+2. Сгенерировать `manifest.json` и `tree.json`:
+   ```powershell
+   .\tools\make_manifest.ps1
+   ```
+   Скрипт берёт `DC_VERSION` из `DarkCarnaval/main.lua`, `MANIFEST_URL`
+   из `DarkCarnaval/update.lua`, перечисляет файлы для `tree.json` и
+   оставляет в манифесте только `files` + `directories`.
+3. Закоммитить и запушить `manifest.json`, `tree.json` и код.
+4. В игре: **Обновления → Проверить** (или дождаться авто-проверки).

@@ -7,8 +7,8 @@ scripts/dark_carnival.lua      -- entry
 scripts/script_updater.lua     -- универсальный updater
 scripts/DarkCarnaval/
   main.lua                     -- bootstrap
-  menu.lua, shared.lua, net.lua, item_ids.lua, hero_plan.lua, fight.lua, stats.lua
-  modules/selfplay.lua, autoplay.lua, combo.lua, sniper.lua, build.lua, stats.lua, updater.lua, helper.lua
+  menu.lua, shared.lua, net.lua, item_ids.lua, hero_plan.lua, fight.lua, stats.lua, update.lua
+  modules/selfplay.lua, autoplay.lua, combo.lua, sniper.lua, build.lua, stats.lua, helper.lua
 ```
 
 Когда выходит новая версия автора, мы **сравниваем два тега upstream** и переносим

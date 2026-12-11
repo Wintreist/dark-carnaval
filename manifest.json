@@ -1,6 +1,13 @@
 ﻿{
     "version":  "2.5.5",
     "base":  "https://raw.githubusercontent.com/Wintreist/dark-carnaval/main/",
+    "tree":  "https://raw.githubusercontent.com/Wintreist/dark-carnaval/main/tree.json",
+    "directories":  [
+                        {
+                            "source":  "DarkCarnaval",
+                            "target":  "scripts/DarkCarnaval"
+                        }
+                    ],
     "files":  [
                   {
                       "target":  "scripts/dark_carnival.lua",
@@ -9,70 +16,6 @@
                   {
                       "target":  "scripts/script_updater.lua",
                       "source":  "script_updater.lua"
-                  },
-                  {
-                      "target":  "scripts/DarkCarnaval/fight.lua",
-                      "source":  "DarkCarnaval/fight.lua"
-                  },
-                  {
-                      "target":  "scripts/DarkCarnaval/hero_plan.lua",
-                      "source":  "DarkCarnaval/hero_plan.lua"
-                  },
-                  {
-                      "target":  "scripts/DarkCarnaval/item_ids.lua",
-                      "source":  "DarkCarnaval/item_ids.lua"
-                  },
-                  {
-                      "target":  "scripts/DarkCarnaval/main.lua",
-                      "source":  "DarkCarnaval/main.lua"
-                  },
-                  {
-                      "target":  "scripts/DarkCarnaval/menu.lua",
-                      "source":  "DarkCarnaval/menu.lua"
-                  },
-                  {
-                      "target":  "scripts/DarkCarnaval/modules/autoplay.lua",
-                      "source":  "DarkCarnaval/modules/autoplay.lua"
-                  },
-                  {
-                      "target":  "scripts/DarkCarnaval/modules/build.lua",
-                      "source":  "DarkCarnaval/modules/build.lua"
-                  },
-                  {
-                      "target":  "scripts/DarkCarnaval/modules/combo.lua",
-                      "source":  "DarkCarnaval/modules/combo.lua"
-                  },
-                  {
-                      "target":  "scripts/DarkCarnaval/modules/helper.lua",
-                      "source":  "DarkCarnaval/modules/helper.lua"
-                  },
-                  {
-                      "target":  "scripts/DarkCarnaval/modules/selfplay.lua",
-                      "source":  "DarkCarnaval/modules/selfplay.lua"
-                  },
-                  {
-                      "target":  "scripts/DarkCarnaval/modules/sniper.lua",
-                      "source":  "DarkCarnaval/modules/sniper.lua"
-                  },
-                  {
-                      "target":  "scripts/DarkCarnaval/modules/stats.lua",
-                      "source":  "DarkCarnaval/modules/stats.lua"
-                  },
-                  {
-                      "target":  "scripts/DarkCarnaval/modules/updater.lua",
-                      "source":  "DarkCarnaval/modules/updater.lua"
-                  },
-                  {
-                      "target":  "scripts/DarkCarnaval/net.lua",
-                      "source":  "DarkCarnaval/net.lua"
-                  },
-                  {
-                      "target":  "scripts/DarkCarnaval/shared.lua",
-                      "source":  "DarkCarnaval/shared.lua"
-                  },
-                  {
-                      "target":  "scripts/DarkCarnaval/stats.lua",
-                      "source":  "DarkCarnaval/stats.lua"
                   }
               ]
 }

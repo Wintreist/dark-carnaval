@@ -64,33 +64,36 @@ end
 
 ```lua
 local updater = require("script_updater")
+local T = updater.texts()          -- RU/EN тексты по языку чита
+
+local group = PAGES.group(PAGES.shop, "Updates")
+group:ForceLocalization(T.group)
 
 local widget = updater.attach({
-    parent = menu_group,           -- CMenuGroup, куда положить виджет
+    parent = group,                -- CMenuGroup, куда положить виджет
+    name = "MyScript",             -- для логов
     manifest_url = "...",
     current_version = "1.2.3",
     config = "my_script",          -- optional: ключ для времени последней проверки
-    texts = {
-        auto = "Auto-Update", check = "Check", status = "Status",
-        checking = "checking...", latest = "latest version %s",
-        updated = "updated to %s, reloading...", failed = "error: %s",
-    },
-    validate = function(target, body) return true end,
 })
 
 -- в OnUpdateEx:
 widget:tick()
 ```
 
-`attach` создаёт switch / label / button в `parent` и возвращает `widget` с
-методами `:check()` и `:tick()`. Вызов `widget:tick()` из `OnUpdateEx`
-перезагружает скрипты после успешного обновления и раз в час запускает проверку.
+Тексты, switch / label / button и дефолтная валидация уже внутри
+`script_updater`. `updater.texts()` отдаёт локализованную таблицу для заголовка
+группы. `texts` можно передать только если нужен кастомный набор.
+
+`attach` создаёт виджет в `parent` и возвращает `widget` с методами `:check()`
+и `:tick()`. Вызов `widget:tick()` из `OnUpdateEx` перезагружает скрипты после
+успешного обновления и раз в час запускает проверку.
 
 Также доступны:
 
 ```lua
 updater.check_for_updates(target_path, current_version, version_url, script_url, done, validate)
-updater.update_all(manifest_url, current_version, done, validate)
+updater.update_all(manifest_url, current_version, done, validate, name)
 ```
 
 `done(ok, reason, version)` вызывается по завершении.

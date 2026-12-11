@@ -184,6 +184,7 @@ end
 ---Single-file update.
 function M.check_for_updates(script_name, current_version, remote_url_file_version, remote_url_new_script, done, validate)
 	done = done or function() end
+	validate = validate or default_validate
 	local function fail(reason, code)
 		local msg = tostring(reason or "error") .. (code and (":" .. tostring(code)) or "")
 		local n = M.rollback()
@@ -280,6 +281,7 @@ end
 ---Manifest update: main script + explicit files + whole directories.
 function M.update_all(manifest_url, current_version, done, validate, name)
 	done = done or function() end
+	validate = validate or default_validate
 	local function fail(reason, code)
 		local msg = tostring(reason or "error") .. (code and (":" .. tostring(code)) or "")
 		local n = M.rollback()
@@ -349,6 +351,40 @@ function M.update_all(manifest_url, current_version, done, validate, name)
 	end)
 end
 
+local DEFAULT_TEXT = {
+	en = {
+		group = "Updates", auto = "Auto-Update", auto_tip = "Check for updates automatically",
+		check = "Check", status = "Status",
+		no_manifest = "manifest_url is not set", checking = "checking...",
+		latest = "latest version %s", updated = "updated to %s, reloading...",
+		failed = "error: %s",
+	},
+	ru = {
+		group = "Обновления", auto = "Автообновление", auto_tip = "Проверять обновления автоматически",
+		check = "Проверить", status = "Статус",
+		no_manifest = "manifest_url не задан", checking = "проверяю...",
+		latest = "последняя версия %s", updated = "обновлено до %s, перезагружаю...",
+		failed = "ошибка: %s",
+	},
+}
+
+---Localized default texts for the update widget (same for every script).
+function M.texts()
+	local lang = Menu and Menu.Find and Menu.Find("SettingsHidden", "", "", "", "Main", "Language")
+	local code
+	if lang then
+		local ok, name = pcall(function() return lang:List()[lang:Get() + 1] end)
+		code = ok and name and name:match("%a+") or nil
+	end
+	return DEFAULT_TEXT[code] or DEFAULT_TEXT.en
+end
+
+local function default_validate(target, body)
+	if #body < 80 then return false, "small" end
+	if not body:find("return", 1, true) then return false, "return" end
+	return true
+end
+
 ---Call from OnUpdate/OnUpdateEx: reloads the script system after a successful update.
 function M.tick()
 	if M.reload_at and os.time() >= M.reload_at then
@@ -365,7 +401,7 @@ function M.attach(opts)
 	local parent = opts.parent
 	if not parent then return nil end
 
-	local T = opts.texts or {}
+	local T = opts.texts or M.texts()
 	local config = opts.config
 	local check_every = tonumber(opts.check_every) or 3600
 	local start_delay = tonumber(opts.start_delay) or 6

@@ -164,8 +164,7 @@ do
 	ui.boss_coins = switch(tasks, "Loot Boss Coins", true, "\u{f51e}", S.boss_coins, S.boss_coins_tip)
 
 	local leave_g = PAGES.group(PAGES.autoplay, "Auto-Leave")
-	leave_g:ForceLocalization(S.leave_grp)
-	ui.auto_dc_end = switch(leave_g, "Auto Disconnect End", true, "\u{f011}", S.auto_dc_end, S.auto_dc_end_tip)
+	leave_g:ForceLocalization(S.leave_grp)	ui.auto_dc_end = switch(leave_g, "Auto Disconnect End", true, "\u{f011}", S.auto_dc_end, S.auto_dc_end_tip)
 	ui.auto_dc_delay = leave_g:Find("End Disconnect Delay") or leave_g:Slider("End Disconnect Delay", 1, 20, 3, "%ds")
 	ui.auto_dc_delay:Icon("\u{f252}")
 	ui.auto_dc_delay:ForceLocalization(S.auto_dc_delay)
@@ -195,6 +194,9 @@ do
 	if old_dbg and old_dbg.Visible then pcall(old_dbg.Visible, old_dbg, false) end
 	ui.debug = {Get = function() return false end}
 end
+
+-- Other modules (Sniper) hang their settings inside the "Fight" switch's gear.
+shared.selfplay_ui = ui
 
 local font = Render.LoadFont("Inter", Enum.FontCreate.FONTFLAG_ANTIALIAS, 600)
 --#endregion
@@ -15733,12 +15735,7 @@ local function think(hero)
 end
 
 local function combo_held()
-	if run._combo_bind == nil then
-		run._combo_bind = PAGES.find(PAGES.fight, "Combo", "Combo Key") or false
-		run._combo_en = PAGES.find(PAGES.fight, "Combo", "Enable") or false
-	end
-	local bind, enabled = run._combo_bind, run._combo_en
-	return bind ~= false and enabled ~= false and enabled:Get() and bind:IsDown()
+	return false
 end
 
 -- Called both in-game AND on the main menu (unlike OnUpdate which only runs inside a match!)

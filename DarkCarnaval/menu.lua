@@ -15,8 +15,6 @@ local M = {
 	autoplay = ru and "Бот" or "Autoplay",
 	pick = ru and "Лобби" or "Lobby",
 	shop = ru and "Лавка" or "Shop",
-	fight = ru and "Комбо" or "Combo",
-	helpers = ru and "Визуал" or "Visuals",
 }
 
 ---@param page string one of the tab names above

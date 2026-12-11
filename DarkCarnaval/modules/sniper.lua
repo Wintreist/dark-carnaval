@@ -8,21 +8,20 @@ return function(env)
 -- +50 Assassinate damage and 5% shorter aim (up to 50%), for the rest of the run.
 local sniper = {}
 
-local PAGES = __require("assets.menu")
 local shared = __require("assets.shared")
 local fight = __require("assets.fight")
 
 --#region Text
 local TEXT = {
 	en = {
-		group = "Sniper", enable = "Kill-Steal Captains",
+		enable = "Kill-Steal Captains",
 		enable_tip = "Auto-casts Assassinate on captains in range when it secures the kill (+3 agi stack).",
 		settings = "Assassinate Settings",
 		only_aug = "Only With Training Scope Souvenir",
 		only_aug_tip = "Default: stay off unless the Training Scope souvenir (Assassinate upgrade) is owned.\nTurn this off to always kill-steal captains.",
 	},
 	ru = {
-		group = "Снайпер", enable = "Добивать капитанов",
+		enable = "Добивать капитанов",
 		enable_tip = "Сам даёт Assassinate в капитана, когда хватает урона (+3 ловкости за стак).",
 		settings = "Настройки Assassinate",
 		only_aug = "Только с сувениром Training Scope",
@@ -36,18 +35,20 @@ local S = TEXT[language_name and language_name:match("%a+")] or TEXT.en
 --#endregion
 
 --#region Menu
-local menu = PAGES.group(PAGES.fight, "Sniper")
-menu:ForceLocalization(S.group)
-local ui = {}
-ui.enable = menu:Find("Assassinate Captains") or menu:Switch("Assassinate Captains", true, "\u{f05b}")
-ui.enable:ForceLocalization(S.enable)
-ui.enable:ToolTip(S.enable_tip)
-
--- Gear submenu on the master switch: keep the old "always finish captains" behaviour opt-in.
-local gear = ui.enable:Gear(S.settings, "\u{f013}", true)
-ui.only_aug = gear:Find("Only With Training Scope Souvenir") or gear:Switch("Only With Training Scope Souvenir", true, "\u{f0eb}")
-ui.only_aug:ForceLocalization(S.only_aug)
-ui.only_aug:ToolTip(S.only_aug_tip)
+-- The old standalone "Sniper" tab is gone: both switches live in the gear of
+-- "Bot -> Behavior -> Cast Spells", next to the other combat options.
+local ui = {enable = {Get = function() return false end}, only_aug = {Get = function() return true end}}
+local sp_ui = shared.selfplay_ui
+local fight_w = sp_ui and sp_ui.fight
+if fight_w then
+	local gear = fight_w:Gear(S.settings, "\u{f013}", true)
+	ui.enable = gear:Find("Assassinate Captains") or gear:Switch("Assassinate Captains", true, "\u{f05b}")
+	ui.enable:ForceLocalization(S.enable)
+	ui.enable:ToolTip(S.enable_tip)
+	ui.only_aug = gear:Find("Only With Training Scope Souvenir") or gear:Switch("Only With Training Scope Souvenir", true, "\u{f0eb}")
+	ui.only_aug:ForceLocalization(S.only_aug)
+	ui.only_aug:ToolTip(S.only_aug_tip)
+end
 --#endregion
 
 local TAG = "dc_sniper"

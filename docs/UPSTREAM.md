@@ -7,8 +7,8 @@ scripts/DarkCarnaval.lua       -- entry
 scripts/script_updater.lua     -- универсальный updater
 scripts/DarkCarnaval/
   main.lua                     -- bootstrap
-  menu.lua, shared.lua, net.lua, item_ids.lua, hero_plan.lua, fight.lua, stats.lua, update.lua
-  modules/selfplay.lua, autoplay.lua, combo.lua, sniper.lua, build.lua, stats.lua, helper.lua
+  menu.lua, shared.lua, net.lua, item_ids.lua, hero_plan.lua, fight.lua, stats.lua, ach.lua, update.lua
+  modules/selfplay.lua, autoplay.lua, sniper.lua, build.lua, stats.lua, achievements.lua, tg_party.lua, first_run.lua
 ```
 
 Когда выходит новая версия автора, мы **сравниваем два тега upstream** и переносим
@@ -57,12 +57,12 @@ tools\update-upstream.cmd dark-carnival-v2.5.6
    | статистика dc-build-brain | `DarkCarnaval/stats.lua` |
    | Self-Play | `DarkCarnaval/modules/selfplay.lua` |
    | выбор героя, Ready, билеты, выход | `DarkCarnaval/modules/autoplay.lua` |
-   | Combo | `DarkCarnaval/modules/combo.lua` |
-   | Sniper / Training Scope | `DarkCarnaval/modules/sniper.lua` |
+   | Sniper / Assassinate капитанов | `DarkCarnaval/modules/sniper.lua` (шестерёнка у «Скилы в бою») |
    | Build Helper, магазин | `DarkCarnaval/modules/build.lua` |
    | панель статистики | `DarkCarnaval/modules/stats.lua` |
-   | панель обновлений | `DarkCarnaval/modules/updater.lua` |
-   | визуальные метки | `DarkCarnaval/modules/helper.lua` |
+   | панель обновлений | `DarkCarnaval/update.lua` |
+   | достижения, сувениры, реликвии | `DarkCarnaval/ach.lua`, `DarkCarnaval/modules/achievements.lua` |
+   | Telegram и пати | `DarkCarnaval/modules/tg_party.lua` |
 
 3. поднять `DC_VERSION` в `DarkCarnaval/main.lua`;
 4. проверить синтаксис;

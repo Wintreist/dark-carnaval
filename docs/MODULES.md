@@ -16,15 +16,17 @@
     hero_plan.lua             -- планы героев
     fight.lua                 -- общий бой/касты/предметы
     stats.lua                 -- dc-build-brain
+    ach.lua                   -- достижения: сувениры/реликвии/Diff 5+
     update.lua                -- панель обновлений + MANIFEST_URL
     modules/
       selfplay.lua
       autoplay.lua
-      combo.lua
-      sniper.lua
+      sniper.lua              -- Assassinate: шестерёнка у «Скилы в бою»
       build.lua
       stats.lua
-      helper.lua
+      achievements.lua        -- ачивки/сувениры/реликвии
+      tg_party.lua            -- Telegram и пати
+      first_run.lua           -- стартовые настройки Umbrella
 ```
 
 `scripts/DarkCarnaval.lua` — единственный файл, который чит загружает сам.

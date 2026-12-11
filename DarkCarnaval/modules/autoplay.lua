@@ -327,6 +327,7 @@ local gc = {
 	saved = false,
 	asked_at = -100,
 	season = nil,
+	need_points = false, -- unlock reply arrived: refresh cogs/unlocks before auto-pick
 }
 
 -- Ticket farming state (populated from the GC when the gear switch is on).
@@ -347,7 +348,8 @@ local tickets = {
 	deferred_at = 0,       -- earliest time the postponed refresh may run
 }
 
-local pick = {tried = {}, current = nil, since = 0, done = false, ready_sent = false, ready_at = 0}
+local pick = {tried = {}, current = nil, since = 0, done = false, ready_sent = false, ready_at = 0,
+	selection_since = 0, unlock_sent_at = nil, unlock_wait_at = 0}
 local post = {in_match_since = nil, saw_in_progress = false, end_seen_at = nil, next_dc = 0, tries = 0, next_ui_scan = 0}
 
 local function now() return os.clock() end
@@ -823,6 +825,7 @@ local function upgrade_step()
 			if want_diff5_buy then
 				dev_log("[DCAutoplay] Нет оставшихся открытых героев для 5+ — покупаем " .. name .. " за 100 шестерёнок!")
 			end
+			pick.unlock_sent_at = now()
 			send_gc("CMsgClientToGCDarkCarnivalPurchaseHeroUnlock", {hero_id = HEROES[name].id}, MSG.unlock, MSG.unlock_reply)
 			return
 		end
@@ -904,7 +907,7 @@ function autoplay.OnGCMessage(msg)
 		if r then dev_log("[DCAutoplay] buy points: " .. tostring(r.result) .. " level " .. tostring(r.blessing_level)) end
 	elseif t == MSG.unlock_reply then
 		local r = decode("CMsgClientToGCDarkCarnivalPurchaseHeroUnlockResponse", msg)
-		gc.pending, gc.known = nil, false
+		gc.pending, gc.known, gc.need_points = nil, false, true
 		if r then dev_log("[DCAutoplay] unlock: " .. tostring(r.result)) end
 	elseif t == MSG.save_reply then
 		local r = decode("CMsgClientToGCDarkCarnivalSaveActivatedBlessingsResponse", msg)
@@ -1143,6 +1146,11 @@ function autoplay.OnFrame()
 		tickets.need_ow = false
 		ask_tickets(false)
 	end
+	-- An unlock reply does not carry the new unlock list: refresh points before auto-pick.
+	if gc.need_points then
+		gc.need_points = false
+		ask_event_points()
+	end
 	-- The first points reply can be lost right after a reload. Retry until the
 	-- season is known (Developer Mode log only).
 	if ui.farm_tickets and ui.farm_tickets:Get() and not gc.known and not match_teardown() then
@@ -1242,8 +1250,10 @@ function autoplay.OnFrame()
 	-- Hero select, upgrades & Ready Up
 	local selecting = state == STATE_HERO_SELECTION or state == STATE_STRATEGY
 	if selecting and not was_selecting then
-		gc.known, gc.saved, gc.pending = false, false, nil
+		gc.known, gc.saved, gc.pending, gc.need_points = false, false, nil, false
+		gc.asked_at = -100 -- force a fresh points/cogs/unlocks reply for the purchase decision
 		pick.tried, pick.current, pick.done, pick.ready_sent, pick.ready_at, pick.ready_tries = {}, nil, false, false, 0, 0
+		pick.selection_since, pick.unlock_sent_at, pick.unlock_wait_at = now(), nil, 0
 		pick.last_state = state
 		-- Force a fresh act + ticket poll at hero select (the act may have been switched in the menu).
 		tickets.season_asked_at, tickets.ow_asked_at = -100, -100
@@ -1268,7 +1278,32 @@ function autoplay.OnFrame()
 		local waited = os.time() - (tickets.wait_since or os.time())
 		farm_ready = have or waited >= 5
 	end
+	-- Unlock purchases must finish BEFORE auto-pick: wait for cogs/unlocks, send the
+	-- purchase, then wait for the fresh points reply that lists the new hero.
+	local want_unlock = ui.unlock:Get()
+		or (ACH and ACH.diff5_mode and ACH.diff5_mode() and ACH.mode_diff5_autobuy)
+	local unlock_busy = false
+	if pick.unlock_sent_at then
+		if gc.pending == MSG.unlock or not gc.known then
+			unlock_busy = true
+			-- The unlock reply has no unlock list: poll points until it is refreshed.
+			if not gc.pending and not gc.need_points and now() - pick.unlock_wait_at > 1.5 then
+				pick.unlock_wait_at = now()
+				ask_event_points()
+			end
+		else
+			pick.unlock_sent_at = nil
+		end
+	end
+	-- First pick also waits briefly for the initial points reply, so an affordable
+	-- unlock is bought before any hero is chosen.
+	local initial_wait = want_unlock and not gc.known and not pick.unlock_sent_at
+	local waited = now() - (pick.selection_since or now())
+	if waited >= 7 then
+		unlock_busy, initial_wait = false, false
+	end
 	if state == STATE_HERO_SELECTION and ui.auto_pick:Get() and farm_ready
+		and not unlock_busy and not initial_wait
 		and (gc.known or t - gc.asked_at > 4) then
 		ask_tickets(false) -- before auto-pick: refresh if the act changed
 		try_pick()

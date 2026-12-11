@@ -31,11 +31,12 @@ DarkCarnaval/
   modules/
     selfplay.lua
     autoplay.lua
-    combo.lua
-    sniper.lua
+    sniper.lua                -- Assassinate: шестерёнка у «Скилы в бою»
     build.lua
     stats.lua
-    helper.lua
+    achievements.lua          -- ачивки/сувениры/реликвии
+    tg_party.lua              -- Telegram и пати
+    first_run.lua             -- стартовые настройки Umbrella
 docs/
   MODULES.md                  -- устройство модулей и updater
   UPSTREAM.md                 -- процесс обновления upstream

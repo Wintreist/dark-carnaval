@@ -120,8 +120,6 @@ __modules[#__modules + 1] = {"selfplay", require("DarkCarnaval.modules.selfplay"
 
 __modules[#__modules + 1] = {"autoplay", require("DarkCarnaval.modules.autoplay")(ENV)}
 
-__modules[#__modules + 1] = {"combo", require("DarkCarnaval.modules.combo")(ENV)}
-
 __modules[#__modules + 1] = {"sniper", require("DarkCarnaval.modules.sniper")(ENV)}
 
 __modules[#__modules + 1] = {"build", require("DarkCarnaval.modules.build")(ENV)}
@@ -129,8 +127,6 @@ __modules[#__modules + 1] = {"build", require("DarkCarnaval.modules.build")(ENV)
 __modules[#__modules + 1] = {"stats", require("DarkCarnaval.modules.stats")(ENV)}
 
 __modules[#__modules + 1] = {"update", require("DarkCarnaval.update")(ENV)}
-
-__modules[#__modules + 1] = {"helper", require("DarkCarnaval.modules.helper")(ENV)}
 
 __modules[#__modules + 1] = {"achievements", require("DarkCarnaval.modules.achievements")(ENV)}
 

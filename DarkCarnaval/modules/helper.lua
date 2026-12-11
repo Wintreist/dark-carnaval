@@ -5,7 +5,7 @@ return function(env)
 	local __hero_channel_like = env.hero_channel_like
 	local DC_VERSION = env.version
 local helper = {}
-local PAGES = __require("assets.dc_menu")
+local PAGES = __require("assets.menu")
 
 --#region Text
 local TEXT = {
@@ -141,7 +141,7 @@ local function scan_markers(now)
 	markers.next_scan = now + 0.5
 	markers.roshan = nil
 	markers.objectives = {}
-	for _, npc in ipairs(__require("assets.dc_fight").world()) do
+	for _, npc in ipairs(__require("assets.fight").world()) do
 		if Entity.IsAlive(npc) and not Entity.IsDormant(npc) then
 			local name = NPC.GetUnitName(npc)
 			if name == roshan_name then

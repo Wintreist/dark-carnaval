@@ -12,8 +12,8 @@ local ok_pb, protobuf = pcall(__require, "protobuf")
 if not ok_pb then protobuf = nil end
 local ok_js, JSON_MOD = pcall(__require, "assets.JSON")
 if not ok_js then JSON_MOD = JSON end
-local PAGES = __require("assets.dc_menu")
-local STATS = __require("assets.dc_stats")
+local PAGES = __require("assets.menu")
+local STATS = __require("assets.stats")
 
 --#region Text
 local TEXT = {

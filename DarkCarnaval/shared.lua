@@ -1,4 +1,4 @@
--- Extracted from dark_carnival.lua: assets.dc_shared
+-- Extracted from dark_carnival.lua: assets.shared
 return function(env)
 	local __require = env.require
 	local __reset_pchan = env.reset_pchan

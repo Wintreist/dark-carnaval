@@ -7,8 +7,8 @@ return function(env)
 -- Build Stats: win and pick rates from Act 2 replays, drawn onto the game's own panels.
 -- hero cards get W/P at pick; with a skill point unspent, the ability winners level next gets a marker
 local stats_mod = {}
-local DATA = __require("assets.dc_stats")
-local PAGES = __require("assets.dc_menu")
+local DATA = __require("assets.stats")
+local PAGES = __require("assets.menu")
 
 --#region Menu
 -- one switch for everything, owned by the Build Helper group

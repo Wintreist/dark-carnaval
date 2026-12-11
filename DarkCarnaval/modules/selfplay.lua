@@ -9,12 +9,12 @@ return function(env)
 -- when told to. NPC choices come from the Build Helper (dc_build publishes its pick).
 local selfplay = {}
 
-local fight = __require("assets.dc_fight")
-local net = __require("assets.dc_net")
-local HERO_PLAN = __require("assets.dc_hero_plan")
-local STATS = __require("assets.dc_stats")
-local PAGES = __require("assets.dc_menu")
-local shared = __require("assets.dc_shared")
+local fight = __require("assets.fight")
+local net = __require("assets.net")
+local HERO_PLAN = __require("assets.hero_plan")
+local STATS = __require("assets.stats")
+local PAGES = __require("assets.menu")
+local shared = __require("assets.shared")
 
 local GS = (Enum and Enum.GameState) or {}
 local STATE_POST_GAME = GS.DOTA_GAMERULES_STATE_POST_GAME or 6

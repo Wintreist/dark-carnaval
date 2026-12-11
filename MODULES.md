@@ -9,13 +9,13 @@
 
   DarkCarnaval/
     main.lua                     -- bootstrap: версия, __require, ENV, сборка колбэков
-    dc_menu.lua                  -- меню
-    dc_shared.lua                -- общий blackboard
-    dc_net.lua                   -- CustomGameEvent / base64 / KV
-    dc_item_ids.lua              -- ID предметов
-    dc_hero_plan.lua             -- планы героев
-    dc_fight.lua                 -- общий бой/касты/предметы
-    dc_stats.lua                 -- dc-build-brain
+    menu.lua                  -- меню
+    shared.lua                -- общий blackboard
+    net.lua                   -- CustomGameEvent / base64 / KV
+    item_ids.lua              -- ID предметов
+    hero_plan.lua             -- планы героев
+    fight.lua                 -- общий бой/касты/предметы
+    stats.lua                 -- dc-build-brain
     modules/
       selfplay.lua
       autoplay.lua
@@ -92,8 +92,8 @@ updater.update_all(manifest_url, current_version, done, validate)
   "files": [
     {"target": "scripts/dark_carnival.lua", "source": "scripts/dark_carnival.lua"},
     {"target": "scripts/DarkCarnaval/main.lua", "source": "scripts/DarkCarnaval/main.lua"},
-    {"target": "scripts/DarkCarnaval/dc_menu.lua", "source": "scripts/DarkCarnaval/dc_menu.lua"},
-    {"target": "scripts/DarkCarnaval/dc_fight.lua", "source": "scripts/DarkCarnaval/dc_fight.lua"},
+    {"target": "scripts/DarkCarnaval/menu.lua", "source": "scripts/DarkCarnaval/menu.lua"},
+    {"target": "scripts/DarkCarnaval/fight.lua", "source": "scripts/DarkCarnaval/fight.lua"},
     {"target": "scripts/script_updater.lua", "source": "script_updater.lua"},
     {"target": "scripts/DarkCarnaval/modules/selfplay.lua", "source": "scripts/DarkCarnaval/modules/selfplay.lua"}
   ]

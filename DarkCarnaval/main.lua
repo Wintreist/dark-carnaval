@@ -97,20 +97,20 @@ local ENV = {
 }
 
 
-__loaders["assets.dc_menu"] = function() return require("DarkCarnaval.dc_menu")(ENV) end
+__loaders["assets.menu"] = function() return require("DarkCarnaval.menu")(ENV) end
 
-__loaders["assets.dc_shared"] = function() return require("DarkCarnaval.dc_shared")(ENV) end
+__loaders["assets.shared"] = function() return require("DarkCarnaval.shared")(ENV) end
 
-__loaders["assets.dc_net"] = function() return require("DarkCarnaval.dc_net")(ENV) end
+__loaders["assets.net"] = function() return require("DarkCarnaval.net")(ENV) end
 
-__loaders["assets.dc_item_ids"] = function() return require("DarkCarnaval.dc_item_ids")(ENV) end
+__loaders["assets.item_ids"] = function() return require("DarkCarnaval.item_ids")(ENV) end
 
-__loaders["assets.dc_hero_plan"] = function() return require("DarkCarnaval.dc_hero_plan")(ENV) end
+__loaders["assets.hero_plan"] = function() return require("DarkCarnaval.hero_plan")(ENV) end
 
-__loaders["assets.dc_fight"] = function() return require("DarkCarnaval.dc_fight")(ENV) end
+__loaders["assets.fight"] = function() return require("DarkCarnaval.fight")(ENV) end
 
 
-__loaders["assets.dc_stats"] = function() return require("DarkCarnaval.dc_stats")(ENV) end
+__loaders["assets.stats"] = function() return require("DarkCarnaval.stats")(ENV) end
 
 local __modules = {}
 

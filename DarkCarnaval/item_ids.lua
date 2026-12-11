@@ -1,4 +1,4 @@
--- Extracted from dark_carnival.lua: assets.dc_item_ids
+-- Extracted from dark_carnival.lua: assets.item_ids
 return function(env)
 	local __require = env.require
 	local __reset_pchan = env.reset_pchan

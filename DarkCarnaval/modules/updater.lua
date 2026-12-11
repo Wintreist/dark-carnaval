@@ -7,7 +7,7 @@ return function(env)
 	local DC_VERSION = env.version
 
 	local UP = require("script_updater")
-	local PAGES = __require("assets.dc_menu")
+	local PAGES = __require("assets.menu")
 	local CONFIG = "dc_updater"
 	local CHECK_EVERY = 3600
 	local CHECK_ON_START_DELAY = 6

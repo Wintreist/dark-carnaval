@@ -8,9 +8,9 @@ return function(env)
 -- +50 Assassinate damage and 5% shorter aim (up to 50%), for the rest of the run.
 local sniper = {}
 
-local PAGES = __require("assets.dc_menu")
-local shared = __require("assets.dc_shared")
-local fight = __require("assets.dc_fight")
+local PAGES = __require("assets.menu")
+local shared = __require("assets.shared")
+local fight = __require("assets.fight")
 
 --#region Text
 local TEXT = {

@@ -8,9 +8,9 @@ return function(env)
 -- the cursor. Creep packs get the AoE aimed at their thickest spot; in the FFA arena heroes come first.
 local combo = {}
 
-local fight = __require("assets.dc_fight")
-local PAGES = __require("assets.dc_menu")
-local shared = __require("assets.dc_shared")
+local fight = __require("assets.fight")
+local PAGES = __require("assets.menu")
+local shared = __require("assets.shared")
 
 --#region Text
 local TEXT = {

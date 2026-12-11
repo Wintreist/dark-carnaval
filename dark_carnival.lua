@@ -8301,6 +8301,29 @@ local function stalled(pos, goal, patience)
 	return (not still_walking) and (t - p.since > (patience or 6)), p.best_pos, t - p.since
 end
 
+-- 3D progress watchdog: the hero can keep jittering while never getting closer
+-- to the goal (zigzag rooms, a target above/below).
+-- Thresholds: 5% of the best distance (min 35u) within 3.0s. 3% was too twitchy
+-- for normal detours, and a raw "no movement for 5s" may never happen at all.
+local function walk_3d_stuck(pos, goal, patience)
+	local t = now()
+	local d = (pos - goal):Length()
+	if d < 120 then
+		run.walk3d = nil
+		return false
+	end
+	local w = run.walk3d
+	if not w or (w.goal - goal):Length() > 180 then
+		run.walk3d = {goal = goal, best = d, since = t}
+		return false
+	end
+	if d <= w.best - math.max(w.best * 0.05, 35) then
+		w.best, w.since = d, t
+	end
+	w.goal = goal
+	return (t - w.since) >= (patience or 3.0)
+end
+
 -- Right-clicking an event NPC is a move-to-target order; the server opens the dialog on arrival.
 ---@type fun(goal: Vector, attack_move: boolean?)
 local walk_to -- defined with the pathing below
@@ -11486,6 +11509,7 @@ walk_to = function(goal, attack_move)
 	local hero = Heroes.GetLocal()
 	local pos = Entity.GetAbsOrigin(hero)
 	local t = now()
+	local hp_here = Entity.GetHealth(hero) / math.max(1, Entity.GetMaxHealth(hero))
 
 	-- Active tangential detour around a cliff/chasm/statue: abort early if reached or stalled
 	local dt = run.walk_detour
@@ -11544,6 +11568,26 @@ walk_to = function(goal, attack_move)
 		end
 	else
 		run.walk_direct = nil
+	end
+
+	-- Soft engine fallback by 3D progress. This is the case the raw "no movement"
+	-- check misses: the hero keeps moving/jittering but never gets closer to the
+	-- goal (zigzag rooms, a target on another floor). Never fires during combat,
+	-- dodging, stun or a channel.
+	local combat_task = (run.task == "fight" or run.task == "kite" or run.task == "retreat"
+		or run.task == "evade" or run.task == "cornered" or run.task == "pull" or run.task == "breakout"
+		or run.task == "dodge" or run.task == "dodge_ext" or run.task == "dodge_manual")
+	if not run.walk_direct and not run.walk_detour and not combat_task
+		and t >= (run.walk3d_cd or 0) and t >= (shared.dodge_until or 0)
+		and not NPC.IsStunned(hero) and not __hero_channel_like(hero) and hp_here > 0.25
+		and walk_3d_stuck(pos, goal, 3.0) then
+		run.walk3d, run.walk3d_cd = nil, t + 4.0
+		run.walk_direct = {goal = goal, until_t = t + 5.0, chk_x = pos.x, chk_y = pos.y,
+			chk_z = pos.z, chk_t = t, long = true}
+		run.path, run.walk_detour = nil, nil
+		log("walk: 3D progress <5% for 3s, engine route", string.format("d=%.0f", (pos - goal):Length()))
+		move_to(goal, attack_move)
+		return
 	end
 
 	local w = run.walk
@@ -11657,7 +11701,7 @@ walk_to = function(goal, attack_move)
 				return
 			elseif w.stalls >= 2 and math.abs((goal.z or 0) - (pos.z or 0)) > 90
 				and not NPC.IsStunned(hero) and t >= (shared.dodge_until or 0)
-				and (hp_frac == nil or hp_frac(hero) > 0.25) then
+				and hp_here > 0.25 then
 				-- Goal is on another level (ramp/ledge/lower floor). The custom A*
 				-- can't stitch the height, so let the engine pathfinder build it.
 				run.walk_direct = {goal = goal, until_t = t + 5.0, chk_x = pos.x, chk_y = pos.y,

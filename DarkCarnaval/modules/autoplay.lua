@@ -1048,6 +1048,9 @@ local manual = false
 
 function autoplay.OnFrame()
 	local t = now()
+	-- Right after issuing our own disconnect the client is in the middle of the
+	-- network teardown: skip all engine calls for a few seconds.
+	if t < (post.quiet_until or 0) then return end
 	-- Ticket requests were postponed while the match was tearing down: run them
 	-- once the client is back in the menu and the 5s grace period has passed.
 	if tickets.deferred and not match_teardown() and t >= (tickets.deferred_at or 0) then
@@ -1145,6 +1148,9 @@ function autoplay.OnFrame()
 					dev_log(string.format("[DCAutoplay] Матч завершён (state=%s, end_t=%.1f, why=%s) — быстрый disconnect (попытка %d/3).",
 						tostring(state), end_t, by_state and "POST_GAME" or "end_time", math.floor(post.tries)))
 					pcall(Engine.ExecuteCommand, "disconnect")
+					-- Stay out of the engine's way while it tears the match down:
+					-- no native getters / panorama reads from our frame loop.
+					post.quiet_until = t + 5
 				end
 				return
 			else

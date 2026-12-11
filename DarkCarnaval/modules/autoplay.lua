@@ -342,6 +342,8 @@ local tickets = {
 	diag_done = false,
 	retry_at = 0,
 	retry_step = 0,
+	deferred = false,      -- GC refresh postponed while the match tears down
+	deferred_at = 0,       -- earliest time the postponed refresh may run
 }
 
 local pick = {tried = {}, current = nil, since = 0, done = false, ready_sent = false, ready_at = 0}
@@ -367,6 +369,20 @@ do
 		gc.season, tickets.season = cached, cached
 		dev_log("[Tickets] using cached season=" .. tostring(cached))
 	end
+end
+
+local function level_is_camp()
+	local ok, name = pcall(Engine.GetLevelNameShort)
+	return ok and name == "camp"
+end
+
+-- POST_GAME / DISCONNECT means the engine is tearing the match down. Sending GC
+-- messages in that window races the network teardown (the client has crashed right
+-- after POST_GAME), so ticket requests are postponed until the menu settles.
+local function match_teardown()
+	if not level_is_camp() then return false end
+	local ok, st = pcall(GameRules.GetGameState)
+	return ok and (st == STATE_POST_GAME or st == STATE_DISCONNECT)
 end
 
 local function json_encode(tbl)
@@ -449,6 +465,13 @@ end
 local function ask_tickets(force)
 	if not (ui.farm_tickets and ui.farm_tickets:Get()) then return end
 	if not protobuf then return end
+	if match_teardown() then
+		if not tickets.deferred then
+			tickets.deferred = true
+			tickets.deferred_at = now() + 5
+		end
+		return
+	end
 	local t = os.time()
 	if force and t - tickets.season_asked_at >= 1 then
 		tickets.season_asked_at = t
@@ -1017,7 +1040,7 @@ local function reset_post()
 end
 
 local function in_mode()
-	return Engine.GetLevelNameShort() == "camp"
+	return level_is_camp()
 end
 
 local was_selecting = false
@@ -1025,6 +1048,12 @@ local manual = false
 
 function autoplay.OnFrame()
 	local t = now()
+	-- Ticket requests were postponed while the match was tearing down: run them
+	-- once the client is back in the menu and the 5s grace period has passed.
+	if tickets.deferred and not match_teardown() and t >= (tickets.deferred_at or 0) then
+		tickets.deferred = false
+		ask_tickets(true)
+	end
 	-- Ticket farming: one refresh after script start (no periodic polling).
 	if tickets.first_frame then
 		tickets.first_frame = false
@@ -1037,7 +1066,7 @@ function autoplay.OnFrame()
 	end
 	-- The first points reply can be lost right after a reload. Retry until the
 	-- season is known (Developer Mode log only).
-	if ui.farm_tickets and ui.farm_tickets:Get() and not gc.known then
+	if ui.farm_tickets and ui.farm_tickets:Get() and not gc.known and not match_teardown() then
 		local tt = os.time()
 		if tt >= (tickets.retry_at or 0) then
 			local delays = {1, 2, 5, 10, 15}
@@ -1185,8 +1214,10 @@ function autoplay.OnGameEnd()
 	post.match_id = nil
 	post.frame_next = nil
 	was_selecting = false
-	-- Tickets were just earned: refresh for the next pick.
-	ask_tickets(true)
+	-- Tickets were just earned, but the engine is disconnecting right now:
+	-- postpone the GC refresh until the menu so it cannot race the teardown.
+	tickets.deferred = true
+	tickets.deferred_at = now() + 5
 end
 
 ui.apply_now:SetCallback(function()

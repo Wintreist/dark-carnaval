@@ -1,5 +1,5 @@
 
-local DC_VERSION = "2.6.1"
+local DC_VERSION = "2.6.2"
 
 -- The cheat's package.path starts with an empty entry (";..."), which makes every
 -- require miss emit a "[Lua security] file access denied path=''" line. Drop empty entries.

@@ -52,6 +52,7 @@ return function(env)
 
 	local widget = UP.attach({
 		parent = group,
+		name = "DarkCarnaval",
 		manifest_url = MANIFEST_URL,
 		current_version = DC_VERSION,
 		config = "dc_updater",

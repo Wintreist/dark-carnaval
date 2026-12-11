@@ -21276,7 +21276,6 @@ local function stage_step(hero)
 		-- Gate hold: stand at the open door and defend. While holding we never step
 		-- into / through the exit. Low HP or R'shan at the gate must trigger a real,
 		-- latched retreat through the exit (survival first), not a hover in place.
-		local allies_in = allies_past_exit(hero, exit_goal)
 		local hp_gate = hp_frac(hero)
 		local guard_units = fight.enemies(hero, pos, 1800)
 		local roshan_danger = roshan_live and roshan_dist <= 1100
@@ -21319,23 +21318,17 @@ local function stage_step(hero)
 			end
 		end
 		if not run.gate_leave then
-			if allies_in >= 2 then
-				run.leave_team_since = run.leave_team_since or t_now
-			else
-				run.leave_team_since = nil
-			end
 			if #guard_units == 0 then
 				run.leave_clear_since = run.leave_clear_since or t_now
 			else
 				run.leave_clear_since = nil
 			end
-			local team_left = run.leave_team_since and (t_now - run.leave_team_since) >= 1.5
+			-- Do not leave just because allies crossed the door: keep defending
+			-- until the room is actually clear (or HP/R'shan forces a retreat).
 			local room_clear = run.leave_clear_since and (t_now - run.leave_clear_since) >= 8
-			-- If allies crossed but enemies are still at the door, keep holding and
-			-- fighting instead of abandoning the defence.
-			if (team_left and #guard_units == 0) or room_clear then
+			if room_clear then
 				run.gate_leave = t_now
-				log(team_left and "gate hold: team crossed, leaving" or "gate hold: room clear, leaving")
+				log("gate hold: room clear, leaving")
 			end
 		end
 		if not run.gate_leave and not run.in_vestibule then

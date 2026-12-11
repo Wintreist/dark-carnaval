@@ -156,13 +156,19 @@ end
 
 ## 8. Релиз новой версии
 
-1. Поднять `DC_VERSION` в `DarkCarnaval/main.lua`.
-2. Сгенерировать чистый манифест:
+1. Поднять версию:
    ```powershell
-   .\tools\make_manifest.cmd
+   .\tools\release.cmd
    ```
+   По умолчанию поднимается только последнее число (patch):
+   `2.6.0 -> 2.6.1`. Minor/major (`2.7+`) — только с прямого разрешения:
+   ```powershell
+   .\tools\release.cmd 2.7.0 --allow-minor
+   ```
+2. Скрипт сам обновляет `DC_VERSION` в `DarkCarnaval/main.lua` и
+   перегенерирует `manifest.json`.
 3. Проверить синтаксис всех Lua-файлов.
-4. Закоммитить и запушить `manifest.json` и код.
+4. Закоммитить и запушить `DarkCarnaval/main.lua`, `manifest.json` и код.
 5. Задеплоить в чит:
    ```text
    scripts/DarkCarnaval.lua
@@ -234,6 +240,8 @@ tools\update-upstream.cmd dark-carnival-vX.Y.Z
 - Не хардкодить `account_id` и не убирать его из `CMsgDOTAGetEventPoints`.
 - Не добавлять логи вне Developer Mode.
 - Не генерировать `manifest.json` через PowerShell `ConvertTo-Json`.
+- Не поднимать minor/major версию без прямого разрешения. По умолчанию
+  `tools\release.cmd` поднимает только patch.
 - Не возвращать `tree.json` и не перечислять файлы `DarkCarnaval/` в манифесте.
 - Не коммитить `upstream-diff.txt`, пробники и локальные бэкапы.
 - Не пушить от имени с настоящим именем/почтой.

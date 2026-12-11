@@ -156,13 +156,16 @@ local MANIFEST_URL = "https://raw.githubusercontent.com/Wintreist/dark-carnaval/
 
 ## Выпуск новой версии
 
-1. Поднять `DC_VERSION` в `DarkCarnaval/main.lua`.
-2. Сгенерировать чистый `manifest.json`:
+1. Поднять версию:
    ```powershell
-   .\tools\make_manifest.cmd
+   .\tools\release.cmd
    ```
-   (или `node tools\make_manifest.js`). Скрипт берёт `DC_VERSION` из
-   `DarkCarnaval/main.lua`, `MANIFEST_URL` из `DarkCarnaval/update.lua`,
-   выводит `repo`/`ref` и пишет JSON с обычным двухпробельным отступом.
-3. Закоммитить и запушить `manifest.json` и код.
+   По умолчанию меняется только patch: `2.6.0 -> 2.6.1`.
+   Minor/major (`2.7+`) — только с прямого разрешения:
+   ```powershell
+   .\tools\release.cmd 2.7.0 --allow-minor
+   ```
+2. Скрипт сам обновляет `DC_VERSION` в `DarkCarnaval/main.lua` и
+   перегенерирует `manifest.json` (чистый JSON с двумя пробелами).
+3. Закоммитить и запушить `DarkCarnaval/main.lua`, `manifest.json` и код.
 4. В игре: **Обновления → Проверить** (или дождаться авто-проверки).

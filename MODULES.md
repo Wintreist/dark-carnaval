@@ -1,20 +1,21 @@
-# Модульная версия Dark Carnival
+# Dark Carnival — модульная версия
 
 ## Раскладка
 
 ```text
-%cheat_dir%/
-  scripts/
-    dark_carnival.lua          -- bootstrap: версия, __require, ENV, сборка On*-колбэков
-  dc_modules/
-    dc_menu.lua                -- меню
-    dc_shared.lua              -- общий blackboard
-    dc_net.lua                 -- CustomGameEvent / base64 / KV
-    dc_item_ids.lua            -- ID предметов
-    dc_hero_plan.lua           -- планы героев
-    dc_fight.lua               -- общий бой/касты/предметы
-    dc_stats.lua               -- dc-build-brain
-    dc_updater.lua             -- обновление
+%cheat_dir%/scripts/
+  dark_carnival.lua              -- entry: return require("DarkCarnaval.main")
+
+  DarkCarnaval/
+    main.lua                     -- bootstrap: версия, __require, ENV, сборка колбэков
+    dc_menu.lua                  -- меню
+    dc_shared.lua                -- общий blackboard
+    dc_net.lua                   -- CustomGameEvent / base64 / KV
+    dc_item_ids.lua              -- ID предметов
+    dc_hero_plan.lua             -- планы героев
+    dc_fight.lua                 -- общий бой/касты/предметы
+    dc_stats.lua                 -- dc-build-brain
+    script_updater.lua           -- универсальный updater (не привязан к Dark Carnival)
     modules/
       selfplay.lua
       autoplay.lua
@@ -26,17 +27,20 @@
       helper.lua
 ```
 
-Почему модули не в `scripts/`: чит автоматически загружает `scripts/*.lua` как
-самостоятельные скрипты. Если положить туда модули с `On*`-колбэками, они
-зарегистрируются второй раз. `scripts/` — только точка входа; `dc_modules/`
-подключается через `require`.
+`scripts/dark_carnival.lua` — единственный файл, который чит загружает сам.
+Подпапки `scripts/` он **не** сканирует (проверено), поэтому entry обязателен,
+но он занимает 3 строки:
 
-`require("dc_modules.dc_menu")` работает потому, что `package.path` чита
-включает `%cheat_dir%/?.lua`.
+```lua
+return require("DarkCarnaval.main")
+```
+
+`require("DarkCarnaval.dc_menu")` работает потому, что `package.path` чита
+включает `scripts/?.lua`.
 
 ## Как устроен модуль
 
-Каждый файл возвращает фабрику:
+Библиотеки и callback-модули возвращают фабрику:
 
 ```lua
 return function(env)
@@ -51,95 +55,78 @@ return function(env)
 end
 ```
 
-Bootstrap создаёт общий `ENV` и подключает модули:
+`main.lua` создаёт общий `ENV` и подключает всё через `require`.
+
+## Универсальный updater
+
+`DarkCarnaval/script_updater.lua` не знает про Dark Carnival. Он умеет:
 
 ```lua
-__loaders["assets.dc_menu"] = function() return require("dc_modules.dc_menu")(ENV) end
-__modules[#__modules + 1] = {"selfplay", require("dc_modules.modules.selfplay")(ENV)}
-```
+local updater = require("DarkCarnaval.script_updater")
 
-## Обновление одного файла
-
-В `dc_modules/dc_updater.lua`:
-
-```lua
-check_for_updates(script_name, current_version, remote_url_file_version, remote_url_new_script, done)
-```
-
-- читает `remote_url_file_version` (содержимое — строка версии);
-- если версия равна `current_version`, возвращает `latest`;
-- иначе скачивает `remote_url_new_script`, делает `.backup`, пишет `.tmp`
-  и атомарно заменяет целевой файл.
-
-Пример:
-
-```lua
-check_for_updates(
-    "scripts/dark_carnival.lua",
-    "2.5.5",
-    "https://example.com/dc/latest.txt",
-    "https://example.com/dc/dark_carnival.lua",
-    function(ok, reason, version)
-        Log.Write("update: " .. tostring(ok) .. " " .. tostring(reason) .. " " .. tostring(version))
-    end
+updater.check_for_updates(
+    target_path,
+    current_version,
+    remote_url_file_version,
+    remote_url_new_script,
+    done,
+    validate
 )
+
+updater.update_all(manifest_url, current_version, done, validate)
 ```
 
-## Обновление main + всех модулей
+`done(ok, reason, version)` вызывается по завершении.
+`validate(target, body)` — необязательная проверка скачанного файла.
 
-Манифест `manifest.json`:
+`update_all` скачивает манифест, сравнивает `version`, затем обновляет все
+файлы из `files`, делает `.backup`, пишет `.tmp`, атомарно заменяет и после
+успеха перезагружает скрипты через `Engine.ReloadScriptSystem()`.
+
+### Манифест
 
 ```json
 {
   "version": "2.5.6",
   "base": "https://example.com/dc/dark-carnival-v2.5.6/",
   "files": [
-    {"target": "scripts/dark_carnival.lua", "source": "dark_carnival.lua"},
-    {"target": "dc_modules/dc_menu.lua", "source": "dc_modules/dc_menu.lua"},
-    {"target": "dc_modules/dc_fight.lua", "source": "dc_modules/dc_fight.lua"},
-    {"target": "dc_modules/modules/selfplay.lua", "source": "dc_modules/modules/selfplay.lua"}
+    {"target": "scripts/dark_carnival.lua", "source": "scripts/dark_carnival.lua"},
+    {"target": "scripts/DarkCarnaval/main.lua", "source": "scripts/DarkCarnaval/main.lua"},
+    {"target": "scripts/DarkCarnaval/dc_menu.lua", "source": "scripts/DarkCarnaval/dc_menu.lua"},
+    {"target": "scripts/DarkCarnaval/dc_fight.lua", "source": "scripts/DarkCarnaval/dc_fight.lua"},
+    {"target": "scripts/DarkCarnaval/script_updater.lua", "source": "scripts/DarkCarnaval/script_updater.lua"},
+    {"target": "scripts/DarkCarnaval/modules/selfplay.lua", "source": "scripts/DarkCarnaval/modules/selfplay.lua"}
   ]
 }
 ```
 
-Вызов:
+`target` — путь относительно `%cheat_dir%`. `source` — путь относительно
+`base`. Обычно они совпадают, если релизная папка повторяет структуру чита.
 
-```lua
-dc_update_all(manifest_url, DC_VERSION, function(ok, reason, version)
-    Log.Write("update all: " .. tostring(ok) .. " " .. tostring(reason))
-end)
-```
+### Включение
 
-`dc_update_all`:
-
-1. скачивает манифест и сравнивает `version` с текущей;
-2. последовательно скачивает все `files`;
-3. проверяет main (`DC_VERSION` + `return suite`) и модули (`return function`);
-4. делает `.backup`, пишет `.tmp`, заменяет файл;
-5. после успеха вызывает `Engine.ReloadScriptSystem()` через `U.reload_at`.
-
-Пути `target` — относительно `%cheat_dir%` (например, `scripts/dark_carnival.lua`
-и `dc_modules/...`).
-
-## Настройка автообновления
-
-В `configs/dc_updater.ini`:
+`configs/dc_updater.ini`:
 
 ```ini
 manifest_url=https://example.com/dc/manifest.json
 ```
 
-Если `manifest_url` задан, кнопка «Проверить» и авто-проверка используют
-`dc_update_all`. Если пуст — остаётся старая GitHub-логика (обновляет только
-один файл, без `dc_modules`).
+Если `manifest_url` пуст, кнопка «Проверить» пишет, что манифест не задан,
+и ничего не скачивает.
 
 ## Выпуск новой версии
 
-1. Поднять `DC_VERSION` в `scripts/dark_carnival.lua`.
-2. Положить в тег/папку `dark_carnival.lua` и всю папку `dc_modules/`.
+1. Поднять `DC_VERSION` в `DarkCarnaval/main.lua`.
+2. Сложить релиз с той же структурой:
+   ```text
+   dark_carnival.lua
+   DarkCarnaval/main.lua
+   DarkCarnaval/...lua
+   DarkCarnaval/modules/...lua
+   ```
 3. Сгенерировать `manifest.json`: `version` = `DC_VERSION`, `base` = URL
-   тега/папки, `files` = все файлы, которые должны обновиться.
+   релизной папки, `files` = все файлы, которые должны обновиться.
 4. Опубликовать `manifest.json`.
 5. В игре: **Обновления → Проверить** (или дождаться авто-проверки).
 
-Если добавился новый модуль — обязательно добавь его в `files` манифеста.
+Если добавился новый модуль — добавь его в `files` манифеста.

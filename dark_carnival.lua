@@ -1,6 +1,14 @@
 
 local DC_VERSION = "2.5.5"
 
+-- The cheat's package.path starts with an empty entry (";C:\..."), which makes every
+-- require miss emit a "[Lua security] file access denied path=''" line. Drop empty entries.
+pcall(function()
+	if package and type(package.path) == "string" then
+		package.path = package.path:gsub("^;+", ""):gsub(";+$", ""):gsub(";;+", ";")
+	end
+end)
+
 local __loaders, __loaded = {}, {}
 local function __require(name)
 	local m = __loaded[name]

@@ -12,6 +12,8 @@ return function(env)
 -- The repo is intentionally EMPTY until the maintainer links his: the updater is inert then.
 local U = {}
 local VERSION = DC_VERSION
+local ok_json, JSON = pcall(__require, "assets.JSON")
+if not ok_json then JSON = nil end
 local CONFIG = "dc_updater"
 local SCRIPT_NAMES = {"dark_carnivalv2.4.lua", "dark_carnivalv2.3.lua", "dark_carnival.lua"}
 local REPO = "vovchikscripts/dark-carnival-update"
@@ -196,6 +198,24 @@ end
 -- under-report). The heavy script download stays on the immutable tag + first-success chain.
 function U.check(manual)
 	if U.state == "checking" or U.state == "loading" or U.state == "done" then return end
+
+	-- Modular build: if manifest_url is configured, update the main script and all modules.
+	local manifest = Config.ReadString(CONFIG, "manifest_url", "")
+	if manifest ~= "" then
+		U.state, U.err = "checking", nil
+		U.render()
+		U.update_all(manifest, VERSION, function(ok, reason, version)
+			if ok then
+				U.latest = version
+				U.state = (reason == "latest") and "latest" or "done"
+			else
+				U.state, U.err = "error", "err_net"
+			end
+			U.render()
+		end)
+		return
+	end
+
 	if REPO == "" then U.state, U.err = "error", "unset"; U.render() return end
 	U.state, U.err = "checking", nil
 	U.err_codes = nil
@@ -414,6 +434,163 @@ function U.render()
 		pcall(U.ui.button.ForceLocalization, U.ui.button, btn)
 	end
 end
+
+--#region Generic updater (single file + manifest)
+local req_seq = 0
+local function req_tag(prefix)
+	req_seq = req_seq + 1
+	return prefix .. "_" .. req_seq
+end
+
+local function trim_text(s)
+	return (tostring(s or ""):gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+local function resolve_path(path)
+	path = tostring(path or "")
+	if path == "" then return nil end
+	if path:match("^%a:[/\\]") or path:match("^[/\\]") then return path end
+	local ok, raw = pcall(function() return Engine.GetCheatDirectory() end)
+	local dir = (ok and type(raw) == "string") and raw or ""
+	dir = dir:gsub("[\\/]$", "")
+	if dir == "" then return path end
+	return dir .. "\\" .. path:gsub("/", "\\")
+end
+
+local function fetch_text(url, prefix, cb)
+	if type(url) ~= "string" or url == "" then cb(nil, 0, "url") return true end
+	local called = false
+	local function finish(body, code, err)
+		if called then return end
+		called = true
+		cb(body, code, err)
+	end
+	local ok, sent = pcall(function()
+		return HTTP.Request("GET", url, {timeout = NET_TIMEOUT}, function(res)
+			local code = tonumber(res and res.code) or 0
+			local body = code == 200 and type(res.response) == "string" and res.response or nil
+			finish(body, code)
+		end, req_tag(prefix))
+	end)
+	if not ok or sent == false then finish(nil, 0, "send") end
+	return true
+end
+
+local function save_atomic(path, body)
+	local p = resolve_path(path)
+	if not p then return false, "path" end
+	local old = read_all(p)
+	if old then pcall(save, p .. ".backup", old) end
+	local tmp = p .. ".tmp"
+	if not save(tmp, body) then return false, "write" end
+	pcall(os.remove, p)
+	local okr, moved = pcall(os.rename, tmp, p)
+	if not okr or not moved then
+		if not save(p, body) then
+			pcall(os.remove, tmp)
+			return false, "replace"
+		end
+		pcall(os.remove, tmp)
+	end
+	return true
+end
+
+---Download one file if the remote version file differs from current_version.
+---@param script_name string target path (absolute or relative to the cheat dir)
+---@param current_version string
+---@param remote_url_file_version string URL whose body is the version string
+---@param remote_url_new_script string URL of the new file
+---@param done fun(ok:boolean, reason:string, version:string|nil)|nil
+function U.check_for_updates(script_name, current_version, remote_url_file_version, remote_url_new_script, done)
+	done = done or function() end
+	local function fail(reason, code)
+		pcall(done, false, tostring(reason or "error") .. (code and (":" .. tostring(code)) or ""))
+	end
+	fetch_text(remote_url_file_version, "dc_cfu_ver", function(vbody, vcode)
+		if not vbody then return fail("version_net", vcode) end
+		local remote = trim_text(vbody:gsub("^\239\187\191", ""))
+		if remote == "" then return fail("version_empty", vcode) end
+		if remote == tostring(current_version) then
+			pcall(done, true, "latest", remote)
+			return
+		end
+		fetch_text(remote_url_new_script, "dc_cfu_file", function(body, code)
+			if not body or #body < 200 then return fail("script_net", code) end
+			local ok, why = save_atomic(script_name, body)
+			if not ok then return fail(why or "write", code) end
+			pcall(done, true, "updated", remote)
+		end)
+	end)
+end
+
+local function valid_download(target, body)
+	if #body < 200 then return false, "small" end
+	local is_main = target:find("dark_carnival.lua", 1, true) ~= nil
+		and not target:find("dc_modules", 1, true)
+	if is_main then
+		if not body:match("DC_VERSION%s*=%s*\"") then return false, "version" end
+		if not body:match("return suite%s*$") then return false, "suite" end
+	else
+		if not body:find("return function", 1, true) then return false, "factory" end
+	end
+	return true
+end
+
+---Update the main script and every module listed in a JSON manifest.
+---Manifest: { version = "2.5.6", base = "https://.../dark-carnival-v2.5.6/",
+---            files = { { target = "scripts/dark_carnival.lua", source = "dark_carnival.lua" }, ... } }
+---@param manifest_url string
+---@param current_version string
+---@param done fun(ok:boolean, reason:string, version:string|nil)|nil
+function U.update_all(manifest_url, current_version, done)
+	done = done or function() end
+	local function fail(reason, code)
+		pcall(done, false, tostring(reason or "error") .. (code and (":" .. tostring(code)) or ""))
+	end
+	if not JSON then return fail("no_json") end
+	fetch_text(manifest_url, "dc_ua_manifest", function(mbody, mcode)
+		if not mbody then return fail("manifest_net", mcode) end
+		local okj, doc = pcall(function() return JSON:decode(mbody) end)
+		if not okj or type(doc) ~= "table" then return fail("manifest_json", mcode) end
+		local version = trim_text(doc.version)
+		if version == "" then return fail("manifest_version") end
+		if version == tostring(current_version) then
+			pcall(done, true, "latest", version)
+			return
+		end
+		local base = tostring(doc.base or "")
+		local files = doc.files
+		if type(files) ~= "table" or #files == 0 then return fail("manifest_files") end
+		local i = 0
+		local function next_file()
+			i = i + 1
+			if i > #files then
+				U.reload_at = os.time() + 1
+				pcall(done, true, "updated", version)
+				return
+			end
+			local f = files[i]
+			local target = tostring(f and f.target or "")
+			local source = tostring(f and f.source or "")
+			if target == "" or source == "" then return fail("manifest_entry:" .. tostring(i)) end
+			fetch_text(base .. source, "dc_ua_file", function(body, code)
+				if not body then return fail("file_net:" .. target, code) end
+				local okv, why = valid_download(target, body)
+				if not okv then return fail("file_bad:" .. target .. ":" .. tostring(why), code) end
+				local okw, werr = save_atomic(target, body)
+				if not okw then return fail("write:" .. target .. ":" .. tostring(werr), code) end
+				next_file()
+			end)
+		end
+		next_file()
+	end)
+end
+
+-- Declared for other scripts / the console. The account/version is the caller's.
+check_for_updates = U.check_for_updates
+dc_update_all = U.update_all
+U.VERSION = VERSION
+--#endregion
 
 return U
 end

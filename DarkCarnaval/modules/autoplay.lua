@@ -341,6 +341,7 @@ local tickets = {
 	need_ow = false,
 	diag_done = false,
 	retry_at = 0,
+	retry_step = 0,
 }
 
 local pick = {tried = {}, current = nil, since = 0, done = false, ready_sent = false, ready_at = 0}
@@ -356,6 +357,16 @@ local function dev_log(msg)
 		_dev_mode = Menu.Find("SettingsHidden", "", "", "", "Main", "Developer Mode") or false
 	end
 	if _dev_mode and _dev_mode:Get() then Log.Write(msg) end
+end
+
+-- Reuse the last known act immediately: the points reply will correct it if the
+-- player switched acts. This lets the overworld request start before the reply.
+do
+	local ok, cached = pcall(Config.ReadInt, "dc_tickets", "season", 0)
+	if ok and cached and cached > 0 and not gc.season then
+		gc.season, tickets.season = cached, cached
+		dev_log("[Tickets] using cached season=" .. tostring(cached))
+	end
 end
 
 local function json_encode(tbl)
@@ -774,6 +785,8 @@ local function read_points(response)
 	local season = response.active_season_id
 	if season ~= nil and season ~= gc.season then
 		gc.season = season
+		tickets.retry_step, tickets.retry_at = 0, 0
+		pcall(Config.WriteInt, "dc_tickets", "season", season)
 		-- Counts are per act; never rank heroes against another act's tickets.
 		if tickets.season ~= season then
 			tickets.season = season
@@ -792,6 +805,7 @@ local function read_points(response)
 	end
 	gc.cogs = granted - spent
 	gc.known = true
+	tickets.retry_step, tickets.retry_at = 0, 0
 	dev_log(string.format("[DCAutoplay] " .. S.status_points, math.floor(gc.level), math.floor(gc.cogs)))
 	dev_log(string.format("[Tickets] points reply: event=%s season=%s actions=%d",
 		tostring(response.event_id), tostring(response.active_season_id), #(response.completed_actions or {})))
@@ -1023,11 +1037,14 @@ function autoplay.OnFrame()
 	end
 	-- The first points reply can be lost right after a reload. Retry until the
 	-- season is known (Developer Mode log only).
-	if ui.farm_tickets and ui.farm_tickets:Get() and not gc.season then
+	if ui.farm_tickets and ui.farm_tickets:Get() and not gc.known then
 		local tt = os.time()
 		if tt >= (tickets.retry_at or 0) then
-			tickets.retry_at = tt + 15
-			dev_log("[Tickets] retry points (season nil)")
+			local delays = {1, 2, 5, 10, 15}
+			local step = (tickets.retry_step or 0) + 1
+			tickets.retry_step = step
+			tickets.retry_at = tt + delays[math.min(step, #delays)]
+			dev_log(string.format("[Tickets] retry points #%d (points pending)", step))
 			ask_tickets(true)
 		end
 	end

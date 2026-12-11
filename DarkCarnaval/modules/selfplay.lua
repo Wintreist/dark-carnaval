@@ -15733,7 +15733,12 @@ local function think(hero)
 end
 
 local function combo_held()
-	return false
+	if run._combo_bind == nil then
+		run._combo_bind = PAGES.find(PAGES.fight, "Combo", "Combo Key") or false
+		run._combo_en = PAGES.find(PAGES.fight, "Combo", "Enable") or false
+	end
+	local bind, enabled = run._combo_bind, run._combo_en
+	return bind ~= false and enabled ~= false and enabled:Get() and bind:IsDown()
 end
 
 -- Called both in-game AND on the main menu (unlike OnUpdate which only runs inside a match!)

@@ -11142,6 +11142,12 @@ function plates.step_to_barrier(hero, entry_ref)
 	if not hero then return false end
 	local t = now()
 	local pos = Entity.GetAbsOrigin(hero)
+	-- Boss finished: never wait at the blue barrier for teammates. The caller
+	-- will push through the open exit instead of staging at the barrier.
+	if run.boss_room or run.boss_killed or run.objectives.DefeatBoss == true then
+		run.barrier_locked = nil
+		return false
+	end
 	-- A plate/button walk is in progress: never yank the hero back to the barrier line mid-walk —
 	-- this was the plate_go <-> barrier ping-pong (hero sprinting 900u apart targets every ~1s).
 	-- The plate objective or the walk itself ends first; the barrier resumes afterwards.
@@ -21629,6 +21635,21 @@ local function stage_step(hero)
 			-- Waiting inside the backstage transition vestibule for teammates: advance right up to the blue energy barrier
 			-- instead of idling back next to the entry arch / shrine!
 			if #fight.enemies(hero, pos, 380) == 0 then
+				-- Boss finished: push through the open exit/arch instead of staging
+				-- at the blue barrier (or idling right under the arch).
+				if run.boss_room or run.boss_killed or run.objectives.DefeatBoss == true then
+					local base = run.safe or run.stage_start_pos or pos
+					local dx, dy = exit_goal.x - base.x, exit_goal.y - base.y
+					local dl = math.sqrt(dx * dx + dy * dy)
+					local through = exit_goal
+					if dl > 1 then
+						through = Vector(exit_goal.x + dx / dl * 190, exit_goal.y + dy / dl * 190, exit_goal.z)
+					end
+					run.in_vestibule, run.barrier_locked, run.barrier_cache = true, nil, nil
+					move_to(through, false)
+					set_task("backstage", "boss_out")
+					return true
+				end
 				if roshan_close then run.barrier_locked = nil end
 				if plates.step_to_barrier(hero, exit_goal) then
 					run.in_vestibule = true

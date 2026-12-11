@@ -18,8 +18,9 @@
 -- Manifest JSON:
 -- {
 --   "version": "1.2.3",
---   "base": "https://example.com/v1.2.3/",
---   "tree": "https://example.com/v1.2.3/tree.json",   -- optional if no directories
+--   "base": "https://raw.githubusercontent.com/OWNER/REPO/main/",
+--   "repo": "OWNER/REPO",          -- optional; derived from base
+--   "ref": "main",                 -- optional; derived from base
 --   "directories": [
 --     {"source": "DarkCarnaval", "target": "scripts/DarkCarnaval"}
 --   ],
@@ -28,8 +29,9 @@
 --   ]
 -- }
 --
--- `tree.json` is {"files":["path1","path2",...]} relative to `base`.
--- `directories` expands to every path under `source/` from that tree.
+-- `directories` are expanded with the GitHub tree API:
+--   https://api.github.com/repos/OWNER/REPO/git/trees/REF?recursive=1
+-- No per-file listing or tree.json is needed.
 
 local ok_json, JSON = pcall(require, "assets.JSON")
 if not ok_json then JSON = nil end
@@ -103,7 +105,10 @@ function M.fetch_text(url, prefix, cb)
 		cb(body, code, err)
 	end
 	local ok, sent = pcall(function()
-		return HTTP.Request("GET", url, {timeout = NET_TIMEOUT}, function(res)
+		return HTTP.Request("GET", url, {
+			timeout = NET_TIMEOUT,
+			headers = { ["User-Agent"] = "Umbrella-script-updater" },
+		}, function(res)
 			local code = tonumber(res and res.code) or 0
 			local body = code == 200 and type(res.response) == "string" and res.response or nil
 			finish(body, code)
@@ -141,12 +146,34 @@ function M.check_for_updates(script_name, current_version, remote_url_file_versi
 end
 
 local function decode_tree(body)
-	if not JSON then return nil end
+	if not JSON then return nil, "no_json" end
 	local ok, doc = pcall(function() return JSON:decode(body) end)
-	if not ok or type(doc) ~= "table" then return nil end
-	local list = doc.files or doc
-	if type(list) ~= "table" then return nil end
-	return list
+	if not ok or type(doc) ~= "table" then return nil, "json" end
+	if doc.truncated then return nil, "truncated" end
+	local tree = doc.tree
+	if type(tree) ~= "table" then return nil, "shape" end
+	local files = {}
+	for _, e in ipairs(tree) do
+		if type(e) == "table" and e.type == "blob" and type(e.path) == "string" then
+			files[#files + 1] = e.path
+		end
+	end
+	return files
+end
+
+---GitHub tree API URL for `doc.repo`/`doc.ref` or parsed from `doc.base`.
+local function tree_api_url(doc)
+	local repo = tostring(doc.repo or "")
+	local ref = tostring(doc.ref or "")
+	if repo == "" or ref == "" then
+		local owner, name, branch = tostring(doc.base or ""):match("^https://raw%.githubusercontent%.com/([^/]+)/([^/]+)/([^/]+)/")
+		if owner then
+			repo = owner .. "/" .. name
+			ref = branch
+		end
+	end
+	if repo == "" or ref == "" then return nil end
+	return "https://api.github.com/repos/" .. repo .. "/git/trees/" .. ref .. "?recursive=1"
 end
 
 ---Build the explicit target/source list from `files` + `directories` + tree.
@@ -233,11 +260,12 @@ function M.update_all(manifest_url, current_version, done, validate)
 
 		local dirs = doc.directories
 		if type(dirs) == "table" and #dirs > 0 then
-			local tree_url = tostring(doc.tree or (base .. "tree.json"))
+			local tree_url = tree_api_url(doc)
+			if not tree_url then return fail("tree_url") end
 			M.fetch_text(tree_url, "su_tree", function(tbody, tcode)
 				if not tbody then return fail("tree_net", tcode) end
-				local tree_files = decode_tree(tbody)
-				if not tree_files then return fail("tree_json", tcode) end
+				local tree_files, why = decode_tree(tbody)
+				if not tree_files then return fail("tree_" .. tostring(why or "json"), tcode) end
 				start(tree_files)
 			end)
 		else

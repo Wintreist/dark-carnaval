@@ -1,21 +1,22 @@
-﻿{
-    "version":  "2.5.5",
-    "base":  "https://raw.githubusercontent.com/Wintreist/dark-carnaval/main/",
-    "tree":  "https://raw.githubusercontent.com/Wintreist/dark-carnaval/main/tree.json",
-    "directories":  [
-                        {
-                            "source":  "DarkCarnaval",
-                            "target":  "scripts/DarkCarnaval"
-                        }
-                    ],
-    "files":  [
-                  {
-                      "target":  "scripts/dark_carnival.lua",
-                      "source":  "dark_carnival.lua"
-                  },
-                  {
-                      "target":  "scripts/script_updater.lua",
-                      "source":  "script_updater.lua"
-                  }
-              ]
+{
+  "version": "2.5.5",
+  "base": "https://raw.githubusercontent.com/Wintreist/dark-carnaval/main/",
+  "repo": "Wintreist/dark-carnaval",
+  "ref": "main",
+  "directories": [
+    {
+      "source": "DarkCarnaval",
+      "target": "scripts/DarkCarnaval"
+    }
+  ],
+  "files": [
+    {
+      "target": "scripts/dark_carnival.lua",
+      "source": "dark_carnival.lua"
+    },
+    {
+      "target": "scripts/script_updater.lua",
+      "source": "script_updater.lua"
+    }
+  ]
 }

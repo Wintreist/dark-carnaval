@@ -106,7 +106,8 @@ updater.update_all(manifest_url, current_version, done, validate)
 {
   "version": "2.5.6",
   "base": "https://raw.githubusercontent.com/Wintreist/dark-carnaval/main/",
-  "tree": "https://raw.githubusercontent.com/Wintreist/dark-carnaval/main/tree.json",
+  "repo": "Wintreist/dark-carnaval",
+  "ref": "main",
   "directories": [
     {"source": "DarkCarnaval", "target": "scripts/DarkCarnaval"}
   ],
@@ -117,15 +118,20 @@ updater.update_all(manifest_url, current_version, done, validate)
 }
 ```
 
-`files` — явные пары. `directories` — директории: updater берёт все пути
-из `tree.json`, у которых есть префикс `source/`, и раскладывает их в `target/`.
-Поэтому новые файлы внутри `DarkCarnaval/` не нужно вручную добавлять в манифест.
+`files` — явные пары. `directories` — директории: updater запрашивает
+GitHub tree API:
 
-`tree.json`:
-
-```json
-{"files":["dark_carnival.lua","script_updater.lua","DarkCarnaval/main.lua","DarkCarnaval/menu.lua"]}
+```text
+https://api.github.com/repos/OWNER/REPO/git/trees/REF?recursive=1
 ```
+
+и берёт все `blob`-пути с префиксом `source/`, раскладывая их в `target/`.
+Поэтому новые файлы внутри `DarkCarnaval/` не нужно вручную добавлять в
+манифест — достаточно перегенерировать манифест и запушить код.
+
+`repo`/`ref` можно не указывать: для `raw.githubusercontent.com` updater
+выведет их из `base`. GitHub API работает без токена; для приватного
+репозитория понадобился бы токен, которого у чита нет.
 
 `target` — путь относительно `%cheat_dir%`. `source` — путь относительно
 `base`. Обычно они совпадают, если релизная папка повторяет структуру чита.
@@ -146,12 +152,12 @@ local MANIFEST_URL = "https://raw.githubusercontent.com/Wintreist/dark-carnaval/
 ## Выпуск новой версии
 
 1. Поднять `DC_VERSION` в `DarkCarnaval/main.lua`.
-2. Сгенерировать `manifest.json` и `tree.json`:
+2. Сгенерировать чистый `manifest.json`:
    ```powershell
-   .\tools\make_manifest.ps1
+   .\tools\make_manifest.cmd
    ```
-   Скрипт берёт `DC_VERSION` из `DarkCarnaval/main.lua`, `MANIFEST_URL`
-   из `DarkCarnaval/update.lua`, перечисляет файлы для `tree.json` и
-   оставляет в манифесте только `files` + `directories`.
-3. Закоммитить и запушить `manifest.json`, `tree.json` и код.
+   (или `node tools\make_manifest.js`). Скрипт берёт `DC_VERSION` из
+   `DarkCarnaval/main.lua`, `MANIFEST_URL` из `DarkCarnaval/update.lua`,
+   выводит `repo`/`ref` и пишет JSON с обычным двухпробельным отступом.
+3. Закоммитить и запушить `manifest.json` и код.
 4. В игре: **Обновления → Проверить** (или дождаться авто-проверки).

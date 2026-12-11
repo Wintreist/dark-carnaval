@@ -31,10 +31,10 @@ scripts/DarkCarnaval/
 
 ```bat
 git fetch upstream --tags --force
-update-upstream.cmd dark-carnival-v2.5.6
+tools\update-upstream.cmd dark-carnival-v2.5.6
 ```
 
-`update-upstream.cmd`:
+`tools\update-upstream.cmd`:
 
 1. делает `git fetch upstream --tags --force`;
 2. показывает `--stat` различий между `upstream-import` и новым тегом;

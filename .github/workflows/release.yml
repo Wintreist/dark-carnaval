@@ -49,7 +49,22 @@ jobs:
           cp DarkCarnaval.lua script_updater.lua dist/package/
           cp -r DarkCarnaval dist/package/
           (cd dist/package && zip -r "../dark-carnaval-v${VERSION}.zip" .)
-          (cd DarkCarnaval && zip -r "../dist/DarkCarnaval.zip" .)
+
+      - name: Remove extra assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="${{ steps.ver.outputs.version }}"
+          TAG="v$VERSION"
+          KEEP="dark-carnaval-v${VERSION}.zip"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release view "$TAG" --json assets --jq '.assets[].name' | while read -r asset; do
+              if [ "$asset" != "$KEEP" ]; then
+                echo "Delete extra asset: $asset"
+                gh release delete-asset "$TAG" "$asset" --yes
+              fi
+            done
+          fi
 
       - name: Create release
         uses: softprops/action-gh-release@v2
@@ -69,6 +84,3 @@ jobs:
             Автообновление продолжает работать через `manifest.json`.
           files: |
             dist/dark-carnaval-v${{ steps.ver.outputs.version }}.zip
-            dist/DarkCarnaval.zip
-            DarkCarnaval.lua
-            script_updater.lua

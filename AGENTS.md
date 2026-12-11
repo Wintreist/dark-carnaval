@@ -174,11 +174,9 @@ end
    git tag v2.6.1
    git push origin v2.6.1
    ```
-   GitHub Actions `.github/workflows/release.yml` соберёт релизные ассеты:
+   GitHub Actions `.github/workflows/release.yml` соберёт один релизный ассет:
    - `dark-carnaval-v<version>.zip` — `DarkCarnaval.lua` + `script_updater.lua`
-     + `DarkCarnaval/`;
-   - `DarkCarnaval.zip` — только директория модулей;
-   - `DarkCarnaval.lua`, `script_updater.lua` — отдельными файлами.
+     + `DarkCarnaval/`.
 6. Для ручной установки: скачать полный zip и распаковать в
    `<cheat_dir>/scripts/`, заменив старые файлы.
 7. Задеплоить в чит (если обновляешь локально):

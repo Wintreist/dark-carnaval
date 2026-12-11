@@ -174,11 +174,9 @@ local MANIFEST_URL = "https://raw.githubusercontent.com/Wintreist/dark-carnaval/
    git tag v2.6.1
    git push origin v2.6.1
    ```
-   GitHub Actions `.github/workflows/release.yml` соберёт ассеты релиза:
+   GitHub Actions `.github/workflows/release.yml` соберёт один ассет релиза:
    - `dark-carnaval-v<version>.zip` — `DarkCarnaval.lua` + `script_updater.lua`
-     + `DarkCarnaval/`;
-   - `DarkCarnaval.zip` — только директория модулей;
-   - `DarkCarnaval.lua`, `script_updater.lua` — отдельными файлами.
+     + `DarkCarnaval/`.
 6. Для ручной установки: скачать полный zip и распаковать в
    `<cheat_dir>/scripts/`, заменив старые файлы.
 7. В игре: **Обновления → Проверить** (или дождаться авто-проверки).

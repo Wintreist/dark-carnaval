@@ -19,9 +19,4 @@ $zip = Join-Path $dist "dark-carnaval-v$version.zip"
 if (Test-Path $zip) { Remove-Item $zip -Force }
 Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -Force
 
-$dirZip = Join-Path $dist "DarkCarnaval-v$version.zip"
-if (Test-Path $dirZip) { Remove-Item $dirZip -Force }
-Compress-Archive -Path (Join-Path $root 'DarkCarnaval\*') -DestinationPath $dirZip -Force
-
 Write-Host "Created $zip"
-Write-Host "Created $dirZip"

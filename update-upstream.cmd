@@ -2,39 +2,24 @@
 setlocal
 if "%~1"=="" (
   echo Usage: update-upstream.cmd ^<upstream-tag^>
-  echo Example: update-upstream.cmd dark-carnival-v2.5.4
+  echo Example: update-upstream.cmd dark-carnival-v2.5.6
   exit /b 1
 )
 set TAG=%~1
-set IMP=import-%TAG%
 
 git fetch upstream --tags --force || exit /b 1
 
-git switch -c %IMP% %TAG% || exit /b 1
-git mv dark_carnival/dark_carnival.lua dark_carnival.lua || exit /b 1
-git rm -q latest.txt 2>nul
-git commit -m "Import upstream %TAG% (root layout)" || exit /b 1
-
 echo.
-echo Rebasing our patches onto %IMP% ...
-git rebase --onto %IMP% upstream-import main
-if errorlevel 1 (
-  echo.
-  echo Rebase stopped on conflicts. Resolve dark_carnival.lua, then run:
-  echo    git add dark_carnival.lua
-  echo    git rebase --continue
-  echo After it finishes:
-  echo    git branch -f upstream-import %IMP%
-  echo    node <local-tools>\check2.js
-  echo    cmd /c "git format-patch -1 main --stdout ^> patches\dark_carnival-ours.patch"
-  echo    copy /Y dark_carnival.lua %%APPDATA%%\<cheat_dir>\scripts\dark_carnival.lua
-  exit /b 1
-)
-
-git branch -f upstream-import %IMP%
+echo === upstream: upstream-import -^> %TAG% ===
+git --no-pager diff --stat upstream-import %TAG% -- dark_carnival/dark_carnival.lua
 echo.
-echo Done: main is now %TAG% + our patches.
+git diff upstream-import %TAG% -- dark_carnival/dark_carnival.lua > upstream-diff.txt
+echo Full diff saved to upstream-diff.txt
+echo.
 echo Next:
-echo    node <local-tools>\check2.js
-echo    cmd /c "git format-patch -1 main --stdout ^> patches\dark_carnival-ours.patch"
-echo    copy /Y dark_carnival.lua %%APPDATA%%\<cheat_dir>\scripts\dark_carnival.lua
+echo   1. review upstream-diff.txt
+echo   2. port the relevant changes into DarkCarnaval/ modules
+echo   3. bump DC_VERSION in DarkCarnaval\main.lua
+echo   4. deploy scripts\dark_carnival.lua, scripts\script_updater.lua, scripts\DarkCarnaval\
+echo   5. regenerate manifest.json
+echo   6. git branch -f upstream-import %TAG%

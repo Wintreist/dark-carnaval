@@ -88,7 +88,7 @@ updater.update_all(manifest_url, current_version, done, validate)
 ```json
 {
   "version": "2.5.6",
-  "base": "https://example.com/dc/dark-carnival-v2.5.6/",
+  "base": "https://raw.githubusercontent.com/Wintreist/dark-carnaval/main/",
   "files": [
     {"target": "scripts/dark_carnival.lua", "source": "scripts/dark_carnival.lua"},
     {"target": "scripts/DarkCarnaval/main.lua", "source": "scripts/DarkCarnaval/main.lua"},
@@ -108,8 +108,10 @@ updater.update_all(manifest_url, current_version, done, validate)
 `configs/dc_updater.ini`:
 
 ```ini
-manifest_url=https://example.com/dc/manifest.json
+manifest_url=https://raw.githubusercontent.com/Wintreist/dark-carnaval/main/manifest.json
 ```
+
+Репозиторий: `https://github.com/Wintreist/dark-carnaval`.
 
 Если `manifest_url` пуст, кнопка «Проверить» пишет, что манифест не задан,
 и ничего не скачивает.

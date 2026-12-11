@@ -20,6 +20,6 @@ echo Next:
 echo   1. review upstream-diff.txt
 echo   2. port the relevant changes into DarkCarnaval/ modules
 echo   3. bump DC_VERSION in DarkCarnaval\main.lua
-echo   4. deploy scripts\dark_carnival.lua, scripts\script_updater.lua, scripts\DarkCarnaval\
+echo   4. deploy scripts\DarkCarnaval.lua, scripts\script_updater.lua, scripts\DarkCarnaval\
 echo   5. regenerate manifest.json
 echo   6. git branch -f upstream-import %TAG%

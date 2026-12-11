@@ -93,7 +93,7 @@ m_unScrapTokenID   = 18 (CarnivalScrap)
 ```
 
 The Lua script embeds the roster subset as `HERO_TICKETS[season][hero] = {token_id, ...}`
-in `dark_carnival.lua`. Ticket farming ranks each checked hero by the sum of
+in `DarkCarnaval/modules/autoplay.lua`. Ticket farming ranks each checked hero by the sum of
 its three ticket counts (lower = scarcer tickets) and picks that hero first.
 
 To re-extract after a game update, decompile the two `.vdata_c` resources

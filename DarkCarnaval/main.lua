@@ -170,4 +170,17 @@ for name in pairs(__names) do
 	end
 end
 
+-- Developer-mode load marker.
+do
+	local ok_w, w = pcall(function()
+		return Menu and Menu.Find and Menu.Find("SettingsHidden", "", "", "", "Main", "Developer Mode")
+	end)
+	if ok_w and w then
+		local ok_g, on = pcall(function() return w:Get() end)
+		if ok_g and on and Log and Log.Write then
+			Log.Write("[DarkCarnaval] suite loaded, version " .. tostring(DC_VERSION))
+		end
+	end
+end
+
 return suite

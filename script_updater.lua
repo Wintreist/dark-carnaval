@@ -40,10 +40,21 @@ local M = {}
 local NET_TIMEOUT = 12
 local seq = 0
 
-local function log(fmt, ...)
-	if Log and Log.Write then
-		pcall(Log.Write, "[script_updater] " .. string.format(fmt, ...))
+local dev_widget
+local function dev_on()
+	if dev_widget == nil and Menu and Menu.Find then
+		local ok, w = pcall(Menu.Find, "SettingsHidden", "", "", "", "Main", "Developer Mode")
+		dev_widget = (ok and w) or false
 	end
+	if not dev_widget then return false end
+	local ok, v = pcall(function() return dev_widget:Get() end)
+	return ok and v and true or false
+end
+
+local function log(fmt, ...)
+	if not (Log and Log.Write) then return end
+	if not dev_on() then return end
+	pcall(Log.Write, "[script_updater] " .. string.format(fmt, ...))
 end
 
 local function req_tag(prefix)

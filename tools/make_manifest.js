@@ -35,7 +35,7 @@ const manifest = {
 		{ source: 'DarkCarnaval', target: 'scripts/DarkCarnaval' },
 	],
 	files: [
-		{ target: 'scripts/dark_carnival.lua', source: 'dark_carnival.lua' },
+		{ target: 'scripts/DarkCarnaval.lua', source: 'DarkCarnaval.lua' },
 		{ target: 'scripts/script_updater.lua', source: 'script_updater.lua' },
 	],
 };

@@ -13,7 +13,7 @@ return function(env)
 		en = {
 			group = "Updates",
 			auto = "Auto-Update",
-			auto_tip = "Checks the update manifest once an hour and updates dark_carnival.lua + script_updater.lua + DarkCarnaval/*.",
+			auto_tip = "Check for updates automatically",
 			check = "Check",
 			status = "Status",
 			no_manifest = "manifest_url is not set",
@@ -25,7 +25,7 @@ return function(env)
 		ru = {
 			group = "Обновления",
 			auto = "Автообновление",
-			auto_tip = "Раз в час проверяет манифест и обновляет dark_carnival.lua + script_updater.lua + DarkCarnaval/*.",
+			auto_tip = "Проверять обновления автоматически",
 			check = "Проверить",
 			status = "Статус",
 			no_manifest = "manifest_url не задан",

@@ -4,7 +4,7 @@
 
 ```text
 %cheat_dir%/scripts/
-  dark_carnival.lua              -- entry: return require("DarkCarnaval.main")
+  DarkCarnaval.lua               -- entry: return require("DarkCarnaval.main")
   script_updater.lua             -- универсальный updater для любых скриптов
 
   DarkCarnaval/
@@ -27,7 +27,7 @@
       helper.lua
 ```
 
-`scripts/dark_carnival.lua` — единственный файл, который чит загружает сам.
+`scripts/DarkCarnaval.lua` — единственный файл, который чит загружает сам.
 Подпапки `scripts/` он **не** сканирует (проверено), поэтому entry обязателен,
 но он занимает 3 строки:
 
@@ -112,7 +112,7 @@ updater.update_all(manifest_url, current_version, done, validate)
     {"source": "DarkCarnaval", "target": "scripts/DarkCarnaval"}
   ],
   "files": [
-    {"target": "scripts/dark_carnival.lua", "source": "dark_carnival.lua"},
+    {"target": "scripts/DarkCarnaval.lua", "source": "DarkCarnaval.lua"},
     {"target": "scripts/script_updater.lua", "source": "script_updater.lua"}
   ]
 }

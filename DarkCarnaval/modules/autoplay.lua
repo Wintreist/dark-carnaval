@@ -340,6 +340,7 @@ local tickets = {
 	first_frame = true,
 	need_ow = false,
 	diag_done = false,
+	retry_at = 0,
 }
 
 local pick = {tried = {}, current = nil, since = 0, done = false, ready_sent = false, ready_at = 0}
@@ -1015,6 +1016,16 @@ function autoplay.OnFrame()
 	if tickets.need_ow then
 		tickets.need_ow = false
 		ask_tickets(false)
+	end
+	-- The first points reply can be lost right after a reload. Retry until the
+	-- season is known (Developer Mode log only).
+	if ui.farm_tickets and ui.farm_tickets:Get() and not gc.season then
+		local tt = os.time()
+		if tt >= (tickets.retry_at or 0) then
+			tickets.retry_at = tt + 15
+			dev_log("[Tickets] retry points (season nil)")
+			ask_tickets(true)
+		end
 	end
 	-- Main menu: show which hero auto-pick would take (Developer Mode only).
 	if not in_mode() then log_pick_preview() end

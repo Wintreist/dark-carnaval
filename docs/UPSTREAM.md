@@ -3,7 +3,7 @@
 Патч-файлов больше нет. Наш код — модульная сборка:
 
 ```text
-scripts/dark_carnival.lua      -- entry
+scripts/DarkCarnaval.lua       -- entry
 scripts/script_updater.lua     -- универсальный updater
 scripts/DarkCarnaval/
   main.lua                     -- bootstrap
@@ -68,7 +68,7 @@ tools\update-upstream.cmd dark-carnival-v2.5.6
 4. проверить синтаксис;
 5. задеплоить в чит:
    ```text
-   scripts/dark_carnival.lua
+   scripts/DarkCarnaval.lua
    scripts/script_updater.lua
    scripts/DarkCarnaval/...
    ```
@@ -83,5 +83,4 @@ tools\update-upstream.cmd dark-carnival-v2.5.6
 а не через встроенный автообновлятор чита. Подробности — в `MODULES.md`.
 
 Встроенное **Обновления → Автообновление** лучше держать выключенным: оно
-заменяет только `scripts/dark_carnival.lua` официальной версией и не знает про
-`DarkCarnaval/`.
+заменяет официальный скрипт и не знает про нашу сборку `DarkCarnaval/`.

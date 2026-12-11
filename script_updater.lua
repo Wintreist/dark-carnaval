@@ -40,6 +40,12 @@ local M = {}
 local NET_TIMEOUT = 12
 local seq = 0
 
+local function log(fmt, ...)
+	if Log and Log.Write then
+		pcall(Log.Write, "[script_updater] " .. string.format(fmt, ...))
+	end
+end
+
 local function req_tag(prefix)
 	seq = seq + 1
 	return prefix .. "_" .. seq
@@ -214,7 +220,9 @@ end
 function M.update_all(manifest_url, current_version, done, validate)
 	done = done or function() end
 	local function fail(reason, code)
-		pcall(done, false, tostring(reason or "error") .. (code and (":" .. tostring(code)) or ""))
+		local msg = tostring(reason or "error") .. (code and (":" .. tostring(code)) or "")
+		log("failed: %s", msg)
+		pcall(done, false, msg)
 	end
 	if not JSON then return fail("no_json") end
 
@@ -229,6 +237,7 @@ function M.update_all(manifest_url, current_version, done, validate)
 			return
 		end
 
+		log("update %s -> %s", tostring(current_version), version)
 		local base = tostring(doc.base or "")
 		local function start(tree_files)
 			local plan, why = build_plan(doc, tree_files)
@@ -239,6 +248,7 @@ function M.update_all(manifest_url, current_version, done, validate)
 			local function next_file()
 				i = i + 1
 				if i > #plan then
+					log("updated to %s, reloading", version)
 					M.reload_at = os.time() + 1
 					pcall(done, true, "updated", version)
 					return

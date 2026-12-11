@@ -21322,20 +21322,8 @@ local function stage_step(hero)
 				log("gate hold: R'shan close, leaving")
 			end
 		end
-		if not run.gate_leave then
-			if #guard_units == 0 then
-				run.leave_clear_since = run.leave_clear_since or t_now
-			else
-				run.leave_clear_since = nil
-			end
-			-- Do not leave just because allies crossed the door: keep defending
-			-- until the room is actually clear (or HP/R'shan forces a retreat).
-			local room_clear = run.leave_clear_since and (t_now - run.leave_clear_since) >= 8
-			if room_clear then
-				run.gate_leave = t_now
-				log("gate hold: room clear, leaving")
-			end
-		end
+		-- Hold as long as possible: only HP or R'shan makes us leave the door.
+		-- (No "2 allies crossed" and no "room clear" auto-leave.)
 		if not run.gate_leave and not run.in_vestibule then
 			run.gate_hold_since = run.gate_hold_since or t_now
 			local hold_pt = hold_spot(exit_goal)

@@ -169,13 +169,33 @@ end
    перегенерирует `manifest.json`.
 3. Проверить синтаксис всех Lua-файлов.
 4. Закоммитить и запушить `DarkCarnaval/main.lua`, `manifest.json` и код.
-5. Задеплоить в чит:
+5. Создать и запушить тег `v<version>`:
+   ```bash
+   git tag v2.6.1
+   git push origin v2.6.1
+   ```
+   GitHub Actions `.github/workflows/release.yml` соберёт релизные ассеты:
+   - `dark-carnaval-v<version>.zip` — `DarkCarnaval.lua` + `script_updater.lua`
+     + `DarkCarnaval/`;
+   - `DarkCarnaval.zip` — только директория модулей;
+   - `DarkCarnaval.lua`, `script_updater.lua` — отдельными файлами.
+6. Для ручной установки: скачать полный zip и распаковать в
+   `<cheat_dir>/scripts/`, заменив старые файлы.
+7. Задеплоить в чит (если обновляешь локально):
    ```text
    scripts/DarkCarnaval.lua
    scripts/script_updater.lua
    scripts/DarkCarnaval/...
    ```
-6. Перезагрузить скрипты в чите.
+8. Перезагрузить скрипты в чите.
+
+Локальная сборка тех же архивов:
+
+```powershell
+.\tools\package_release.ps1
+```
+
+`dist/` в `.gitignore`.
 
 Для реального обновления версия в манифесте должна отличаться от
 `DC_VERSION` у клиента.

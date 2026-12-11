@@ -1,0 +1,74 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version (e.g. 2.6.1)'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read DC_VERSION
+        id: ver
+        run: |
+          VERSION=$(grep -oP 'DC_VERSION\s*=\s*"\K[^"]+' DarkCarnaval/main.lua)
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Validate tag
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          TAG="${GITHUB_REF#refs/tags/v}"
+          if [ "$TAG" != "${{ steps.ver.outputs.version }}" ]; then
+            echo "Tag $TAG does not match DC_VERSION ${{ steps.ver.outputs.version }}"
+            exit 1
+          fi
+
+      - name: Validate manual input
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          if [ "${{ github.event.inputs.version }}" != "${{ steps.ver.outputs.version }}" ]; then
+            echo "Input version does not match DC_VERSION ${{ steps.ver.outputs.version }}"
+            exit 1
+          fi
+
+      - name: Package
+        run: |
+          VERSION="${{ steps.ver.outputs.version }}"
+          mkdir -p dist/package
+          cp DarkCarnaval.lua script_updater.lua dist/package/
+          cp -r DarkCarnaval dist/package/
+          (cd dist/package && zip -r "../dark-carnaval-v${VERSION}.zip" .)
+          (cd DarkCarnaval && zip -r "../dist/DarkCarnaval.zip" .)
+
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.ver.outputs.version }}
+          name: v${{ steps.ver.outputs.version }}
+          body: |
+            ## Dark Carnival ${{ steps.ver.outputs.version }}
+
+            ### Ручная установка
+            1. Скачай `dark-carnaval-v${{ steps.ver.outputs.version }}.zip`.
+            2. Распакуй содержимое в `<cheat_dir>/scripts/`, заменив старые файлы.
+            3. Перезагрузи скрипты в чите.
+
+            В архиве: `DarkCarnaval.lua`, `script_updater.lua`, `DarkCarnaval/`.
+
+            Автообновление продолжает работать через `manifest.json`.
+          files: |
+            dist/dark-carnaval-v${{ steps.ver.outputs.version }}.zip
+            dist/DarkCarnaval.zip
+            DarkCarnaval.lua
+            script_updater.lua

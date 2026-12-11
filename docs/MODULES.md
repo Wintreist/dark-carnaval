@@ -167,5 +167,26 @@ local MANIFEST_URL = "https://raw.githubusercontent.com/Wintreist/dark-carnaval/
    ```
 2. Скрипт сам обновляет `DC_VERSION` в `DarkCarnaval/main.lua` и
    перегенерирует `manifest.json` (чистый JSON с двумя пробелами).
-3. Закоммитить и запушить `DarkCarnaval/main.lua`, `manifest.json` и код.
-4. В игре: **Обновления → Проверить** (или дождаться авто-проверки).
+3. Проверить синтаксис.
+4. Закоммитить и запушить `DarkCarnaval/main.lua`, `manifest.json` и код.
+5. Создать и запушить тег:
+   ```bash
+   git tag v2.6.1
+   git push origin v2.6.1
+   ```
+   GitHub Actions `.github/workflows/release.yml` соберёт ассеты релиза:
+   - `dark-carnaval-v<version>.zip` — `DarkCarnaval.lua` + `script_updater.lua`
+     + `DarkCarnaval/`;
+   - `DarkCarnaval.zip` — только директория модулей;
+   - `DarkCarnaval.lua`, `script_updater.lua` — отдельными файлами.
+6. Для ручной установки: скачать полный zip и распаковать в
+   `<cheat_dir>/scripts/`, заменив старые файлы.
+7. В игре: **Обновления → Проверить** (или дождаться авто-проверки).
+
+Локальная сборка тех же архивов:
+
+```powershell
+.\tools\package_release.ps1
+```
+
+`dist/` в `.gitignore`.

@@ -275,8 +275,9 @@ end
 -- Call from OnPostReceivedNetMessage; returns the event name and its fields for message 148.
 ---@return string|nil name, table|nil data
 function net.parse(msg)
-	if msg.message_id ~= 148 then return nil end
-	local js = protobuf.decodeToJSONfromObject(msg.msg_object)
+	if not msg or msg.message_id ~= 148 or not msg.msg_object then return nil end
+	local ok, js = pcall(protobuf.decodeToJSONfromObject, msg.msg_object)
+	if not (ok and type(js) == "string") then return nil end
 	local name = js:match('"event_name":%s*"([^"]*)"')
 	if not name then return nil end
 	local data64 = js:match('"data":%s*"([^"]*)"')
@@ -23398,6 +23399,7 @@ local tickets = {
 	ow_asked_at = -100,
 	fetched_at = 0,
 	first_frame = true,
+	need_ow = false,
 }
 
 local pick = {tried = {}, current = nil, since = 0, done = false, ready_sent = false, ready_at = 0}
@@ -23830,18 +23832,21 @@ local function read_points(response)
 	gc.known = true
 	dev_log(string.format("[DCAutoplay] " .. S.status_points, math.floor(gc.level), math.floor(gc.cogs)))
 	-- Chain the overworld (ticket inventory) request for the act we just learned.
-	ask_tickets(false)
+	-- Do it from OnFrame, never from inside OnGCMessage: sending a GC message
+	-- re-entrantly from its own callback can crash the network layer.
+	tickets.need_ow = true
 end
 
 local function decode(name, msg)
 	if not (protobuf and protobuf.decodeToJSON) then return nil end
+	if not (msg and msg.binary_buffer_recv and (msg.size or 0) > 0) then return nil end
 	local ok, js = pcall(protobuf.decodeToJSON, name, msg.binary_buffer_recv, msg.size)
 	if not (ok and js) then return nil end
 	return json_decode(js)
 end
 
 function autoplay.OnGCMessage(msg)
-	if not (msg and msg.binary_buffer_recv) then return true end
+	if not (msg and msg.binary_buffer_recv and (msg.size or 0) > 0) then return true end
 	local t = msg.msg_type
 	if t == MSG.points_reply then
 		local r = decode("CMsgDOTAGetEventPointsResponse", msg)
@@ -24038,6 +24043,11 @@ function autoplay.OnFrame()
 	if tickets.first_frame then
 		tickets.first_frame = false
 		ask_tickets(true)
+	end
+	-- Deferred: never send GC messages from inside OnGCMessage.
+	if tickets.need_ow then
+		tickets.need_ow = false
+		ask_tickets(false)
 	end
 	-- Main menu: show which hero auto-pick would take (Developer Mode only).
 	if not in_mode() then log_pick_preview() end
@@ -24296,6 +24306,11 @@ local function in_mode()
 	return Engine.GetLevelNameShort() == "camp"
 end
 
+local function in_post_game()
+	local ok, st = pcall(GameRules.GetGameState)
+	return ok and (st == 6 or st == 7)
+end
+
 -- Heroes near the cursor first (the FFA arena), then whatever is closest to the cursor.
 local function pick_focus(units, cx, cy, hx, hy)
 	local best, pick = math.huge, nil
@@ -24353,6 +24368,7 @@ local function keep_attacking(ctx, now, cursor)
 end
 
 function combo.OnUpdate()
+	if in_post_game() then return end
 	local down = ui.key:IsDown()
 	local tc = os.clock()
 	if not down then
@@ -26237,8 +26253,9 @@ local function on_custom_event(name, data)
 end
 
 function build.OnPostReceivedNetMessage(msg)
-	if msg.message_id ~= 148 then return end
-	local js = protobuf.decodeToJSONfromObject(msg.msg_object)
+	if not msg or msg.message_id ~= 148 or not msg.msg_object then return end
+	local ok, js = pcall(protobuf.decodeToJSONfromObject, msg.msg_object)
+	if not (ok and type(js) == "string") then return end
 	local name = js:match('"event_name":%s*"([^"]*)"')
 	if name == "on_affix_socket_changed" then
 		if B then

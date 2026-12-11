@@ -2,7 +2,7 @@
 -- Umbrella loads only top-level scripts/*.lua; the actual logic lives in
 -- scripts/DarkCarnaval/ and is pulled in with require().
 
--- The cheat's package.path starts with an empty entry (";C:\..."), which makes
+-- The cheat's package.path starts with an empty entry (";..."), which makes
 -- every require miss log "[Lua security] file access denied path=''". Drop empty
 -- entries before the first require.
 pcall(function()

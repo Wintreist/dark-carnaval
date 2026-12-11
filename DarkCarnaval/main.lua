@@ -1,7 +1,7 @@
 
 local DC_VERSION = "2.6.1"
 
--- The cheat's package.path starts with an empty entry (";C:\..."), which makes every
+-- The cheat's package.path starts with an empty entry (";..."), which makes every
 -- require miss emit a "[Lua security] file access denied path=''" line. Drop empty entries.
 pcall(function()
 	if package and type(package.path) == "string" then

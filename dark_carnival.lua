@@ -7855,11 +7855,10 @@ function ext.check_auto_leave(hero, t)
 	else
 		-- 2) Teammate abandon / prolonged disconnect check
 		local mode = ui.auto_leave and ui.auto_leave:Get() or 0
-		if mode == 0 then
-			ext.leave_countdown_at = nil
-			return false
-		end
+		-- Remember the match start even when the mode is off, so switching the
+		-- mode later does not restart the 45s guard.
 		if not ext.leave_start_t then ext.leave_start_t = t end
+		-- Poll even when the mode is off so we remember the teammates.
 		if t >= (ext.leave_next_poll or 0) then
 			ext.leave_next_poll = t + 1.5
 			local lp = Players.GetLocal()
@@ -7876,28 +7875,41 @@ function ext.check_auto_leave(hero, t)
 							local ok_tm, pteam = pcall(Entity.GetTeamNum, p)
 							if ok_tm and pteam == my_team then
 								local ok_pd, pd = pcall(Player.GetPlayerData, p)
-								if ok_pd and type(pd) == "table" and pd.valid ~= false and not pd.fakeClient then
-									local ok_id, pid = pcall(Player.GetPlayerID, p)
-									local key = (ok_id and pid ~= nil) and pid or Entity.GetIndex(p)
+								local fake = (ok_pd and type(pd) == "table") and pd.fakeClient or nil
+								local is_fake = (fake == true) or (fake == 1)
+									or (type(fake) == "string" and (fake:lower() == "true" or fake == "1"))
+								local gone = (not ok_pd) or type(pd) ~= "table" or pd.valid == false or is_fake
+								local cs = 0
+								if not gone then
 									-- DOTAConnectionState_t: 2=CONNECTED, 3=DISCONNECTED, 4=ABANDONED, 5=LOADING, 6=FAILED
-									local cs = tonumber(pd.connectionState) or 0
-									if cs == 2 or cs == 3 or cs == 4 or cs == 6 then
-										seen[key] = true
-									end
-									if seen[key] then
-										total = total + 1
-										if cs == 4 or cs == 6 then
-											left_cnt = left_cnt + 1
-											abandoned_cnt = abandoned_cnt + 1
-											dc_since[key] = nil
-										elseif cs == 3 then
-											if not dc_since[key] then dc_since[key] = t end
-											if t - dc_since[key] >= dc_wait then
-												left_cnt = left_cnt + 1
-											end
-										else
-											dc_since[key] = nil
+									-- GetPlayerData may return the enum as a number or as its string name.
+									local raw_cs = pd.connectionState
+									cs = tonumber(raw_cs) or 0
+									if cs == 0 and type(raw_cs) == "string" then
+										local s = raw_cs:upper()
+										if s:find("DISCONNECT", 1, true) then cs = 3
+										elseif s:find("ABANDON", 1, true) then cs = 4
+										elseif s:find("FAIL", 1, true) then cs = 6
+										elseif s:find("CONNECT", 1, true) or s:find("LOAD", 1, true) then cs = 2
 										end
+									end
+								end
+								local ok_id, pid = pcall(Player.GetPlayerID, p)
+								local key = (ok_id and pid ~= nil and pid >= 0) and pid or Entity.GetIndex(p)
+								if not gone then seen[key] = true end
+								if seen[key] then
+									total = total + 1
+									if gone or cs == 4 or cs == 6 then
+										left_cnt = left_cnt + 1
+										abandoned_cnt = abandoned_cnt + 1
+										dc_since[key] = nil
+									elseif cs == 3 then
+										if not dc_since[key] then dc_since[key] = t end
+										-- "Any left" reacts to a disconnect right away (5s grace).
+										local wait = (mode == 3) and math.min(dc_wait, 5) or dc_wait
+										if t - dc_since[key] >= wait then left_cnt = left_cnt + 1 end
+									else
+										dc_since[key] = nil
 									end
 								end
 							end
@@ -7905,8 +7917,10 @@ function ext.check_auto_leave(hero, t)
 					end
 					-- Only arm after 45s in match and when we actually started with at least 1 human teammate
 					local need = (mode == 1 and total) or (mode == 2 and 2) or 1
-					local triggered = (t - ext.leave_start_t >= 45) and total >= 1 and left_cnt >= need
-					if triggered then
+					local triggered = (mode ~= 0) and (t - (ext.leave_start_t or t) >= 45) and total >= 1 and left_cnt >= need
+					if mode == 0 then
+						ext.leave_countdown_at = nil
+					elseif triggered then
 						ext.leave_dash_safe_gc = (total >= 1 and abandoned_cnt >= total)
 						if abandoned_cnt >= 1 and safe_on then
 							-- Official teammate Abandon in Dark Carnival usually flips match Safe to Leave
@@ -22516,6 +22530,57 @@ local function pets_step(hero)
 		end
 	end
 end
+
+-- Abandoned/left allied heroes are controllable like our own hero: cast their
+-- spells and items at the current focus (the shop is still off-limits for them).
+local ally_cast = {next = 0}
+local ALLY_EARLY = {blink = true, toggle = true, buff = true, self = true, disable = true, pull = true}
+local function ally_heroes_step(hero)
+	if not (ui.pets:Get() and ui.fight:Get() and run.on) then return end
+	local lp = Players.GetLocal()
+	if not lp then return end
+	local t = now()
+	if t < ally_cast.next then return end
+	ally_cast.next = t + 0.20
+	local pid = pets_player_id(hero, t)
+	if not pid then return end
+	local focus = run.focus
+	if focus and not (Entity.IsAlive(focus) and not Entity.IsDormant(focus)) then focus = nil end
+	for _, u in ipairs(NPCs.GetAll()) do
+		if u ~= hero and Entity.IsAlive(u) and not Entity.IsDormant(u)
+			and NPC.IsHero(u) and not NPC.IsIllusion(u)
+			and not NPC.IsStunned(u) and not NPC.IsChannellingAbility(u)
+			and not fight.busy(u)
+			and NPC.IsControllableByPlayer(u, pid) then
+			local upos = Entity.GetAbsOrigin(u)
+			local units = fight.enemies(u, upos, 1200)
+			local f = focus
+			if f and (Entity.GetAbsOrigin(f) - upos):Length2D() > 1600 then f = nil end
+			if not f and #units > 0 then f = fight.nearest(upos.x, upos.y, units) end
+			if f then
+				local ctx = fight.context(u, units, f, TAG, false)
+				local acted = false
+				if ui.items:Get() then
+					for _, item in ipairs(fight.items_in_order(u, function(name) return fight.ITEMS[name] ~= nil end)) do
+						local spec = fight.item_spec(item)
+						if spec and ALLY_EARLY[spec.role] and fight.use_item(item, ctx) then acted = true; break end
+					end
+				end
+				if not acted then
+					for _, ab in ipairs(fight.combo_order(u)) do
+						if fight.cast_spell(ab, ctx) then acted = true; break end
+					end
+				end
+				if not acted and ui.items:Get() then
+					for _, item in ipairs(fight.items_in_order(u, function(name) return fight.ITEMS[name] ~= nil end)) do
+						local spec = fight.item_spec(item)
+						if spec and not ALLY_EARLY[spec.role] and fight.use_item(item, ctx) then acted = true; break end
+					end
+				end
+			end
+		end
+	end
+end
 --#endregion
 
 local function think(hero)
@@ -22743,6 +22808,7 @@ local function selfplay_on_update_body()
 		mark_ground(hero)
 	end
 	pets_step(hero)
+	ally_heroes_step(hero)
 	think(hero)
 	-- Keep auto-leave countdown visible in the status bar while still ticking safely
 	if ext.leave_countdown_at then

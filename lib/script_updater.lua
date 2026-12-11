@@ -1,7 +1,7 @@
 -- Generic updater for Umbrella Lua scripts.
 -- No Dark Carnival specifics: the caller passes target paths, versions and URLs.
 --
---   local updater = require("DarkCarnaval.script_updater")
+--   local updater = require("lib.script_updater")
 --   updater.check_for_updates(target, current_version, version_url, script_url, done[, validate])
 --   updater.update_all(manifest_url, current_version, done[, validate])
 --

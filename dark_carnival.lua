@@ -11012,7 +11012,9 @@ function plates.barrier_wait_spot(hero, entry_ref)
 			end
 		end
 	end
-	if best_pt and (not entry or (best_pt - entry):Length2D() >= 110) then
+	-- 45u (was 110): after a boss the blue barrier can sit just ahead of the
+	-- arch. 110u made barrier_wait_spot return nil and the bot idled under the exit.
+	if best_pt and (not entry or (best_pt - entry):Length2D() >= 45) then
 		run.barrier_cache = {pos = best_pt, from = pos, until_t = t + 0.30}
 		return best_pt
 	end
@@ -11142,12 +11144,6 @@ function plates.step_to_barrier(hero, entry_ref)
 	if not hero then return false end
 	local t = now()
 	local pos = Entity.GetAbsOrigin(hero)
-	-- Boss finished: never wait at the blue barrier for teammates. The caller
-	-- will push through the open exit instead of staging at the barrier.
-	if run.boss_room or run.boss_killed or run.objectives.DefeatBoss == true then
-		run.barrier_locked = nil
-		return false
-	end
 	-- A plate/button walk is in progress: never yank the hero back to the barrier line mid-walk —
 	-- this was the plate_go <-> barrier ping-pong (hero sprinting 900u apart targets every ~1s).
 	-- The plate objective or the walk itself ends first; the barrier resumes afterwards.
@@ -11182,7 +11178,9 @@ function plates.step_to_barrier(hero, entry_ref)
 		return true
 	end
 	local bd = (bspot - pos):Length2D()
-	if bd <= 112 then
+	-- 45u (was 112): 112 treated the arch as "already at the barrier" and the
+	-- bot stopped right under the exit instead of walking the last few steps.
+	if bd <= 45 then
 		run.explore_pt = nil
 		run.barrier_locked = {pos = Vector(pos.x, pos.y, pos.z), spot = bspot, until_t = t + 0.90}
 		set_task("barrier")
@@ -19867,7 +19865,55 @@ local function globe_autoplay(hero)
 	local state_lbl = windy and "globe (wind)" or "globe"
 	local chasing_rw = false
 
-	if cur_margin < 42 then
+	-- Dedicated bomb dodge. Bombs dropped on the player are the #1 killer in this
+	-- minigame, so they override loot and even the edge nudge: run directly away
+	-- from the bomb (with its velocity lead), clamped to the platform.
+	local bomb_dodging = false
+	local bomb, bomb_d = nil, nil
+	for _, hz in ipairs(hazards) do
+		local tag = (hz.tag or ""):lower()
+		if tag:find("bomb", 1, true) or tag:find("mine", 1, true) or tag:find("explod", 1, true)
+			or tag:find("anvil", 1, true) or tag:find("meteor", 1, true) or tag:find("warning", 1, true) then
+			local bx = hz.pos.x + (hz.vx or 0) * 0.25
+			local by = hz.pos.y + (hz.vy or 0) * 0.25
+			local d = fight.dist(pos.x, pos.y, bx, by)
+			if not bomb_d or d < bomb_d then bomb, bomb_d = hz, d end
+		end
+	end
+	if bomb then
+		local bx = bomb.pos.x + (bomb.vx or 0) * 0.25
+		local by = bomb.pos.y + (bomb.vy or 0) * 0.25
+		local br = (bomb.r or 205) + 110
+		if bomb_d <= br + 260 then
+			local dx, dy = pos.x - bx, pos.y - by
+			local dl = math.max(1, math.sqrt(dx * dx + dy * dy))
+			local ux, uy = dx / dl, dy / dl
+			local step = (bomb_d < br + 60) and 520 or 360
+			local tx, ty = pos.x + ux * step, pos.y + uy * step
+			tx = math.max(g.min_x + 90, math.min(g.max_x - 90, tx))
+			ty = math.max(g.min_y + 90, math.min(g.max_y - 90, ty))
+			if fight.dist(tx, ty, bx, by) < br then
+				local cx = g.center.x - ux * math.min(g.safe_r, 420)
+				local cy = g.center.y - uy * math.min(g.safe_r, 420)
+				tx = math.max(g.min_x + 90, math.min(g.max_x - 90, cx))
+				ty = math.max(g.min_y + 90, math.min(g.max_y - 90, cy))
+			end
+			target_x, target_y = tx, ty
+			state_lbl = "globe (bomb!)"
+			bomb_dodging = true
+			if bomb_d < br and def_ab and Ability.IsCastable(def_ab, NPC.GetMana(hero)) then
+				local an = (Ability.GetName(def_ab) or ""):lower()
+				if an:find("shield", 1, true) or an:find("jump", 1, true)
+					or an:find("hop", 1, true) or an:find("dash", 1, true) then
+					Ability.CastNoTarget(def_ab, false, ext.enabled(), true, TAG)
+				end
+			end
+		end
+	end
+
+	if bomb_dodging then
+		-- target already chosen above
+	elseif cur_margin < 42 then
 		target_x, target_y = home_x, home_y
 		state_lbl = "globe (edge!)"
 		if def_ab and cur_margin < 5 and Ability.IsCastable(def_ab, NPC.GetMana(hero)) then
@@ -21635,21 +21681,6 @@ local function stage_step(hero)
 			-- Waiting inside the backstage transition vestibule for teammates: advance right up to the blue energy barrier
 			-- instead of idling back next to the entry arch / shrine!
 			if #fight.enemies(hero, pos, 380) == 0 then
-				-- Boss finished: push through the open exit/arch instead of staging
-				-- at the blue barrier (or idling right under the arch).
-				if run.boss_room or run.boss_killed or run.objectives.DefeatBoss == true then
-					local base = run.safe or run.stage_start_pos or pos
-					local dx, dy = exit_goal.x - base.x, exit_goal.y - base.y
-					local dl = math.sqrt(dx * dx + dy * dy)
-					local through = exit_goal
-					if dl > 1 then
-						through = Vector(exit_goal.x + dx / dl * 190, exit_goal.y + dy / dl * 190, exit_goal.z)
-					end
-					run.in_vestibule, run.barrier_locked, run.barrier_cache = true, nil, nil
-					move_to(through, false)
-					set_task("backstage", "boss_out")
-					return true
-				end
 				if roshan_close then run.barrier_locked = nil end
 				if plates.step_to_barrier(hero, exit_goal) then
 					run.in_vestibule = true

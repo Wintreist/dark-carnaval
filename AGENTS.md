@@ -262,4 +262,6 @@ tools\update-upstream.cmd dark-carnival-vX.Y.Z
   `tools\release.cmd` поднимает только patch.
 - Не возвращать `tree.json` и не перечислять файлы `DarkCarnaval/` в манифесте.
 - Не коммитить `upstream-diff.txt`, пробники и локальные бэкапы.
+- Не коммитить абсолютные локальные пути (`D:\...`, `C:\Users\...`),
+  настоящее имя/почту и account_id.
 - Не пушить от имени с настоящим именем/почтой.

@@ -21197,10 +21197,9 @@ end
 local function stage_step(hero)
 	local pos = Entity.GetAbsOrigin(hero)
 	if not run.safe then run.safe = pos end
-	-- Remember a boss room so that, once the boss is dead, we leave the doorway
-	-- instead of standing in it (the old "empty room for 8s" heuristic was for this).
-	if wants("DefeatBoss") or run.had_boss_obj or spot.boss ~= nil
-		or (run.last_boss_seen and now() - run.last_boss_seen < 10) then
+	-- Remember a boss room ONLY when the current stage actually has a DefeatBoss
+	-- objective. A boss seen in a normal room must not disable the door hold.
+	if wants("DefeatBoss") or run.had_boss_obj then
 		run.boss_room = true
 	end
 	-- R'shan's grab one-shots anything within ~400, and he is often dormant while approaching.

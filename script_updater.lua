@@ -243,6 +243,7 @@ function M.update_all(manifest_url, current_version, done, validate)
 		if not okj or type(doc) ~= "table" then return fail("manifest_json", mcode) end
 		local version = M.trim(doc.version)
 		if version == "" then return fail("manifest_version") end
+		log("manifest %s (current %s)", version, tostring(current_version))
 		if version == tostring(current_version) then
 			pcall(done, true, "latest", version)
 			return
@@ -255,6 +256,7 @@ function M.update_all(manifest_url, current_version, done, validate)
 			if not plan then return fail("manifest_" .. tostring(why or "plan")) end
 			if #plan == 0 then return fail("manifest_files") end
 
+			log("plan: %d files", #plan)
 			local i = 0
 			local function next_file()
 				i = i + 1
@@ -265,6 +267,7 @@ function M.update_all(manifest_url, current_version, done, validate)
 					return
 				end
 				local f = plan[i]
+				log("download %s -> %s", f.source, f.target)
 				M.fetch_text(base .. f.source, "su_file", function(body, code)
 					if not body then return fail("file_net:" .. f.target, code) end
 					if validate then
@@ -273,6 +276,7 @@ function M.update_all(manifest_url, current_version, done, validate)
 					end
 					local okw, werr = M.save_atomic(f.target, body)
 					if not okw then return fail("write:" .. f.target .. ":" .. tostring(werr), code) end
+					log("saved %s", f.target)
 					next_file()
 				end)
 			end
@@ -287,6 +291,7 @@ function M.update_all(manifest_url, current_version, done, validate)
 				if not tbody then return fail("tree_net", tcode) end
 				local tree_files, why = decode_tree(tbody)
 				if not tree_files then return fail("tree_" .. tostring(why or "json"), tcode) end
+				log("tree: %d paths", #tree_files)
 				start(tree_files)
 			end)
 		else
@@ -360,7 +365,7 @@ function M.attach(opts)
 			end
 			if opts.on_status then pcall(opts.on_status, ok, reason, version) end
 		end, opts.validate)
-	end
+	endYt
 
 	function widget:tick()
 		M.tick()

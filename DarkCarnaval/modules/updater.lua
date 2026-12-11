@@ -6,7 +6,7 @@ return function(env)
 	local __hero_channel_like = env.hero_channel_like
 	local DC_VERSION = env.version
 
-	local UP = require("lib.script_updater")
+	local UP = require("script_updater")
 	local PAGES = __require("assets.dc_menu")
 	local CONFIG = "dc_updater"
 	local CHECK_EVERY = 3600

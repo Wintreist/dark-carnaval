@@ -1,7 +1,7 @@
 -- Generic updater for Umbrella Lua scripts.
 -- No Dark Carnival specifics: the caller passes target paths, versions and URLs.
 --
---   local updater = require("lib.script_updater")
+--   local updater = require("script_updater")
 --   updater.check_for_updates(target, current_version, version_url, script_url, done[, validate])
 --   updater.update_all(manifest_url, current_version, done[, validate])
 --
@@ -184,6 +184,10 @@ function M.tick()
 		pcall(Engine.ReloadScriptSystem)
 	end
 end
+
+-- No-op callback: the cheat may auto-load this file from scripts/ before another
+-- script requires it. It is still a normal require-able module.
+function M.OnScriptsLoaded() end
 
 -- Declared for other scripts / console (shared globals in Umbrella scripts).
 check_for_updates = M.check_for_updates

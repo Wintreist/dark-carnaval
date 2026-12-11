@@ -5,9 +5,7 @@
 ```text
 %cheat_dir%/scripts/
   dark_carnival.lua              -- entry: return require("DarkCarnaval.main")
-
-  lib/
-    script_updater.lua           -- универсальный updater для любых скриптов
+  script_updater.lua             -- универсальный updater для любых скриптов
 
   DarkCarnaval/
     main.lua                     -- bootstrap: версия, __require, ENV, сборка колбэков
@@ -61,10 +59,10 @@ end
 
 ## Универсальный updater
 
-`lib/script_updater.lua` не знает про Dark Carnival. Он умеет:
+`script_updater.lua` не знает про Dark Carnival. Он умеет:
 
 ```lua
-local updater = require("lib.script_updater")
+local updater = require("script_updater")
 
 updater.check_for_updates(
     target_path,
@@ -96,7 +94,7 @@ updater.update_all(manifest_url, current_version, done, validate)
     {"target": "scripts/DarkCarnaval/main.lua", "source": "scripts/DarkCarnaval/main.lua"},
     {"target": "scripts/DarkCarnaval/dc_menu.lua", "source": "scripts/DarkCarnaval/dc_menu.lua"},
     {"target": "scripts/DarkCarnaval/dc_fight.lua", "source": "scripts/DarkCarnaval/dc_fight.lua"},
-    {"target": "scripts/lib/script_updater.lua", "source": "lib/script_updater.lua"},
+    {"target": "scripts/script_updater.lua", "source": "script_updater.lua"},
     {"target": "scripts/DarkCarnaval/modules/selfplay.lua", "source": "scripts/DarkCarnaval/modules/selfplay.lua"}
   ]
 }

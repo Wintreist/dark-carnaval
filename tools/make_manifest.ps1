@@ -14,7 +14,7 @@ if (-not $BaseUrl.EndsWith('/')) { $BaseUrl += '/' }
 
 $files = @()
 $files += [ordered]@{ target = 'scripts/dark_carnival.lua'; source = 'dark_carnival.lua' }
-$files += [ordered]@{ target = 'scripts/lib/script_updater.lua'; source = 'lib/script_updater.lua' }
+$files += [ordered]@{ target = 'scripts/script_updater.lua'; source = 'script_updater.lua' }
 
 Get-ChildItem (Join-Path $root 'DarkCarnaval') -Recurse -Filter *.lua |
     Sort-Object FullName |

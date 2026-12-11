@@ -6963,6 +6963,10 @@ local STATS = __require("assets.dc_stats")
 local PAGES = __require("assets.dc_menu")
 local shared = __require("assets.dc_shared")
 
+local GS = (Enum and Enum.GameState) or {}
+local STATE_POST_GAME = GS.DOTA_GAMERULES_STATE_POST_GAME or 6
+local STATE_DISCONNECT = GS.DOTA_GAMERULES_STATE_DISCONNECT or 7
+
 --#region Text
 local TEXT = {
 	en = {
@@ -22665,6 +22669,13 @@ local function selfplay_on_update_body()
 		end
 	end
 	if not run.on or not in_mode() then
+		set_task("off")
+		return
+	end
+	-- Post-game teardown: never issue unit/hero orders while the client is
+	-- dismantling the match (a common source of native client.dll crashes).
+	local ok_st, state = pcall(GameRules.GetGameState)
+	if ok_st and (state == STATE_POST_GAME or state == STATE_DISCONNECT) then
 		set_task("off")
 		return
 	end

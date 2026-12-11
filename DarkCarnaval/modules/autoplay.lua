@@ -453,8 +453,8 @@ local function ask_tickets(force)
 	if force and t - tickets.season_asked_at >= 1 then
 		tickets.season_asked_at = t
 		local req = points_request()
-		dev_log(string.format("[Tickets] request points (event=%s account=%s)",
-			tostring(req.event_id), tostring(req.account_id)))
+		dev_log(string.format("[Tickets] request points (event=%s account=set)",
+			tostring(req.event_id)))
 		send_gc_plain("CMsgDOTAGetEventPoints", req, MSG.points)
 	end
 	local season = gc.season

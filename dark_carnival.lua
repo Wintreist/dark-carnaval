@@ -11655,7 +11655,9 @@ walk_to = function(goal, attack_move)
 				w.x, w.y, w.t = pos.x, pos.y, t
 				move_to(goal, attack_move)
 				return
-			elseif w.stalls >= 2 and math.abs((goal.z or 0) - (pos.z or 0)) > 90 then
+			elseif w.stalls >= 2 and math.abs((goal.z or 0) - (pos.z or 0)) > 90
+				and not NPC.IsStunned(hero) and t >= (shared.dodge_until or 0)
+				and (hp_frac == nil or hp_frac(hero) > 0.25) then
 				-- Goal is on another level (ramp/ledge/lower floor). The custom A*
 				-- can't stitch the height, so let the engine pathfinder build it.
 				run.walk_direct = {goal = goal, until_t = t + 5.0, chk_x = pos.x, chk_y = pos.y,

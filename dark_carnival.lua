@@ -21234,11 +21234,10 @@ local function stage_step(hero)
 		-- 3 = last seconds: commit at the doorway — the dodger does not get a say, we go IN.
 		local fleft = phase_left()
 		local finale_phase = fleft and (fleft > 20 and 1 or (fleft > 3 and 2 or 3)) or 2
-		-- Hold the door and keep fighting: only commit through it in the genuine
-		-- last ~3 seconds (or when the team/room conditions already decided to go).
-		local gate_commit = fleft ~= nil and fleft <= 3
-		if gate_commit then run.finale_commit_until = t_now + 1.3 end
-		local door_commit = gate_commit or (run.finale_commit_until and t_now < run.finale_commit_until)
+		-- Hold the door and keep fighting. Do NOT commit by the clock: the phase
+		-- timer can already read 0 when the gate opens, which used to send the bot
+		-- through immediately. Entering is decided by the hold logic below
+		-- (room clear / allies crossed / HP / R'shan).
 		-- Sticky gate context: a single HUD flicker must not drop the hold/exit branch.
 		run.gate_hold_until, run.gate_exit_goal = t_now + 2.5, exit_goal
 		-- Occupied the hold spot with enemies around: no loot runs at all. The door is where
@@ -21247,7 +21246,7 @@ local function stage_step(hero)
 		local near_foes = #fight.enemies(hero, pos, 1800)
 		local close_foes = #fight.enemies(hero, pos, 700)
 		local hold_guard = (not run.gate_leave) and hp_frac(hero) > 0.30 and not roshan_live
-			and (hold_pt0 - pos):Length2D() <= 260 and (near_foes >= 3 or close_foes > 0)
+			and (near_foes >= 3 or close_foes > 0)
 		-- Post-kill boss coin sweep (controlled by UI toggle "Loot Boss Coins"):
 		-- grab dropped boss coins / bonus lives / affixes within 2200u right after boss death (up to 9.5s cap)
 		-- before rushing into the backstage exit! NEVER stop for coins if R'shan is alive!
@@ -21332,12 +21331,14 @@ local function stage_step(hero)
 			end
 			local team_left = run.leave_team_since and (t_now - run.leave_team_since) >= 1.5
 			local room_clear = run.leave_clear_since and (t_now - run.leave_clear_since) >= 8
-			if team_left or room_clear then
+			-- If allies crossed but enemies are still at the door, keep holding and
+			-- fighting instead of abandoning the defence.
+			if (team_left and #guard_units == 0) or room_clear then
 				run.gate_leave = t_now
 				log(team_left and "gate hold: team crossed, leaving" or "gate hold: room clear, leaving")
 			end
 		end
-		if not run.gate_leave and not run.in_vestibule and not door_commit then
+		if not run.gate_leave and not run.in_vestibule then
 			run.gate_hold_since = run.gate_hold_since or t_now
 			local hold_pt = hold_spot(exit_goal)
 			local at_hold = (hold_pt - pos):Length2D() <= 200

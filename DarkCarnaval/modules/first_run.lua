@@ -131,9 +131,6 @@ local function apply_once()
 		if w then enable_all_multi(w) end
 	end
 	done = true
-	if Log and Log.Write then
-		Log.Write(string.format("[DarkCarnival] Startup Umbrella defaults applied (%d updated).", touched))
-	end
 end
 
 apply_once()

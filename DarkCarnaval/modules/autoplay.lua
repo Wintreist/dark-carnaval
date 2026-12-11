@@ -821,7 +821,7 @@ local function upgrade_step()
 		local name = next_unlock()
 		if name and HEROES[name] and (HEROES[name].id or 0) > 0 then
 			if want_diff5_buy then
-				Log.Write("[DCAutoplay] Нет оставшихся открытых героев для 5+ — покупаем " .. name .. " за 100 шестерёнок!")
+				dev_log("[DCAutoplay] Нет оставшихся открытых героев для 5+ — покупаем " .. name .. " за 100 шестерёнок!")
 			end
 			send_gc("CMsgClientToGCDarkCarnivalPurchaseHeroUnlock", {hero_id = HEROES[name].id}, MSG.unlock, MSG.unlock_reply)
 			return

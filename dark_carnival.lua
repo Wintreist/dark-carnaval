@@ -7174,7 +7174,7 @@ local run = {
 	old_npcs = {}, old_airlocks = {}, old_npc_pts = {}, old_al_pts = {}, old_plate_pts = {},
 	bad_airlocks = {}, entry_airlocks = {}, bad_airlock_npcs = {}, cur_airlock_seen = {npcs = {}, als = {}},
 	-- read from the hud
-	objectives = {}, in_airlock = false, encounter = "",
+	objectives = {}, in_airlock = false, encounter = "", boss_room = false,
 }
 
 local function now()
@@ -8409,6 +8409,7 @@ local function read_hud()
 		run.plate_done_at, run.arena_walk_next = now(), nil
 		run.backstage_open, run.backstage_event, run.ten_left, run.backstage_since, run.timed_stage = false, false, nil, nil, nil
 		run.had_boss_obj, run.had_survive_obj, run.boss_killed, run.boss_killed_at = false, false, false, nil
+	run.boss_room = false
 		run.gate_hold_since, run.gate_leave, run.leave_team_since, run.leave_clear_since = nil, nil, nil, nil
 	run.gate_open_at = nil
 		run.gate_hold_until, run.gate_exit_goal = nil, nil
@@ -8708,6 +8709,7 @@ local function on_event(name, data)
 		run.nav_stick = nil
 	run.plate_unmet_since = nil
 		run.had_boss_obj, run.had_survive_obj, run.boss_killed, run.boss_killed_at = false, false, false, nil
+	run.boss_room = false
 		run.gate_hold_since, run.gate_leave, run.leave_team_since, run.leave_clear_since = nil, nil, nil, nil
 		run.gate_open_at = nil
 		run.gate_hold_until, run.gate_exit_goal = nil, nil
@@ -21073,6 +21075,12 @@ end
 local function stage_step(hero)
 	local pos = Entity.GetAbsOrigin(hero)
 	if not run.safe then run.safe = pos end
+	-- Remember a boss room so that, once the boss is dead, we leave the doorway
+	-- instead of standing in it (the old "empty room for 8s" heuristic was for this).
+	if wants("DefeatBoss") or run.had_boss_obj or spot.boss ~= nil
+		or (run.last_boss_seen and now() - run.last_boss_seen < 10) then
+		run.boss_room = true
+	end
 	-- R'shan's grab one-shots anything within ~400, and he is often dormant while approaching.
 	-- Open exit: go THROUGH the door (never kite at the threshold). Arena: sprint straight away
 	-- from him until he is out of reach.
@@ -21320,6 +21328,11 @@ local function stage_step(hero)
 			elseif roshan_danger then
 				run.gate_leave = t_now
 				log("gate hold: R'shan close, leaving")
+			elseif run.boss_room and (run.boss_killed or run.objectives.DefeatBoss == true) then
+				-- Boss room: once the boss is down there is nothing left to defend,
+				-- so go through the backstage instead of holding the doorway.
+				run.gate_leave = t_now
+				log("gate hold: boss defeated, leaving")
 			end
 		end
 		-- Hold as long as possible: only HP or R'shan makes us leave the door.
@@ -23018,6 +23031,7 @@ function selfplay.OnGameEnd()
 	run.old_npc_pts, run.old_al_pts, run.old_plate_pts, run.bad_airlock_npcs, run.cur_airlock_seen = {}, {}, {}, {}, {npcs = {}, als = {}}
 	run.nav_cache, run.nav_cache_n, run.path_ok_cache, run.ent_cache, run.walk_detour = nil, 0, nil, nil, nil
 	run.had_boss_obj, run.had_survive_obj, run.boss_killed, run.backstage_event = false, false, false, false
+	run.boss_room = false
 	run.gate_hold_since = nil
 	run.gate_leave, run.leave_team_since, run.leave_clear_since = nil, nil, nil
 	run.gate_open_at = nil

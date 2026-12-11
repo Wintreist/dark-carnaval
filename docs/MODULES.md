@@ -99,6 +99,8 @@ updater.update_all(manifest_url, current_version, done, validate)
 `update_all` скачивает манифест, сравнивает `version`, обновляет `files`
 и целые `directories`, делает `.backup`, пишет `.tmp`, атомарно заменяет и
 после успеха перезагружает скрипты через `Engine.ReloadScriptSystem()`.
+При ошибке выполняется откат: `.backup` возвращаются на место, новые файлы
+удаляются. После успешного обновления всех файлов `.backup` удаляются.
 
 ### Манифест
 

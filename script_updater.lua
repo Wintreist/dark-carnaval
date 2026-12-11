@@ -37,6 +37,7 @@ local ok_json, JSON = pcall(require, "assets.JSON")
 if not ok_json then JSON = nil end
 
 local M = {}
+M.history = {}
 local NET_TIMEOUT = 12
 local seq = 0
 
@@ -98,7 +99,13 @@ function M.save_atomic(target, body)
 	local p = M.resolve_path(target)
 	if not p then return false, "path" end
 	local old = M.read_all(p)
-	if old then pcall(M.save, p .. ".backup", old) end
+	local rec = { target = p }
+	if old then
+		local bak = p .. ".backup"
+		if not M.save(bak, old) then return false, "backup" end
+		rec.backup = bak
+	end
+	M.history[#M.history + 1] = rec
 	local tmp = p .. ".tmp"
 	if not M.save(tmp, body) then return false, "write" end
 	pcall(os.remove, p)
@@ -111,6 +118,45 @@ function M.save_atomic(target, body)
 		pcall(os.remove, tmp)
 	end
 	return true
+end
+
+---Remove .backup files recorded by save_atomic (call only after a full success).
+function M.cleanup_backups()
+	local n = 0
+	for _, r in ipairs(M.history) do
+		if r.backup then
+			pcall(os.remove, r.backup)
+			n = n + 1
+		end
+	end
+	M.history = {}
+	return n
+end
+
+---Restore every file written by save_atomic: old files from .backup, new files removed.
+---Called automatically when an update fails. Returns the number of restored/removed files.
+function M.rollback()
+	local n = 0
+	for i = #M.history, 1, -1 do
+		local r = M.history[i]
+		local target = r.target
+		pcall(os.remove, target .. ".tmp")
+		if r.backup then
+			pcall(os.remove, target)
+			local okr, moved = pcall(os.rename, r.backup, target)
+			if not okr or not moved then
+				local old = M.read_all(r.backup)
+				if old and M.save(target, old) then
+					pcall(os.remove, r.backup)
+				end
+			end
+		else
+			pcall(os.remove, target)
+		end
+		n = n + 1
+	end
+	M.history = {}
+	return n
 end
 
 function M.fetch_text(url, prefix, cb)
@@ -139,7 +185,10 @@ end
 function M.check_for_updates(script_name, current_version, remote_url_file_version, remote_url_new_script, done, validate)
 	done = done or function() end
 	local function fail(reason, code)
-		pcall(done, false, tostring(reason or "error") .. (code and (":" .. tostring(code)) or ""))
+		local msg = tostring(reason or "error") .. (code and (":" .. tostring(code)) or "")
+		local n = M.rollback()
+		log("failed: %s (rolled back %d files)", msg, n)
+		pcall(done, false, msg)
 	end
 	M.fetch_text(remote_url_file_version, "su_ver", function(vbody, vcode)
 		if not vbody then return fail("version_net", vcode) end
@@ -157,6 +206,7 @@ function M.check_for_updates(script_name, current_version, remote_url_file_versi
 			end
 			local ok, why = M.save_atomic(script_name, body)
 			if not ok then return fail(why or "write", code) end
+			M.cleanup_backups()
 			pcall(done, true, "updated", remote)
 		end)
 	end)
@@ -232,7 +282,8 @@ function M.update_all(manifest_url, current_version, done, validate, name)
 	done = done or function() end
 	local function fail(reason, code)
 		local msg = tostring(reason or "error") .. (code and (":" .. tostring(code)) or "")
-		log("failed: %s", msg)
+		local n = M.rollback()
+		log("failed: %s (rolled back %d files)", msg, n)
 		pcall(done, false, msg)
 	end
 	if not JSON then return fail("no_json") end
@@ -262,6 +313,7 @@ function M.update_all(manifest_url, current_version, done, validate, name)
 				i = i + 1
 				if i > #plan then
 					log("%s: updated to %s, reloading", label, version)
+					M.cleanup_backups()
 					M.reload_at = os.time() + 1
 					pcall(done, true, "updated", version)
 					return

@@ -23564,9 +23564,11 @@ local function json_decode(str)
 	return nil
 end
 
+-- Always derived from the CURRENT Steam session (GC.GetSteamID), never stored
+-- as a fixed id in the file. Recompute every time so a different account in the
+-- same client can never receive another account's event/ticket data.
 local function account_id()
-	if gc.account then return gc.account end
-	if not (GC and GC.GetSteamID) then return nil end
+	if not (GC and GC.GetSteamID) then return gc.account end
 	local ok, raw = pcall(GC.GetSteamID)
 	local steam = ok and math.tointeger(tonumber(raw or "")) or nil
 	if steam and steam > 76561197960265728 then

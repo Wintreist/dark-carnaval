@@ -279,7 +279,7 @@ local function build_plan(doc, tree_files)
 end
 
 ---Manifest update: main script + explicit files + whole directories.
-function M.update_all(manifest_url, current_version, done, validate, name)
+function M.update_all(manifest_url, current_version, done, validate, name, on_phase)
 	done = done or function() end
 	validate = validate or default_validate
 	local function fail(reason, code)
@@ -304,6 +304,7 @@ function M.update_all(manifest_url, current_version, done, validate, name)
 		end
 
 		log("%s: %s -> %s", label, tostring(current_version), version)
+		if on_phase then pcall(on_phase, "found", version) end
 		local base = tostring(doc.base or "")
 		local function start(tree_files)
 			local plan, why = build_plan(doc, tree_files)
@@ -356,6 +357,7 @@ local DEFAULT_TEXT = {
 		group = "Updates", auto = "Auto-Update", auto_tip = "Check for updates automatically",
 		check = "Check", status = "Status",
 		no_manifest = "manifest_url is not set", checking = "checking...",
+		found = "new version %s, updating...",
 		latest = "latest version %s", updated = "updated to %s, reloading...",
 		failed = "error: %s",
 	},
@@ -363,6 +365,7 @@ local DEFAULT_TEXT = {
 		group = "Обновления", auto = "Автообновление", auto_tip = "Проверять обновления автоматически",
 		check = "Проверить", status = "Статус",
 		no_manifest = "manifest_url не задан", checking = "проверяю...",
+		found = "найдена новая версия %s, обновляюсь...",
 		latest = "последняя версия %s", updated = "обновлено до %s, перезагружаю...",
 		failed = "ошибка: %s",
 	},
@@ -449,7 +452,11 @@ function M.attach(opts)
 				set_status(string.format(T.failed or "error: %s", tostring(reason)))
 			end
 			if opts.on_status then pcall(opts.on_status, ok, reason, version) end
-		end, opts.validate, opts.name)
+		end, opts.validate, opts.name, function(phase, version)
+			if phase == "found" then
+				set_status(string.format(T.found or "new version %s, updating...", tostring(version)))
+			end
+		end)
 	end
 
 	function widget:tick()

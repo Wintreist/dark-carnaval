@@ -23503,6 +23503,7 @@ do
 end
 
 local gc = {
+	account = nil, -- cached on first successful GC.GetSteamID lookup
 	known = false,
 	level = 0, cogs = 0,
 	unlocked = {},
@@ -23524,6 +23525,7 @@ local tickets = {
 	fetched_at = 0,
 	first_frame = true,
 	need_ow = false,
+	diag_done = false,
 }
 
 local pick = {tried = {}, current = nil, since = 0, done = false, ready_sent = false, ready_at = 0}
@@ -23586,9 +23588,32 @@ local function send_gc_plain(name, body, msg_type)
 	return ok_s == true
 end
 
+-- Account id is always derived from the current Steam session (never a hardcoded value).
+-- The GC needs it in CMsgDOTAGetEventPoints: without it the reply is empty
+-- (level 0, no active_season_id), so the overworld/ticket request never starts.
+local function account_id()
+	-- Cached after the first successful lookup: the Steam account cannot change
+	-- without restarting the game/cheat, so there is nothing to refresh.
+	if gc.account then return gc.account end
+	if not (GC and GC.GetSteamID) then return nil end
+	local ok, raw = pcall(GC.GetSteamID)
+	local steam = ok and math.tointeger(tonumber(raw or "")) or nil
+	if steam and steam > 76561197960265728 then
+		gc.account = steam - 76561197960265728
+	end
+	return gc.account
+end
+
+local function points_request()
+	local req = {event_id = EVENT_ID}
+	local account = account_id()
+	if account then req.account_id = account end
+	return req
+end
+
 local function ask_event_points()
 	gc.asked_at = now()
-	send_gc("CMsgDOTAGetEventPoints", {event_id = EVENT_ID}, MSG.points, MSG.points_reply)
+	send_gc("CMsgDOTAGetEventPoints", points_request(), MSG.points, MSG.points_reply)
 end
 
 -- Refresh the selected act and its ticket inventory (only when the gear switch is on).
@@ -23601,14 +23626,21 @@ local function ask_tickets(force)
 	local t = os.time()
 	if force and t - tickets.season_asked_at >= 1 then
 		tickets.season_asked_at = t
-		send_gc_plain("CMsgDOTAGetEventPoints", {event_id = EVENT_ID}, MSG.points)
+		local req = points_request()
+		dev_log(string.format("[Tickets] request points (event=%s account=%s)",
+			tostring(req.event_id), tostring(req.account_id)))
+		send_gc_plain("CMsgDOTAGetEventPoints", req, MSG.points)
 	end
 	local season = gc.season
 	local ow = season and SEASON_OVERWORLD[season]
-	if not ow then return end
+	if not ow then
+		dev_log("[Tickets] no overworld for season=" .. tostring(season))
+		return
+	end
 	if (force or tickets.ow ~= ow) and t - tickets.ow_asked_at >= 1 then
 		tickets.ow_asked_at = t
 		tickets.requested_ow = ow
+		dev_log("[Tickets] request overworld=" .. tostring(ow))
 		send_gc_plain("CMsgClientToGCOverworldGetUserData", {overworld_id = ow}, MSG.ow_get)
 	end
 end
@@ -23942,6 +23974,8 @@ local function read_points(response)
 	gc.cogs = granted - spent
 	gc.known = true
 	dev_log(string.format("[DCAutoplay] " .. S.status_points, math.floor(gc.level), math.floor(gc.cogs)))
+	dev_log(string.format("[Tickets] points reply: event=%s season=%s actions=%d",
+		tostring(response.event_id), tostring(response.active_season_id), #(response.completed_actions or {})))
 	-- Chain the overworld (ticket inventory) request for the act we just learned.
 	-- Do it from OnFrame, never from inside OnGCMessage: sending a GC message
 	-- re-entrantly from its own callback can crash the network layer.
@@ -23979,6 +24013,14 @@ function autoplay.OnGCMessage(msg)
 		if r then dev_log("[DCAutoplay] save upgrades: " .. tostring(r.result)) end
 	elseif t == MSG.ow_get_reply then
 		local r = decode("CMsgClientToGCOverworldGetUserDataResponse", msg)
+		dev_log(string.format("[Tickets] ow reply: decoded=%s user_data=%s inventory=%s",
+			tostring(r ~= nil), tostring(r and r.user_data ~= nil),
+			tostring(r and r.user_data and r.user_data.token_inventory ~= nil)))
+		if r and not tickets.diag_done then
+			tickets.diag_done = true
+			local js = json_encode(r) or ""
+			dev_log("[Tickets] ow json: " .. js:sub(1, 600))
+		end
 		local list = r and r.user_data and r.user_data.token_inventory
 			and r.user_data.token_inventory.token_counts
 		if list then

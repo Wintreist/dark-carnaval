@@ -22595,6 +22595,7 @@ do
 end
 
 local gc = {
+	account = nil, -- cached on first successful GC.GetSteamID lookup
 	known = false,
 	level = 0, cogs = 0,
 	unlocked = {},
@@ -22677,9 +22678,32 @@ local function send_gc_plain(name, body, msg_type)
 	return ok_s == true
 end
 
+-- Account id is derived from the current Steam session (never a hardcoded value).
+-- The GC needs it in CMsgDOTAGetEventPoints: without it the reply is empty
+-- (level 0, no active_season_id), so the overworld/ticket request never starts.
+-- It is cached after the first successful lookup: the account cannot change
+-- without restarting the game/cheat.
+local function account_id()
+	if gc.account then return gc.account end
+	if not (GC and GC.GetSteamID) then return nil end
+	local ok, raw = pcall(GC.GetSteamID)
+	local steam = ok and math.tointeger(tonumber(raw or "")) or nil
+	if steam and steam > 76561197960265728 then
+		gc.account = steam - 76561197960265728
+	end
+	return gc.account
+end
+
+local function points_request()
+	local req = {event_id = EVENT_ID}
+	local account = account_id()
+	if account then req.account_id = account end
+	return req
+end
+
 local function ask_event_points()
 	gc.asked_at = now()
-	send_gc("CMsgDOTAGetEventPoints", {event_id = EVENT_ID}, MSG.points, MSG.points_reply)
+	send_gc("CMsgDOTAGetEventPoints", points_request(), MSG.points, MSG.points_reply)
 end
 
 -- Refresh the selected act and its ticket inventory (only when the gear switch is on).
@@ -22692,7 +22716,7 @@ local function ask_tickets(force)
 	local t = os.time()
 	if force and t - tickets.season_asked_at >= 1 then
 		tickets.season_asked_at = t
-		send_gc_plain("CMsgDOTAGetEventPoints", {event_id = EVENT_ID}, MSG.points)
+		send_gc_plain("CMsgDOTAGetEventPoints", points_request(), MSG.points)
 	end
 	local season = gc.season
 	local ow = season and SEASON_OVERWORLD[season]

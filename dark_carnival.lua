@@ -23503,7 +23503,6 @@ do
 end
 
 local gc = {
-	account = nil,
 	known = false,
 	level = 0, cogs = 0,
 	unlocked = {},
@@ -23564,19 +23563,6 @@ local function json_decode(str)
 	return nil
 end
 
--- Always derived from the CURRENT Steam session (GC.GetSteamID), never stored
--- as a fixed id in the file. Recompute every time so a different account in the
--- same client can never receive another account's event/ticket data.
-local function account_id()
-	if not (GC and GC.GetSteamID) then return gc.account end
-	local ok, raw = pcall(GC.GetSteamID)
-	local steam = ok and math.tointeger(tonumber(raw or "")) or nil
-	if steam and steam > 76561197960265728 then
-		gc.account = steam - 76561197960265728
-	end
-	return gc.account
-end
-
 local function send_gc(name, body, msg_type, reply)
 	if not (protobuf and protobuf.encodeFromJSON and GC and GC.SendMessage) then return false end
 	local payload = json_encode(body)
@@ -23601,10 +23587,8 @@ local function send_gc_plain(name, body, msg_type)
 end
 
 local function ask_event_points()
-	local account = account_id()
-	if not account then return end
 	gc.asked_at = now()
-	send_gc("CMsgDOTAGetEventPoints", {event_id = EVENT_ID, account_id = account}, MSG.points, MSG.points_reply)
+	send_gc("CMsgDOTAGetEventPoints", {event_id = EVENT_ID}, MSG.points, MSG.points_reply)
 end
 
 -- Refresh the selected act and its ticket inventory (only when the gear switch is on).
@@ -23617,7 +23601,7 @@ local function ask_tickets(force)
 	local t = os.time()
 	if force and t - tickets.season_asked_at >= 1 then
 		tickets.season_asked_at = t
-		send_gc_plain("CMsgDOTAGetEventPoints", {event_id = EVENT_ID, account_id = account_id()}, MSG.points)
+		send_gc_plain("CMsgDOTAGetEventPoints", {event_id = EVENT_ID}, MSG.points)
 	end
 	local season = gc.season
 	local ow = season and SEASON_OVERWORLD[season]

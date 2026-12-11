@@ -1,5 +1,5 @@
 diff --git a/dark_carnival.lua b/dark_carnival.lua
-index 368ab82..b19b210 100644
+index 368ab82..ad3a7fe 100644
 --- a/dark_carnival.lua
 +++ b/dark_carnival.lua
 @@ -275,8 +275,9 @@ end
@@ -2319,7 +2319,15 @@ index 368ab82..b19b210 100644
  --#endregion
  
  local GS = (Enum and Enum.GameState) or {}
-@@ -22033,6 +23511,20 @@ local gc = {
+@@ -22025,7 +23503,6 @@ do
+ end
+ 
+ local gc = {
+-	account = nil,
+ 	known = false,
+ 	level = 0, cogs = 0,
+ 	unlocked = {},
+@@ -22033,6 +23510,20 @@ local gc = {
  	pending_since = 0,
  	saved = false,
  	asked_at = -100,
@@ -2340,7 +2348,7 @@ index 368ab82..b19b210 100644
  }
  
  local pick = {tried = {}, current = nil, since = 0, done = false, ready_sent = false, ready_at = 0}
-@@ -22040,6 +23532,16 @@ local post = {in_match_since = nil, saw_in_progress = false, end_seen_at = nil,
+@@ -22040,6 +23531,16 @@ local post = {in_match_since = nil, saw_in_progress = false, end_seen_at = nil,
  
  local function now() return os.clock() end
  
@@ -2357,21 +2365,25 @@ index 368ab82..b19b210 100644
  local function json_encode(tbl)
  	if not JSON_MOD then return nil end
  	if type(JSON_MOD.encode) == "function" then
-@@ -22062,9 +23564,11 @@ local function json_decode(str)
+@@ -22062,17 +23563,6 @@ local function json_decode(str)
  	return nil
  end
  
-+-- Always derived from the CURRENT Steam session (GC.GetSteamID), never stored
-+-- as a fixed id in the file. Recompute every time so a different account in the
-+-- same client can never receive another account's event/ticket data.
- local function account_id()
+-local function account_id()
 -	if gc.account then return gc.account end
 -	if not (GC and GC.GetSteamID) then return nil end
-+	if not (GC and GC.GetSteamID) then return gc.account end
- 	local ok, raw = pcall(GC.GetSteamID)
- 	local steam = ok and math.tointeger(tonumber(raw or "")) or nil
- 	if steam and steam > 76561197960265728 then
-@@ -22085,6 +23589,17 @@ local function send_gc(name, body, msg_type, reply)
+-	local ok, raw = pcall(GC.GetSteamID)
+-	local steam = ok and math.tointeger(tonumber(raw or "")) or nil
+-	if steam and steam > 76561197960265728 then
+-		gc.account = steam - 76561197960265728
+-	end
+-	return gc.account
+-end
+-
+ local function send_gc(name, body, msg_type, reply)
+ 	if not (protobuf and protobuf.encodeFromJSON and GC and GC.SendMessage) then return false end
+ 	local payload = json_encode(body)
+@@ -22085,13 +23575,49 @@ local function send_gc(name, body, msg_type, reply)
  	return true
  end
  
@@ -2387,10 +2399,11 @@ index 368ab82..b19b210 100644
 +end
 +
  local function ask_event_points()
- 	local account = account_id()
- 	if not account then return end
-@@ -22092,6 +23607,33 @@ local function ask_event_points()
- 	send_gc("CMsgDOTAGetEventPoints", {event_id = EVENT_ID, account_id = account}, MSG.points, MSG.points_reply)
+-	local account = account_id()
+-	if not account then return end
+ 	gc.asked_at = now()
+-	send_gc("CMsgDOTAGetEventPoints", {event_id = EVENT_ID, account_id = account}, MSG.points, MSG.points_reply)
++	send_gc("CMsgDOTAGetEventPoints", {event_id = EVENT_ID}, MSG.points, MSG.points_reply)
  end
  
 +-- Refresh the selected act and its ticket inventory (only when the gear switch is on).
@@ -2403,7 +2416,7 @@ index 368ab82..b19b210 100644
 +	local t = os.time()
 +	if force and t - tickets.season_asked_at >= 1 then
 +		tickets.season_asked_at = t
-+		send_gc_plain("CMsgDOTAGetEventPoints", {event_id = EVENT_ID, account_id = account_id()}, MSG.points)
++		send_gc_plain("CMsgDOTAGetEventPoints", {event_id = EVENT_ID}, MSG.points)
 +	end
 +	local season = gc.season
 +	local ow = season and SEASON_OVERWORLD[season]
@@ -2423,7 +2436,7 @@ index 368ab82..b19b210 100644
  local function is_unlocked(name)
  	local hero = HEROES[name]
  	if not hero then return false end
-@@ -22109,17 +23651,88 @@ local function hero_order()
+@@ -22109,17 +23635,88 @@ local function hero_order()
  			for _, name in ipairs(enabled) do
  				if HEROES[name] then out[#out + 1] = name end
  			end
@@ -2516,7 +2529,7 @@ index 368ab82..b19b210 100644
  local function level_cost(level)
  	return LEVEL_BASE + LEVEL_STEP * level
  end
-@@ -22323,6 +23936,16 @@ end
+@@ -22323,6 +23920,16 @@ end
  
  local function read_points(response)
  	if response.event_id ~= EVENT_ID then return end
@@ -2533,7 +2546,7 @@ index 368ab82..b19b210 100644
  	local granted, spent = 0, 0
  	gc.level, gc.unlocked = 0, {}
  	for _, action in ipairs(response.completed_actions or {}) do
-@@ -22334,18 +23957,23 @@ local function read_points(response)
+@@ -22334,18 +23941,23 @@ local function read_points(response)
  	end
  	gc.cogs = granted - spent
  	gc.known = true
@@ -2559,7 +2572,7 @@ index 368ab82..b19b210 100644
  	local t = msg.msg_type
  	if t == MSG.points_reply then
  		local r = decode("CMsgDOTAGetEventPointsResponse", msg)
-@@ -22356,15 +23984,31 @@ function autoplay.OnGCMessage(msg)
+@@ -22356,15 +23968,31 @@ function autoplay.OnGCMessage(msg)
  	elseif t == MSG.buy_level_reply then
  		local r = decode("CMsgClientToGCDarkCarnivalPurchaseBlessingLevelResponse", msg)
  		gc.pending, gc.known = nil, false
@@ -2594,7 +2607,7 @@ index 368ab82..b19b210 100644
  	end
  	return true
  end
-@@ -22396,18 +24040,24 @@ local function try_pick()
+@@ -22396,18 +24024,24 @@ local function try_pick()
  		end
  	end
  	pick.current = nil
@@ -2623,7 +2636,7 @@ index 368ab82..b19b210 100644
  				pcall(Engine.ExecuteCommand, "dota_select_hero npc_dota_hero_" .. name)
  				return
  			end
-@@ -22516,6 +24166,18 @@ local manual = false
+@@ -22516,6 +24150,18 @@ local manual = false
  
  function autoplay.OnFrame()
  	local t = now()
@@ -2642,7 +2655,7 @@ index 368ab82..b19b210 100644
  	if not manual and t < (post.frame_next or 0) then return end
  	if STATS and STATS.load_hero and t >= (gc.stats_next or 0) then
  		gc.stats_next = t + 5.0
-@@ -22579,7 +24241,7 @@ function autoplay.OnFrame()
+@@ -22579,7 +24225,7 @@ function autoplay.OnFrame()
  				if t - post.end_seen_at >= delay and t >= (post.next_dc or 0) and post.tries < 3 then
  					post.next_dc = t + 4.5
  					post.tries = post.tries + 1
@@ -2651,7 +2664,7 @@ index 368ab82..b19b210 100644
  						tostring(state), end_t, by_state and "POST_GAME" or "end_time", math.floor(post.tries)))
  					pcall(Engine.ExecuteCommand, "disconnect")
  				end
-@@ -22600,6 +24262,10 @@ function autoplay.OnFrame()
+@@ -22600,6 +24246,10 @@ function autoplay.OnFrame()
  		gc.known, gc.saved, gc.pending = false, false, nil
  		pick.tried, pick.current, pick.done, pick.ready_sent, pick.ready_at, pick.ready_tries = {}, nil, false, false, 0, 0
  		pick.last_state = state
@@ -2662,7 +2675,7 @@ index 368ab82..b19b210 100644
  	elseif selecting and pick.last_state ~= state then
  		-- Transition HERO_SELECTION -> STRATEGY: allow immediate Ready Up click again on the Strategy screen!
  		pick.last_state = state
-@@ -22611,7 +24277,17 @@ function autoplay.OnFrame()
+@@ -22611,7 +24261,17 @@ function autoplay.OnFrame()
  	if ui.apply:Get() or ui.buy_points:Get() or ui.unlock:Get() then
  		upgrade_step()
  	end
@@ -2681,7 +2694,7 @@ index 368ab82..b19b210 100644
  		try_pick()
  	end
  	if ui.ready:Get() and selected_hero_id() > 0 then
-@@ -22621,7 +24297,7 @@ function autoplay.OnFrame()
+@@ -22621,7 +24281,7 @@ function autoplay.OnFrame()
  				pick.ready_sent = true
  				pick.ready_at = t
  				pick.ready_tries = 1
@@ -2690,7 +2703,7 @@ index 368ab82..b19b210 100644
  				send_ready()
  			elseif (pick.ready_tries or 0) < 8 and t - (pick.ready_at or 0) >= 3.0 then
  				pick.ready_at = t
-@@ -22637,6 +24313,8 @@ function autoplay.OnGameEnd()
+@@ -22637,6 +24297,8 @@ function autoplay.OnGameEnd()
  	post.match_id = nil
  	post.frame_next = nil
  	was_selecting = false
@@ -2699,7 +2712,7 @@ index 368ab82..b19b210 100644
  end
  
  ui.apply_now:SetCallback(function()
-@@ -22755,6 +24433,11 @@ local function in_mode()
+@@ -22755,6 +24417,11 @@ local function in_mode()
  	return Engine.GetLevelNameShort() == "camp"
  end
  
@@ -2711,7 +2724,7 @@ index 368ab82..b19b210 100644
  -- Heroes near the cursor first (the FFA arena), then whatever is closest to the cursor.
  local function pick_focus(units, cx, cy, hx, hy)
  	local best, pick = math.huge, nil
-@@ -22812,6 +24495,7 @@ local function keep_attacking(ctx, now, cursor)
+@@ -22812,6 +24479,7 @@ local function keep_attacking(ctx, now, cursor)
  end
  
  function combo.OnUpdate()
@@ -2719,7 +2732,7 @@ index 368ab82..b19b210 100644
  	local down = ui.key:IsDown()
  	local tc = os.clock()
  	if not down then
-@@ -22920,16 +24604,23 @@ local sniper = {}
+@@ -22920,16 +24588,23 @@ local sniper = {}
  
  local PAGES = __require("assets.dc_menu")
  local shared = __require("assets.dc_shared")
@@ -2743,7 +2756,7 @@ index 368ab82..b19b210 100644
  	},
  }
  
-@@ -22945,11 +24636,27 @@ local ui = {}
+@@ -22945,11 +24620,27 @@ local ui = {}
  ui.enable = menu:Find("Assassinate Captains") or menu:Switch("Assassinate Captains", true, "\u{f05b}")
  ui.enable:ForceLocalization(S.enable)
  ui.enable:ToolTip(S.enable_tip)
@@ -2771,7 +2784,7 @@ index 368ab82..b19b210 100644
  
  -- captains count as heroes for the game; bosses do too, so they're left out by name
  ---@return boolean captain
-@@ -22969,8 +24676,86 @@ local function worth(npc)
+@@ -22969,8 +24660,86 @@ local function worth(npc)
  	return true, scale
  end
  
@@ -2860,7 +2873,7 @@ index 368ab82..b19b210 100644
  end
  
  function sniper.OnUpdate()
-@@ -22980,13 +24765,14 @@ function sniper.OnUpdate()
+@@ -22980,13 +24749,14 @@ function sniper.OnUpdate()
  	next_check = t + 0.1
  	local hero = Heroes.GetLocal()
  	if not hero or NPC.GetUnitName(hero) ~= "npc_dota_hero_sniper" or not Entity.IsAlive(hero) then return end
@@ -2876,7 +2889,7 @@ index 368ab82..b19b210 100644
  	local best, best_hp
  	for _, npc in ipairs(NPCs.InRadius(Entity.GetAbsOrigin(hero), range, Entity.GetTeamNum(hero), Enum.TeamType.TEAM_ENEMY, true, true) or {}) do
  		if not NPC.IsHero(npc) and Entity.IsAlive(npc) and not Entity.IsDormant(npc) and not NPC.IsWaitingToSpawn(npc) then
-@@ -23013,6 +24799,7 @@ local protobuf = __require("protobuf")
+@@ -23013,6 +24783,7 @@ local protobuf = __require("protobuf")
  local JSON = __require("assets.JSON")
  local PAGES = __require("assets.dc_menu")
  local STATS = __require("assets.dc_stats")
@@ -2884,7 +2897,7 @@ index 368ab82..b19b210 100644
  
  --#region Text
  local TEXT = {
-@@ -23047,6 +24834,7 @@ local TEXT = {
+@@ -23047,6 +24818,7 @@ local TEXT = {
  			ditto = "Duplicate on the item with main-spell augments", doozy = "Augment Amplifier on your best item",
  			egg_keeper = "Take the egg, turn it in after the boss", rubick = "Buy the Tome of Aghanim",
  			souvenir = "Best souvenir: %s (%s tier)",
@@ -2892,7 +2905,7 @@ index 368ab82..b19b210 100644
  		},
  	},
  	ru = {
-@@ -23080,6 +24868,7 @@ local TEXT = {
+@@ -23080,6 +24852,7 @@ local TEXT = {
  			ditto = "Копировать на предмете с примочками главного навыка", doozy = "Усилитель на лучший предмет",
  			egg_keeper = "Взять яйцо и сдать после босса", rubick = "Купить Tome of Aghanim",
  			souvenir = "Лучший сувенир: %s (ранг %s)",
@@ -2900,7 +2913,7 @@ index 368ab82..b19b210 100644
  		},
  	},
  }
-@@ -24591,8 +26380,9 @@ local function on_custom_event(name, data)
+@@ -24591,8 +26364,9 @@ local function on_custom_event(name, data)
  end
  
  function build.OnPostReceivedNetMessage(msg)
@@ -2912,7 +2925,7 @@ index 368ab82..b19b210 100644
  	local name = js:match('"event_name":%s*"([^"]*)"')
  	if name == "on_affix_socket_changed" then
  		if B then
-@@ -24673,12 +26463,32 @@ local function strip_dc(name)
+@@ -24673,12 +26447,32 @@ local function strip_dc(name)
  	return (name:gsub("_dc$", ""))
  end
  
@@ -2945,7 +2958,7 @@ index 368ab82..b19b210 100644
  	if short:sub(1, #key + 1) ~= key .. "_" then return nil end
  	for i, stem in ipairs(plan().abilities) do
  		if short:find(stem, 1, true) then return i == 1 and 1.6 or 1.2, i == 1 end
-@@ -24698,6 +26508,9 @@ end
+@@ -24698,6 +26492,9 @@ end
  
  --#region Panels
  local cached = {}
@@ -2955,7 +2968,7 @@ index 368ab82..b19b210 100644
  local function find(id, prefer_custom)
  	local panel = cached[id]
  	local t_now = os.clock()
-@@ -24736,6 +26549,7 @@ local function find(id, prefer_custom)
+@@ -24736,6 +26533,7 @@ local function find(id, prefer_custom)
  	return cached[id]
  end
  
@@ -2963,7 +2976,7 @@ index 368ab82..b19b210 100644
  local function each_child(panel, fn, depth)
  	if not panel then return end
  	depth = depth or 0
-@@ -24749,6 +26563,7 @@ local function each_child(panel, fn, depth)
+@@ -24749,6 +26547,7 @@ local function each_child(panel, fn, depth)
  		if ok_c and child then
  			local ok_cv, cvalid = pcall(B._pvalid, child)
  			if ok_cv and cvalid then
@@ -2971,7 +2984,7 @@ index 368ab82..b19b210 100644
  				local ok_f, res = pcall(fn, child)
  				if ok_f and res ~= false then each_child(child, fn, depth + 1) end
  			end
-@@ -25450,24 +27265,36 @@ local function read_craftable_specials(specials, counts)
+@@ -25450,24 +27249,36 @@ local function read_craftable_specials(specials, counts)
  		end
  	end
  
@@ -3024,7 +3037,7 @@ index 368ab82..b19b210 100644
  		each_child(shop_root, function(p)
  			if craft_lbl or not p:IsVisible() then return false end
  			local pid = p:GetID() or ""
-@@ -25493,6 +27320,7 @@ local function read_craftable_specials(specials, counts)
+@@ -25493,6 +27304,7 @@ local function read_craftable_specials(specials, counts)
  			craft_box = craft_lbl:GetParent()
  		end
  	end
@@ -3032,7 +3045,7 @@ index 368ab82..b19b210 100644
  
  	if craft_box then
  		-- Scale max button dimensions with shop_root width so 1440p and 4K displays are never clipped!
-@@ -26365,6 +28193,19 @@ function B.build_mult(name, v, counts, free_slots, surv_owned, prof, fallback_co
+@@ -26365,6 +28177,19 @@ function B.build_mult(name, v, counts, free_slots, surv_owned, prof, fallback_co
  	if prof and not prof.attacker and (name == "item_mask_of_madness" or name == "item_morbid_mask") then
  		return 0, "banned_caster", false end
  	if B.same_count(counts, name) > 0 then return 0.25, "copy", false end
@@ -3052,7 +3065,7 @@ index 368ab82..b19b210 100644
  	local d = ITEM_DATA[name]
  	local c = B.item_cost(name, fallback_cost)
  	local raw_comp = B.is_raw_component(name)
-@@ -26763,6 +28604,17 @@ local function item_worth(item, prof, copies, fallback_cost)
+@@ -26763,6 +28588,17 @@ local function item_worth(item, prof, copies, fallback_cost)
  	-- a second copy keeps its stats, but unique passives and actives don't stack
  	if copies and copies > 0 then effect = effect * 0.15 end
  	local total = B.clamp(stats + effect, c * 0.50, c * 1.15)
@@ -3070,7 +3083,7 @@ index 368ab82..b19b210 100644
  	return total, stats, effect
  end
  
-@@ -26941,6 +28793,9 @@ local function augment_worth(aug, host, prof, v, state)
+@@ -26941,6 +28777,9 @@ local function augment_worth(aug, host, prof, v, state)
  	end
  
  	local factor, main = ability_factor(id)
@@ -3080,7 +3093,7 @@ index 368ab82..b19b210 100644
  	local kinds = 0
  	for _, line in ipairs(aug.lines) do
  		local lf = line_factor(line)
-@@ -26957,7 +28812,7 @@ local function augment_worth(aug, host, prof, v, state)
+@@ -26957,7 +28796,7 @@ local function augment_worth(aug, host, prof, v, state)
  	kinds = #aug.lines > 0 and kinds / #aug.lines or 1
  
  	local f = factor or (id:find("relic_", 1, true) and 1.05 or 0.78)
@@ -3089,7 +3102,7 @@ index 368ab82..b19b210 100644
  		or (factor ~= nil and factor >= 1.2 and kinds >= 1.25) or (rarity >= 4 and f >= 1.0 and kinds >= 1.05)
  	if is_great then
  		aug.fit = "great"
-@@ -26969,11 +28824,11 @@ local function augment_worth(aug, host, prof, v, state)
+@@ -26969,11 +28808,11 @@ local function augment_worth(aug, host, prof, v, state)
  
  	if has_stat and is_scroll then
  		local heur = B.clamp((factor or 0.95) * kinds, 0.72, 1.38)
@@ -3103,7 +3116,7 @@ index 368ab82..b19b210 100644
  	end
  	-- Item-attached augment: apply both ability/line fit AND dc-build-brain stat_mult!
  	local fit_val = base * f * kinds
-@@ -27665,6 +29520,7 @@ local function recover_dialog()
+@@ -27665,6 +29504,7 @@ local function recover_dialog()
  		if not shop_vis and t_now - (dialog.opened or 0) > 0.35 then
  			dialog = nil
  			shop.offers, shop.specials, shop.picked = {}, {scrolls = {}, offers = {}}, {}
@@ -3111,7 +3124,7 @@ index 368ab82..b19b210 100644
  		end
  		return
  	end
-@@ -29001,6 +30857,80 @@ local function best_souvenir(dialog_panel)
+@@ -29001,6 +30841,80 @@ local function best_souvenir(dialog_panel)
  	return best, best_points, best_panel
  end
  
@@ -3192,7 +3205,7 @@ index 368ab82..b19b210 100644
  local function option_panel(dialog_panel, key)
  	local titles = key and OPTION_TITLES[key]
  	if not titles then return nil end
-@@ -29046,6 +30976,12 @@ local function npc_target(panel)
+@@ -29046,6 +30960,12 @@ local function npc_target(panel)
  	local relic, points, souvenir_panel
  	-- souvenir pictures linger in the dialog panel; Crumpy's event calls him souvenir_dealer
  	if dnpc:find("door_prize", 1, true) or dnpc:find("crumpy", 1, true) or dnpc:find("souvenir_dealer", 1, true) then
@@ -3205,7 +3218,7 @@ index 368ab82..b19b210 100644
  		relic, points, souvenir_panel = best_souvenir(panel)
  	end
  	if relic and points and points > 0 then
-@@ -32098,17 +34034,44 @@ local function in_mode()
+@@ -32098,17 +34018,44 @@ local function in_mode()
  	return v
  end
  
@@ -3252,7 +3265,7 @@ index 368ab82..b19b210 100644
  end
  
  function build.OnUpdate()
-@@ -32165,6 +34128,7 @@ end
+@@ -32165,6 +34112,7 @@ end
  
  function build.OnGameEnd()
  	dialog, shop.offers, shop.picked, shop.save_target, shop.state, shop.view = nil, {}, nil, nil, nil, nil

@@ -14,6 +14,7 @@ local ok_js, JSON_MOD = pcall(__require, "assets.JSON")
 if not ok_js then JSON_MOD = JSON end
 local PAGES = __require("assets.menu")
 local STATS = __require("assets.stats")
+local ACH = __require("assets.ach")
 
 --#region Text
 local TEXT = {
@@ -211,7 +212,7 @@ local HEROES = {
 	-- Dawnbreaker (100 cogs, new in the 7.42b Act II Finale) has no GC id recorded yet:
 	-- try_pick only — the selection command fails on a locked one and the bot moves on.
 	bex = {id = 0},
-	dawnbreaker = {id = 0},
+	dawnbreaker = {id = 135, attacker = true},
 }
 
 local ORDER = {
@@ -529,6 +530,16 @@ local function hero_order()
 			end
 		end
 	end
+	if ACH.diff5_mode() and #out > 1 then
+		local need, done = {}, {}
+		for _, name in ipairs(out) do
+			if ACH.has_diff5(name) then done[#done + 1] = name else need[#need + 1] = name end
+		end
+		if #need > 0 then
+			for _, name in ipairs(done) do need[#need + 1] = name end
+			return need
+		end
+	end
 	return out
 end
 
@@ -709,7 +720,7 @@ local function plan_for(hero_name, points)
 						b_sum = b_sum + (node_score[nkey] or 0)
 						-- Tiny cost damping (0.12, was 0.35) so 3- and 6-cost imbalance nodes are no longer
 						-- priced out of the value-per-point race. Winrate-first value, sqrt popularity.
-						local vpp = b_sum / math.pow(b_cost, 0.12)
+						local vpp = b_sum / (b_cost ^ 0.12)
 						if vpp > best_val then
 							best_row, best_len, best_val, best_cost = rname, step, vpp, b_cost
 						end
@@ -761,8 +772,35 @@ local function plan_for(hero_name, points)
 	return ids, used
 end
 
-local function next_unlock()
+local function has_unlocked_diff5_target()
+	if not (ACH and ACH.diff5_mode and ACH.diff5_mode()) then return true end
 	for _, name in ipairs(hero_order()) do
+		if not ACH.has_diff5(name) and is_unlocked(name) then
+			return true
+		end
+	end
+	return false
+end
+
+local function next_unlock()
+	local ord = hero_order()
+	-- When Diff 5+ rotation is active, prioritize unlocking locked heroes that haven't beaten Diff 5+ yet!
+	if ACH and ACH.diff5_mode and ACH.diff5_mode() then
+		for _, name in ipairs(ord) do
+			local hero = HEROES[name]
+			if hero and hero.unlock and gc.unlocked[hero.unlock] ~= true and not ACH.has_diff5(name) then
+				return name
+			end
+		end
+		-- Also check remaining heroes in full roster if user's ticked list only had completed ones
+		for _, name in ipairs(ORDER) do
+			local hero = HEROES[name]
+			if hero and hero.unlock and gc.unlocked[hero.unlock] ~= true and not ACH.has_diff5(name) then
+				return name
+			end
+		end
+	end
+	for _, name in ipairs(ord) do
 		local hero = HEROES[name]
 		if hero and hero.unlock and gc.unlocked[hero.unlock] ~= true then return name end
 	end
@@ -778,9 +816,13 @@ local function upgrade_step()
 		if now() - gc.asked_at > 8 then ask_event_points() end
 		return
 	end
-	if ui.unlock:Get() and gc.cogs >= UNLOCK_COST then
+	local want_diff5_buy = ACH and ACH.diff5_mode and ACH.diff5_mode() and ACH.mode_diff5_autobuy and not has_unlocked_diff5_target()
+	if (ui.unlock:Get() or want_diff5_buy) and gc.cogs >= UNLOCK_COST then
 		local name = next_unlock()
-		if name then
+		if name and HEROES[name] and (HEROES[name].id or 0) > 0 then
+			if want_diff5_buy then
+				Log.Write("[DCAutoplay] Нет оставшихся открытых героев для 5+ — покупаем " .. name .. " за 100 шестерёнок!")
+			end
 			send_gc("CMsgClientToGCDarkCarnivalPurchaseHeroUnlock", {hero_id = HEROES[name].id}, MSG.unlock, MSG.unlock_reply)
 			return
 		end
@@ -853,6 +895,7 @@ function autoplay.OnGCMessage(msg)
 		local r = decode("CMsgDOTAGetEventPointsResponse", msg)
 		if r and r.event_id == EVENT_ID then
 			read_points(r)
+			if ACH and ACH.on_gc_event_points then ACH.on_gc_event_points(r) end
 			if gc.pending == MSG.points_reply then gc.pending = nil end
 		end
 	elseif t == MSG.buy_level_reply then
@@ -902,10 +945,30 @@ local function selected_hero_id()
 	return (ok and td and td.selected_hero_id) or 0
 end
 
+local function teammate_picked_ids()
+	local taken = {}
+	local lp = Players and Players.GetLocal and Players.GetLocal() or nil
+	local ok_all, plist = pcall(Players.GetAll)
+	if ok_all and type(plist) == "table" then
+		for _, p in ipairs(plist) do
+			if p ~= lp then
+				local ok_td, td = pcall(Player.GetTeamData, p)
+				local hid = ok_td and td and tonumber(td.selected_hero_id) or 0
+				if hid and hid > 0 then taken[hid] = true end
+			end
+		end
+	end
+	return taken
+end
+
 local function try_pick()
 	if pick.done then return end
 	if selected_hero_id() > 0 then
 		pick.done = true
+		return
+	end
+	-- Wait briefly if we just triggered an auto-unlock for a Diff 5+ hero so we pick the newly unlocked hero!
+	if gc.pending == MSG.unlock and (now() - (gc.pending_since or 0)) < 4.5 then
 		return
 	end
 	-- wait for the engine to register the previous selection instead of re-firing after 2s:
@@ -923,6 +986,16 @@ local function try_pick()
 	end
 	pick.current = nil
 	local order = pick_order()
+	-- Diff 5+ rotation: if the checked heroes are already cleared, append remaining unlocked un-cleared ones.
+	if ACH and ACH.diff5_mode and ACH.diff5_mode() then
+		local in_ord = {}
+		for _, n in ipairs(order) do in_ord[n] = true end
+		for _, n in ipairs(ORDER) do
+			if not in_ord[n] and not ACH.has_diff5(n) and is_unlocked(n) then
+				order[#order + 1] = n
+			end
+		end
+	end
 	local marked = {}
 	for _, name in ipairs(order) do
 		marked[#marked + 1] = is_unlocked(name) and name or (name .. "(lock)")
@@ -932,9 +1005,12 @@ local function try_pick()
 		pick.last_order = sig
 		dev_log("[DCAutoplay] Порядок пика: " .. (sig ~= "" and sig or "(пусто)"))
 	end
+	local taken = teammate_picked_ids()
 	for pass = 1, 2 do
 		for _, name in ipairs(order) do
-			if not pick.tried[name] and (pass == 2 or is_unlocked(name)) then
+			local hid = HEROES[name] and HEROES[name].id or 0
+			local by_ally = (hid > 0 and taken[hid] == true)
+			if not pick.tried[name] and not by_ally and (pass == 2 or is_unlocked(name)) then
 				pick.current, pick.since = name, now()
 				gc.saved = false
 				local summary, total = ticket_summary(name)
@@ -1181,7 +1257,7 @@ function autoplay.OnFrame()
 	was_selecting = selecting
 	if not selecting then return end
 
-	if ui.apply:Get() or ui.buy_points:Get() or ui.unlock:Get() then
+	if ui.apply:Get() or ui.buy_points:Get() or ui.unlock:Get() or (ACH and ACH.diff5_mode and ACH.diff5_mode() and ACH.mode_diff5_autobuy) then
 		upgrade_step()
 	end
 	-- When farming scarce tickets, wait briefly for the ticket inventory before
@@ -1231,6 +1307,5 @@ ui.apply_now:SetCallback(function()
 	manual = true
 	ask_event_points()
 end)
-
 return autoplay
 end

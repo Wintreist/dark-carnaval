@@ -7,19 +7,7 @@ return function(env)
 -- shared Act 2 fight logic: who to hit, where to aim, which item to press
 local fight = {}
 
-local _dbg_w
-local function log(...)
-	if not (Log and Log.Write) then return end
-	if _dbg_w == nil and Menu and Menu.Find then
-		_dbg_w = Menu.Find("Miscellaneous", "Other", "Dark Carnival", "Autoplay", "Compatibility", "Debug Log")
-			or Menu.Find("Miscellaneous", "Other", "Dark Carnival", "Бот", "Compatibility", "Debug Log")
-			or false
-	end
-	if not _dbg_w or not _dbg_w:Get() then return end
-	local parts = {"[DC-Fight]"}
-	for i = 1, select("#", ...) do parts[#parts + 1] = tostring((select(i, ...))) end
-	Log.Write(table.concat(parts, " "))
-end
+local function log(...) end
 
 --#region Items
 -- usable items and what each is for; anything missing is passive, a stat switch or a dodger escape
@@ -1032,8 +1020,16 @@ fight.assassinate_reserve = assassinate_reserve
 
 local function ready(hero, ability)
 	if not ability or Ability.GetLevel(ability) <= 0 or Ability.IsHidden(ability) then return false end
-	local last = sent[Entity.GetIndex(ability)]
-	if last and GameRules.GetGameTime() - last < 0.32 + (Ability.GetCastPoint(ability, true) or 0) then return false end
+	local idx = Entity.GetIndex(ability)
+	local last = sent[idx]
+	if last then
+		local dt = GameRules.GetGameTime() - last
+		if dt < 0 then
+			sent[idx] = nil
+		elseif dt < 0.32 + (Ability.GetCastPoint(ability, true) or 0) then
+			return false
+		end
+	end
 	if not Ability.IsCastable(ability, NPC.GetMana(hero)) then return false end
 	local reserve = assassinate_reserve(hero, ability)
 	local cost = Ability.GetManaCost(ability) or 0
@@ -1099,15 +1095,7 @@ local function hp_in(units, hits_of, hero)
 	return total - attack_damage(hero) * 1.2
 end
 
--- Shared handle to read the menu's Combat Style toggle from code that loads before the menu.
--- The self-play menu block assigns the reader once the 'Combat Style' Combo widget exists.
-DC_COMBAT = {careful = function() return false end} -- global (module closures can't share locals)
-
--- Real stakes for a precious spell: a boss or an enemy hero in the fight, or a crowd of
--- creeps that will NOT keel over to the next swing or two. Five creeps at a sliver of
--- their health are already dead to right-clicks; the ult there is wasted mana and a wasted
--- cooldown (user report: ults fired into a nearly-cleared 100 HP pack).
--- Ultimates and long cooldowns wait for a hero, a boss or a real pack.
+-- Unified balanced combat tuning (survival-first kiting + decisive ult usage on real packs/bosses).
 local function precious(ability)
 	if clone_spell(ability) then return false end
 	if Ability.IsUltimate(ability) then return true end
@@ -1115,15 +1103,12 @@ local function precious(ability)
 end
 
 local function precious_ok(ctx)
-	local careful = DC_COMBAT.careful() == true
 	local heavy = 0
 	for _, u in ipairs(ctx.units or {}) do
 		if u.big or u.hero then return true end
-		if (u.hits_to_kill or 99) > (careful and 2.6 or 2.0) then heavy = heavy + 1 end
+		if (u.hits_to_kill or 99) > 2.2 then heavy = heavy + 1 end
 	end
-	-- A genuine crowd (5+ bodies) is a valid ult window even if every mob dies to one hit;
-	-- the ult wipes the room and the DPS payoff is real. Careful mode keeps the strict bar.
-	return heavy >= (careful and 6 or 3) or (not careful and #(ctx.units or {}) >= 5)
+	return heavy >= 4 or #(ctx.units or {}) >= 6
 end
 
 -- An AoE is worth it when it catches a hero or boss, enough creeps, or 1 meaningful target for short-CD spam.
@@ -1133,7 +1118,6 @@ local function worth(score, hits, ctx, ability)
 	if hits <= 0 then return false end
 	if ability and precious(ability) then
 		if not precious_ok(ctx) then return false end
-		local careful = DC_COMBAT.careful() == true
 		-- 1 target inside AoE: ONLY if it's a boss or enemy hero (weight >= 3.0), never a single normal creep!
 		if hits == 1 then
 			return score >= 3.0
@@ -1142,7 +1126,7 @@ local function worth(score, hits, ctx, ability)
 		if hits == 2 then
 			return score >= 3.5
 		end
-		return hits >= (careful and 4 or 3)
+		return hits >= 3
 	end
 	local cd = (ability and Ability.GetCooldownLength(ability)) or 0
 	if cd > 14 then
@@ -1885,8 +1869,12 @@ end
 
 local function largo_note_ready(hero, s)
 	if not s or Ability.IsHidden(s) then return false end
-	local last = sent[Entity.GetIndex(s)]
-	if last and GameRules.GetGameTime() - last < 0.22 then return false end
+	local idx = Entity.GetIndex(s)
+	local last = sent[idx]
+	if last then
+		local dt = GameRules.GetGameTime() - last
+		if dt < 0 then sent[idx] = nil elseif dt < 0.22 then return false end
+	end
 	local mana = NPC.GetMana(hero) or 0
 	if Ability.IsCastable(s, mana) then return true end
 	-- Fallback for swapped Rhapsody sub-abilities whose static level may report 0 while activated!
@@ -1894,36 +1882,6 @@ local function largo_note_ready(hero, s)
 		return true
 	end
 	return false
-end
-
-local function largo_dump_song_diag(hero, ult, blitz, hustle, elixir, t, rmod)
-	if largo_mem.diag_song or not (Log and Log.Write) then return end
-	largo_mem.diag_song = true
-	local sn = {}
-	local mana = NPC.GetMana(hero) or 0
-	for _, s in ipairs({blitz, hustle, elixir}) do
-		if s then
-			sn[#sn + 1] = string.format("%s(h=%s,a=%s,l=%d,cd=%.2f,mc=%.0f,c=%s)",
-				tostring(Ability.GetName(s)),
-				tostring(Ability.IsHidden(s)), tostring(Ability.IsActivated(s)),
-				Ability.GetLevel(s) or 0, Ability.GetCooldown(s) or 0,
-				Ability.GetManaCost(s) or 0, tostring(Ability.IsCastable(s, mana)))
-		end
-	end
-	local rm_name = rmod and (Modifier.GetName(rmod) or "?") or "nil"
-	local rm_ti = (rmod and Modifier.GetThinkInterval and select(2, pcall(Modifier.GetThinkInterval, rmod))) or 0
-	local rm_pt = (rmod and Modifier.GetPreviousTick and select(2, pcall(Modifier.GetPreviousTick, rmod))) or 0
-	local rm_ct = (rmod and Modifier.GetCreationTime(rmod)) or 0
-	local mods_s = {}
-	for _, m in ipairs(NPC.GetModifiers(hero) or {}) do
-		local mn = Modifier.GetName(m) or ""
-		if mn:lower():find("largo", 1, true) or mn:lower():find("rhapsody", 1, true) or mn:lower():find("groov", 1, true) or mn:lower():find("song", 1, true) then
-			mods_s[#mods_s + 1] = string.format("%s(ct=%.2f,st=%d)", mn, Modifier.GetCreationTime(m) or 0, Modifier.GetStackCount(m) or 0)
-		end
-	end
-	largo_log("вход в ноты: beat=%.2f rmod=%s(ct=%.2f,ti=%.2f,pt=%.2f) songs=[%s] mods=[%s]",
-		largo_beat_interval(hero, ult, rmod), rm_name, rm_ct, tonumber(rm_ti) or 0, tonumber(rm_pt) or 0,
-		table.concat(sn, ", "), table.concat(mods_s, ", "))
 end
 
 local function largo_has_buff(hero, pats)
@@ -2081,11 +2039,6 @@ local function largo_strum_on_beat(hero, ult, blitz, hustle, elixir, ctx, t)
 		if largo_note_ready(hero, s) then note = s; break end
 	end
 	if not note then
-		if (largo_mem.noready_logs or 0) < 3 then
-			largo_mem.noready_logs = (largo_mem.noready_logs or 0) + 1
-			largo_dump_song_diag(hero, ult, blitz, hustle, elixir, t, rmod)
-			largo_log("нет готовой ноты на бите #%d (mana=%.0f)", beat_idx, NPC.GetMana(hero) or 0)
-		end
 		return false
 	end
 
@@ -2169,7 +2122,6 @@ function fight.largo_step(hero, ctx)
 		largo_mem.using_pt = false
 		largo_mem.check_hit_at = 0
 		largo_mem.miss_streak = 0
-		largo_dump_song_diag(hero, ult, blitz, hustle, elixir, t, rmod)
 	elseif not in_song then
 		largo_mem.song_since = nil
 		largo_mem.leave_at = nil
@@ -2440,7 +2392,6 @@ function fight.largo_beat_tick(hero, tag, push)
 		largo_mem.using_pt = false
 		largo_mem.check_hit_at = 0
 		largo_mem.miss_streak = 0
-		largo_dump_song_diag(hero, ult, blitz, hustle, elixir, t, rmod)
 	elseif not in_song then
 		if largo_mem.on then
 			largo_mem.on, largo_mem.song_since, largo_mem.beat_t0, largo_mem.last_beat_idx = false, nil, nil, 0
@@ -2497,6 +2448,8 @@ local invoker_mem = {
 	orbs_done_at = nil, retries = 0, pending_since = 0, last_seen = 0,
 	meteor_at = -99, tornado_at = -99, last_invoke_ok = -99, last_orb_at = -99,
 	wex_burst_until = 0, wall_turn_until = 0, forge_micro_at = 0, dumped = false,
+	scepter_next_t = 0, scepter_tries = 0, scepter_done = false,
+	shard_next_t = 0, shard_tries = 0, shard_done = false,
 	cast_at = {}, cd_until = {}, fail_until = {}, cast_broken = {}, ab_cache = nil, ab_cache_t = 0, ab_cache_h = 0,
 }
 
@@ -2550,6 +2503,8 @@ local function inv_reset_mem(hidx)
 	invoker_mem.fail_until = {}
 	invoker_mem.cast_broken = {}
 	invoker_mem.dumped = false
+	invoker_mem.scepter_next_t, invoker_mem.scepter_tries, invoker_mem.scepter_done = 0, 0, false
+	invoker_mem.shard_next_t, invoker_mem.shard_tries, invoker_mem.shard_done = 0, 0, false
 	invoker_mem.ab_cache, invoker_mem.ab_cache_t, invoker_mem.ab_cache_h = nil, 0, 0
 end
 
@@ -2595,24 +2550,6 @@ local function inv_safe_cast_nt(hero, ab, push, tag)
 	if not player then return false end
 	return pcall(Player.PrepareUnitOrders, player, Enum.UnitOrder.DOTA_UNIT_ORDER_CAST_NO_TARGET, nil, Vector(0, 0, 0), ab,
 		Enum.PlayerOrderIssuer.DOTA_ORDER_ISSUER_PASSED_UNIT_ONLY, hero, false, false, push, true, tag)
-end
-
-local function inv_dump_slots_once(hero)
-	if invoker_mem.dumped then return end
-	invoker_mem.dumped = true
-	local parts = {}
-	for i = 0, 23 do
-		local a = NPC.GetAbilityByIndex(hero, i)
-		if a then
-			local nm = inv_ab_name(a) or "?"
-			local ok_is, is_a = pcall(Entity.IsAbility, a)
-			local ok_h, hid = pcall(Ability.IsHidden, a)
-			if i <= 6 or (ok_h and not hid) or nm:find("invoker", 1, true) then
-				parts[#parts + 1] = string.format("%d:%s(ab=%s,h=%s)", i, nm, tostring(ok_is and is_a), tostring(ok_h and hid))
-			end
-		end
-	end
-	log("inv_dump:", table.concat(parts, " | "))
 end
 
 -- Critical UC Zone v2.0 guard: NPC.GetAbility on uninvoked Invoker spells (or stale cache)
@@ -3290,7 +3227,6 @@ function fight.invoker_fast_tick(hero, tag, push)
 		inv_reset_mem(hidx)
 	end
 	invoker_mem.last_seen = t
-	inv_dump_slots_once(hero)
 	local want = invoker_mem.want
 	if not want then return false end
 	local function fail_want(reason)
@@ -3410,7 +3346,6 @@ function fight.invoker_step(hero, ctx, allow_fn)
 		inv_reset_mem(hidx)
 	end
 	invoker_mem.last_seen = t
-	inv_dump_slots_once(hero)
 
 	-- Advance any in-flight invoke first
 	if invoker_mem.want then
@@ -3511,6 +3446,163 @@ function fight.invoker_step(hero, ctx, allow_fn)
 	return "invoke", 0.03
 end
 
+-- Auto-select Invoker's Aghanim's Scepter (and Shard) upgrade ability once purchased (Dota 7.40+/7.41+):
+-- reads C_DOTA_BaseNPC::m_nScepterUpgradeID / m_nShardUpgradeID and sends CDOTAClientMsg_ChooseAghanimUpgrade
+-- (with Panorama DOTAAghanimUpgradePicker fallback). Picks ID 2 (Tornado Twisters for Scepter, EMP Pull for Shard).
+function fight.invoker_pick_aghanim(hero)
+	if not hero or not Entity.IsAlive(hero) then return false end
+	local hname = (NPC.GetUnitName(hero) or ""):lower()
+	if not hname:find("invoker", 1, true) then return false end
+	local t = GameRules.GetGameTime()
+	local hidx = Entity.GetIndex(hero)
+	if invoker_mem.hero ~= hidx or invoker_mem.last_seen > t + 30 then
+		inv_reset_mem(hidx)
+	end
+	invoker_mem.last_seen = t
+
+	local function send_choice(is_scepter, want_id, attempt)
+		local s_bool = is_scepter and "true" or "false"
+		if attempt % 3 == 1 and NetChannel and NetChannel.SendNetMessage then
+			local payload = string.format('{"aghanim_id":%d,"scepter":%s,"target_entindex":%d}', want_id, s_bool, hidx)
+			local ok = pcall(NetChannel.SendNetMessage, "CDOTAClientMsg_ChooseAghanimUpgrade", payload)
+			if ok then
+				log("invoker: sent ChooseAghanimUpgrade", is_scepter and "scepter" or "shard", "id=" .. tostring(want_id), "ent=" .. tostring(hidx))
+				return true
+			end
+		elseif attempt % 3 == 2 and NetChannel and NetChannel.SendNetMessage then
+			local payload = string.format('{"aghanim_id":%d,"scepter":%s}', want_id, s_bool)
+			local ok = pcall(NetChannel.SendNetMessage, "CDOTAClientMsg_ChooseAghanimUpgrade", payload)
+			if ok then
+				log("invoker: sent ChooseAghanimUpgrade (default ent)", is_scepter and "scepter" or "shard", "id=" .. tostring(want_id))
+				return true
+			end
+		end
+		if Panorama and Panorama.GetPanelByName and Engine and Engine.RunScript then
+			local ok_h, hud = pcall(Panorama.GetPanelByName, "DotaHud", false)
+			if ok_h and hud then
+				local js = string.format([[
+(function(){
+	var hud = $.GetContextPanel();
+	while (hud && hud.GetParent && hud.GetParent()) hud = hud.GetParent();
+	if (!hud) return;
+	function findByType(p, t) {
+		if (!p) return null;
+		if (p.paneltype === t) return p;
+		var n = p.GetChildCount ? p.GetChildCount() : 0;
+		for (var i = 0; i < n; i++) {
+			var r = findByType(p.GetChild(i), t);
+			if (r) return r;
+		}
+		return null;
+	}
+	var picker = findByType(hud, "DOTAAghanimUpgradePicker");
+	if (!picker) return;
+	if (!picker.BHasClass("ShowPicker")) {
+		var aghs = findByType(hud, "DOTAAghsStatusDisplay");
+		var btn = aghs && aghs.FindChildTraverse("%s");
+		if (!btn && aghs) btn = aghs.FindChildTraverse("%s");
+		if (btn) $.DispatchEvent("Activated", btn, "mouse");
+		else $.DispatchEvent("DOTAAghanimShowUpgradePicker", picker, %d);
+	}
+	var list = picker.FindChildTraverse("UpgradeList");
+	if (list && list.GetChildCount() > 0) {
+		var idx = %d;
+		if (idx >= list.GetChildCount()) idx = 0;
+		var opt = list.GetChild(idx);
+		if (opt) $.DispatchEvent("Activated", opt, "mouse");
+	}
+	var confirm = picker.FindChildTraverse("ConfirmButton");
+	if (confirm && confirm.enabled) {
+		$.DispatchEvent("Activated", confirm, "mouse");
+	} else {
+		$.DispatchEvent("DOTAAghanimConfirmUpgrade", picker);
+	}
+})();]],
+					is_scepter and "AghsStatusScepterContainer" or "AghsStatusShardContainer",
+					is_scepter and "ScepterContainer" or "ShardContainer",
+					is_scepter and 1 or 0,
+					want_id - 1
+				)
+				local ok_js = pcall(Engine.RunScript, js, hud)
+				if ok_js then
+					log("invoker: triggered DOTAAghanimUpgradePicker UI", is_scepter and "scepter" or "shard", "id=" .. tostring(want_id))
+					return true
+				end
+			end
+		end
+		return false
+	end
+
+	local function ab_val_pos(ab, key)
+		if not inv_valid_ab(ab) then return false end
+		local ok_v, v = pcall(Ability.GetLevelSpecialValueFor, ab, key, 1)
+		return ok_v and type(v) == "number" and v > 0
+	end
+
+	-- 1) Aghanim's Scepter (ID 2 = Tornado Twisters: highest AoE DPS in Dark Carnival PvE)
+	if not invoker_mem.scepter_done then
+		local has_scepter = NPC.HasScepter(hero)
+			or NPC.GetItem(hero, "item_ultimate_scepter", true) ~= nil
+			or NPC.GetItem(hero, "item_ultimate_scepter_2", true) ~= nil
+			or NPC.HasModifier(hero, "modifier_item_ultimate_scepter")
+			or NPC.HasModifier(hero, "modifier_item_ultimate_scepter_consumed")
+		if has_scepter then
+			local ok_f, uid = pcall(Entity.GetField, hero, "m_nScepterUpgradeID")
+			local already = (ok_f and type(uid) == "number" and uid > 0)
+			if not already then
+				local torn = NPC.GetAbility(hero, "invoker_tornado_dc") or NPC.GetAbility(hero, "invoker_tornado")
+				local ss = NPC.GetAbility(hero, "invoker_sun_strike_dc") or NPC.GetAbility(hero, "invoker_sun_strike")
+				local iw = NPC.GetAbility(hero, "invoker_ice_wall")
+				if ab_val_pos(torn, "twister_distance_interval")
+					or ab_val_pos(ss, "cataclysm_count")
+					or ab_val_pos(iw, "vector_cast_range") then
+					already = true
+				end
+			end
+			if already then
+				invoker_mem.scepter_done = true
+				if (invoker_mem.scepter_tries or 0) > 0 then
+					log("invoker: scepter upgrade confirmed (id=" .. tostring(uid) .. ")")
+				end
+			elseif t >= (invoker_mem.scepter_next_t or 0) then
+				invoker_mem.scepter_tries = (invoker_mem.scepter_tries or 0) + 1
+				invoker_mem.scepter_next_t = t + (invoker_mem.scepter_tries <= 6 and 1.6 or 15.0)
+				send_choice(true, 2, invoker_mem.scepter_tries)
+				return true
+			end
+		end
+	end
+
+	-- 2) Aghanim's Shard (ID 2 = EMP Pull: groups creeps into EMP/Meteor)
+	if not invoker_mem.shard_done then
+		local has_shard = NPC.HasShard(hero) or NPC.HasModifier(hero, "modifier_item_aghanims_shard")
+		if has_shard then
+			local ok_f, uid = pcall(Entity.GetField, hero, "m_nShardUpgradeID")
+			local already = (ok_f and type(uid) == "number" and uid > 0)
+			if not already then
+				local emp = NPC.GetAbility(hero, "invoker_emp_dc") or NPC.GetAbility(hero, "invoker_emp")
+				local ss = NPC.GetAbility(hero, "invoker_sun_strike_dc") or NPC.GetAbility(hero, "invoker_sun_strike")
+				if ab_val_pos(emp, "drag_speed")
+					or ab_val_pos(ss, "create_forged_spirit_on_hero_damage") then
+					already = true
+				end
+			end
+			if already then
+				invoker_mem.shard_done = true
+				if (invoker_mem.shard_tries or 0) > 0 then
+					log("invoker: shard upgrade confirmed (id=" .. tostring(uid) .. ")")
+				end
+			elseif t >= (invoker_mem.shard_next_t or 0) then
+				invoker_mem.shard_tries = (invoker_mem.shard_tries or 0) + 1
+				invoker_mem.shard_next_t = t + (invoker_mem.shard_tries <= 6 and 1.6 or 15.0)
+				send_choice(false, 2, invoker_mem.shard_tries)
+				return true
+			end
+		end
+	end
+	return false
+end
+
 -- KotL safety helper: if channeling regular Illuminate while swarmed at low HP or standing in danger,
 -- release Illuminate early so it blasts the wave AND lets KotL dodge instead of dying mid-channel!
 function fight.kotl_check_release(hero, units, tag, push, danger_fn)
@@ -3545,7 +3637,18 @@ end
 -- Tendril (dynamic PT/UT/NT) -> Cosmic Horrors (275u cluster) -> Howling Mass (ult in 650u) ->
 -- Shriek (NO_TARGET in Howling Mass, POINT outside) -> Engorge (in Howling Mass, skips solo <=20% HP).
 -- Plus auto-cancel Shriek via bex_shriek_stop when no enemies remain in range, HP <= 26%, or in hazard!
-local bex_mem = { last_seen = 0, engorge_spit_at = 0 }
+local bex_mem = { last_seen = 0, engorge_spit_at = 0, shriek_t = 0, shriek_dx = 0, shriek_dy = 0, shriek_mass = false }
+
+local function bex_is_boss(u)
+	if not u then return false end
+	if u.hero then return true end
+	if NPC.IsBoss and NPC.IsBoss(u.npc) then return true end
+	local un = u.name
+	if un and (un:find("_automaton$") or un:find("cogliacci", 1, true) or un:find("_boss_", 1, true)) then
+		return true
+	end
+	return false
+end
 
 local function bex_get_ab(hero, base)
 	return NPC.GetAbility(hero, base) or NPC.GetAbility(hero, base .. "_dc")
@@ -3584,7 +3687,7 @@ local function bex_allowed(ab, base, allow_fn)
 	return true
 end
 
--- Auto-cancel Bex's Shriek channel if targets left range, HP is critical, or standing inside a boss hazard
+-- Auto-cancel Bex's Shriek channel if targets left range/cone, HP is critical, or standing inside a boss hazard
 function fight.bex_check_shriek_stop(hero, units, tag, push, danger_fn)
 	if not hero or not Entity.IsAlive(hero) then return false end
 	local hname = (NPC.GetUnitName(hero) or ""):lower()
@@ -3594,18 +3697,61 @@ function fight.bex_check_shriek_stop(hero, units, tag, push, danger_fn)
 	if not stop or Ability.IsHidden(stop) or not ready(hero, stop) then return false end
 	local hx, hy = origin(hero)
 	local hp = Entity.GetHealth(hero) / math.max(1, Entity.GetMaxHealth(hero))
-	local r = bex_in_mass(hero) and 560 or 980
-	local cnt = 0
-	if units then
-		for i = 1, #units do
-			if dist(hx, hy, units[i].x, units[i].y) <= r then cnt = cnt + 1 end
-		end
-	end
 	local in_hazard = danger_fn and (danger_fn(hx, hy) or 0) > 0
-	if cnt == 0 or hp <= 0.26 or in_hazard then
+	if hp <= 0.26 or in_hazard then
 		Ability.CastNoTarget(stop, false, push == true, true, tag or "dc_bex")
 		mark(stop)
-		log("bex: shriek_stop (cnt=" .. tostring(cnt) .. " hp=" .. string.format("%.0f%%", hp * 100) .. ")")
+		log("bex: shriek_stop (danger/low hp=" .. string.format("%.0f%%", hp * 100) .. ")")
+		return true
+	end
+	local dt = GameRules.GetGameTime() - (bex_mem.shriek_t or 0)
+	if dt >= 0 and dt < 0.35 then return false end
+	local mass_now = bex_in_mass(hero) or bex_mem.shriek_mass
+	local cnt = 0
+	if units then
+		if mass_now then
+			for i = 1, #units do
+				local u = units[i]
+				if not u.immune and dist(hx, hy, u.x, u.y) <= 570 then cnt = cnt + 1 end
+			end
+		else
+			local fdx, fdy = 0, 0
+			local ok_r, rot = pcall(Entity.GetRotation, hero)
+			if ok_r and rot and rot.GetForward then
+				local ok_f, fwd = pcall(rot.GetForward, rot)
+				if ok_f and fwd then
+					local fl = math.sqrt((fwd.x or 0) * (fwd.x or 0) + (fwd.y or 0) * (fwd.y or 0))
+					if fl > 0.01 then fdx, fdy = fwd.x / fl, fwd.y / fl end
+				end
+			end
+			if fdx == 0 and fdy == 0 then
+				fdx, fdy = bex_mem.shriek_dx or 0, bex_mem.shriek_dy or 0
+			end
+			local has_dir = (fdx ~= 0 or fdy ~= 0)
+			for i = 1, #units do
+				local u = units[i]
+				if not u.immune then
+					local rx, ry = u.x - hx, u.y - hy
+					local d = math.sqrt(rx * rx + ry * ry)
+					if d <= 880 then
+						if not has_dir or d <= 220 then
+							cnt = cnt + 1
+						else
+							local along = rx * fdx + ry * fdy
+							local side = math.abs(rx * fdy - ry * fdx)
+							if along >= -40 and along <= 880 and side <= 260 + (u.hull or 24) * 0.5 then
+								cnt = cnt + 1
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+	if cnt == 0 then
+		Ability.CastNoTarget(stop, false, push == true, true, tag or "dc_bex")
+		mark(stop)
+		log("bex: shriek_stop (cnt=0 hp=" .. string.format("%.0f%%", hp * 100) .. ")")
 		return true
 	end
 	return false
@@ -3618,7 +3764,9 @@ function fight.bex_step(hero, ctx, allow_fn)
 	if ctx.dodge_only or not ctx.units or #ctx.units == 0 then return false end
 	if NPC.HasState(hero, SILENCED) or NPC.IsStunned(hero) or NPC.HasState(hero, HEXED) then return false end
 	local t = GameRules.GetGameTime()
-	if bex_mem.last_seen > t + 30 then bex_mem.engorge_spit_at = 0 end
+	if bex_mem.last_seen > t + 30 then
+		bex_mem.engorge_spit_at, bex_mem.shriek_t, bex_mem.shriek_dx, bex_mem.shriek_dy, bex_mem.shriek_mass = 0, 0, 0, 0, false
+	end
 	bex_mem.last_seen = t
 
 	local hx, hy = origin(hero)
@@ -3711,26 +3859,137 @@ function fight.bex_step(hero, ctx, allow_fn)
 		end
 	end
 
-	-- 5) Shriek of Shuggoth: NO_TARGET inside Howling Mass (550u), directional POINT outside (800u)
+	-- 5) Shriek of Shuggoth: NO_TARGET inside Howling Mass (540u AoE), directional 4s channel POINT outside (~800u beam)
+	-- Never waste Shriek on 1-2 lonely normal creeps or dying trash; require a real pack, elite+pack, or actual boss/hero IN the Shriek area.
 	local shriek = bex_get_ab(hero, "bex_shriek")
 	if shriek and bex_allowed(shriek, "bex_shriek", allow_fn) and ready(hero, shriek) then
 		local b = Ability.GetBehavior(shriek, false) or Ability.GetBehavior(shriek) or 0
 		if mass or (has(b, B_NO_TARGET) and not has(b, B_POINT)) then
-			local n_sh, sc_sh = count_in(hx, hy, 550)
-			if n_sh >= 2 or sc_sh >= 2.5 or (n_sh >= 1 and ctx.big) then
+			local cnt, solid, bosses, elites, max_elite_hp = 0, 0, 0, 0, 0
+			for i = 1, #units do
+				local u = units[i]
+				if not u.immune and dist(hx, hy, u.x, u.y) <= 540 then
+					local uhp = u.hp or 0
+					local umax = math.max(1, Entity.GetMaxHealth(u.npc) or 1)
+					local upct = uhp / umax
+					local is_b = bex_is_boss(u)
+					cnt = cnt + 1
+					if is_b or uhp >= 220 or upct >= 0.35 then solid = solid + 1 end
+					if is_b and (uhp >= 350 or upct >= 0.15) then
+						bosses = bosses + 1
+					elseif u.big and not is_b and (uhp >= 450 or upct >= 0.25) then
+						elites = elites + 1
+						if uhp > max_elite_hp then max_elite_hp = uhp end
+					end
+				end
+			end
+			local ok_mass = bosses >= 1
+				or (cnt >= 3 and solid >= 2)
+				or (elites >= 1 and (cnt >= 2 or max_elite_hp >= 1200))
+			if ok_mass then
+				bex_mem.shriek_t = t
+				bex_mem.shriek_dx, bex_mem.shriek_dy = 0, 0
+				bex_mem.shriek_mass = true
 				Ability.CastNoTarget(shriek, false, push, true, ctx.tag)
 				mark(shriek)
 				return "cast", (Ability.GetCastPoint(shriek, true) or 0.2)
 			end
 		else
-			-- Don't root ourselves in a 4s channel if critically low HP and kiting
-			if (ctx.hp or 1) > 0.32 or not ctx.kiting then
-				local sr = math.max(Ability.GetCastRange(shriek) or 800, 750) + bonus
-				local x, y, sc, hits = fight.best_line(hx, hy, units, 280, math.min(sr, 850), 0, 0.25, ctx.focus)
-				if x and (hits >= 2 or sc >= 2.5 or (hits >= 1 and ctx.big)) then
-					Ability.CastPosition(shriek, Vector(x, y, hz), false, push, true, ctx.tag)
-					mark(shriek)
-					return "cast", (Ability.GetCastPoint(shriek, true) or 0.2)
+			-- Don't root ourselves in a 4s channel if HP is low or critically low while kiting
+			local my_hp = ctx.hp or 1
+			if my_hp > 0.28 and (my_hp > 0.36 or not ctx.kiting) then
+				local sr = math.min(math.max(Ability.GetCastRange(shriek) or 800, 750) + bonus, 860)
+				local eff_len = sr - 60
+				local half_w = 140
+				local lead = 0.35
+				local max_r2 = (eff_len + 100) * (eff_len + 100)
+				local pxs, pys, hws, u_solid, u_boss, u_elite, u_locked = {}, {}, {}, {}, {}, {}, {}
+				local m, cx, cy = 0, 0, 0
+				for i = 1, #units do
+					local u = units[i]
+					if not u.immune then
+						local ux, uy = u.x - hx, u.y - hy
+						if (ux * ux + uy * uy) <= max_r2 then
+							local px = u.x + (u.vx or 0) * lead
+							local py = u.y + (u.vy or 0) * lead
+							local uhp = u.hp or 0
+							local umax = math.max(1, Entity.GetMaxHealth(u.npc) or 1)
+							local upct = uhp / umax
+							local is_b = bex_is_boss(u)
+							m = m + 1
+							pxs[m], pys[m] = px, py
+							hws[m] = half_w + (u.hull or 24) * 0.5
+							u_solid[m] = is_b or uhp >= 220 or upct >= 0.35
+							u_boss[m] = is_b and (uhp >= 350 or upct >= 0.15)
+							u_elite[m] = (not is_b) and u.big and (uhp >= 450 or upct >= 0.25)
+							u_locked[m] = disabled(u.npc) or bex_is_mad(u.npc)
+							cx, cy = cx + px, cy + py
+						end
+					end
+				end
+				if m > 0 then
+					-- Test each candidate enemy direction plus the pack centroid direction
+					local cands = m
+					if m >= 2 then
+						cands = m + 1
+						pxs[cands], pys[cands] = cx / m, cy / m
+					end
+					local best_sc, best_dx, best_dy = -1, 0, 0
+					local best_hits, best_solid, best_bosses, best_elites = 0, 0, 0, 0
+					local seen_bin = {}
+					for i = 1, cands do
+						local rdx, rdy = pxs[i] - hx, pys[i] - hy
+						local d = math.sqrt(rdx * rdx + rdy * rdy)
+						if d > 1 and d <= sr then
+							local bin = math.floor(math.atan(rdy, rdx) * 18)
+							if i == cands or not seen_bin[bin] then
+								seen_bin[bin] = true
+								local dx, dy = rdx / d, rdy / d
+								local sc, hits, solid, bosses, elites = 0, 0, 0, 0, 0
+								for j = 1, m do
+									local rx, ry = pxs[j] - hx, pys[j] - hy
+									local along = rx * dx + ry * dy
+									if along >= 0 and along <= eff_len then
+										local side = math.abs(rx * dy - ry * dx)
+										local hw = hws[j]
+										if side <= hw then
+											hits = hits + 1
+											local w = u_solid[j] and 2.0 or 0.4
+											if u_solid[j] then solid = solid + 1 end
+											if u_boss[j] then
+												bosses = bosses + 1
+												w = w + 5.0
+											elseif u_elite[j] then
+												elites = elites + 1
+												w = w + 2.0
+											end
+											w = w + (1 - side / hw) * 0.45
+											if along <= eff_len * 0.82 then w = w + 0.35 end
+											if u_locked[j] then w = w + 0.6 end
+											sc = sc + w
+										end
+									end
+								end
+								if sc > best_sc then
+									best_sc, best_dx, best_dy = sc, dx, dy
+									best_hits, best_solid, best_bosses, best_elites = hits, solid, bosses, elites
+								end
+							end
+						end
+					end
+					local ok_beam = best_bosses >= 1
+						or (best_hits >= 4 and best_solid >= 2)
+						or (best_hits >= 3 and best_solid >= 3)
+						or (best_elites >= 1 and best_hits >= 2 and best_solid >= 2)
+					if ok_beam and best_sc > 0 then
+						local aim_d = math.min(500, eff_len)
+						bex_mem.shriek_t = t
+						bex_mem.shriek_dx, bex_mem.shriek_dy = best_dx, best_dy
+						bex_mem.shriek_mass = false
+						Ability.CastPosition(shriek, Vector(hx + best_dx * aim_d, hy + best_dy * aim_d, hz), false, push, true, ctx.tag)
+						mark(shriek)
+						return "cast", (Ability.GetCastPoint(shriek, true) or 0.2)
+					end
 				end
 			end
 		end
@@ -3767,8 +4026,9 @@ fight.bex_is_mad = bex_is_mad
 --#endregion
 
 fight._reset_brains = function()
+	sent = {}
 	inv_reset_mem(0)
-	bex_mem.last_seen, bex_mem.engorge_spit_at = 0, 0
+	bex_mem.last_seen, bex_mem.engorge_spit_at, bex_mem.shriek_t, bex_mem.shriek_dx, bex_mem.shriek_dy, bex_mem.shriek_mass = 0, 0, 0, 0, 0, false
 	shell_mem.self_at, shell_mem.ally, shell_mem.last_seen = -99, {}, 0
 end
 --#endregion
@@ -3798,8 +4058,12 @@ function fight.use_item(item, ctx)
 	if reserve > 0 and item_cost > 0 and not defensive and NPC.GetMana(hero) - item_cost < reserve then return false end
 	local active, beh = item_is_active(item)
 	if not active then return false end
-	local last = sent[Entity.GetIndex(item)]
-	if last and GameRules.GetGameTime() - last < 0.5 then return false end
+	local idx = Entity.GetIndex(item)
+	local last = sent[idx]
+	if last then
+		local dt = GameRules.GetGameTime() - last
+		if dt < 0 then sent[idx] = nil elseif dt < 0.5 then return false end
+	end
 	if spec.role == "heal" then
 		if not gate(spec, ctx, nil, item) then return false end
 		return cast_friendly_item(item, beh, ctx, spec.when == "sustain_hp" or spec.when == "team_hurt")
@@ -4028,7 +4292,8 @@ function fight.recall_chakram(hero, tag, push)
 			-- not out (any more): it came back by itself, out of mana or range
 			local throw = NPC.GetAbility(hero, pair[1])
 			local thrown = throw and sent[Entity.GetIndex(throw)]
-			if not thrown or GameRules.GetGameTime() - thrown > 3 then chakram_spot[pair[1]] = nil end
+			local t_now = GameRules.GetGameTime()
+			if not thrown or t_now < thrown or t_now - thrown > 3 then chakram_spot[pair[1]] = nil end
 		end
 	end
 	return false
@@ -4098,6 +4363,5 @@ fight.dist = dist
 fight.origin = origin
 fight.motion = motion
 --#endregion
-
 return fight
 end

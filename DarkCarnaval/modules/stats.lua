@@ -397,6 +397,5 @@ function stats_mod.OnGameEnd()
 	hud._skill_rect, hud._skill_t, hud._skill_free, hud._hide_next, hud._in_camp_t, hud._hud_next = nil, nil, nil, nil, nil, nil
 	found = {}
 end
-
 return stats_mod
 end

@@ -11,6 +11,7 @@ local JSON = __require("assets.JSON")
 local PAGES = __require("assets.menu")
 local STATS = __require("assets.stats")
 local fight = __require("assets.fight")
+local ACH = __require("assets.ach")
 
 --#region Text
 local TEXT = {
@@ -208,8 +209,8 @@ local OPTION_TITLES = {
 	ditto_duplicate = {"Duplicate Augment", "Дублировать примочку", "Скопировать примочку", "Копия примочки", "Дублировать", "Скопировать", "Копия улучшения"},
 	doozy_universal_amplifier = {"Augment Amplifier", "Усилитель примочек", "Универсальный усилитель примочек", "Усилитель улучшений", "Универсальный усилитель"},
 	doozy_item_extra_charge = {"+1 Item Charge augment", "Примочка +1 заряд", "+1 заряд", "Дополнительный заряд"},
-	egg_keeper_take_egg = {"Take the Egg", "Взять яйцо", "Забрать яйцо"},
-	egg_keeper_turn_in_egg = {"TURN IN THE EGG", "СДАТЬ ЯЙЦО", "ВЕРНУТЬ ЯЙЦО", "ОТДАТЬ ЯЙЦО"},
+	egg_keeper_take_egg = {"Take the Egg", "Accept the Egg", "Carry the Egg", "Hold the Egg", "Взять яйцо", "Забрать яйцо", "Принять яйцо", "Взять"},
+	egg_keeper_turn_in_egg = {"TURN IN THE EGG", "Hand in the Egg", "Return the Egg", "Give the Egg", "Hatch the Egg", "СДАТЬ ЯЙЦО", "ВЕРНУТЬ ЯЙЦО", "ОТДАТЬ ЯЙЦО", "ПЕРЕДАТЬ ЯЙЦО", "ВЫСИДЕТЬ ЯЙЦО", "ОТДАТЬ", "СДАТЬ"},
 	rubick_buy_item_dark_carnival_tome_of_aghanim = {"Buy a Tome of Aghanim", "Купить Tome of Aghanim", "Книга Аганима", "Купить книгу Аганима", "Фолиант Аганима"},
 }
 -- shop card titles, upper-cased, EN and RU, to item names
@@ -1840,7 +1841,26 @@ local function is_number(text)
 end
 
 local function gold()
-	local best_pos, saw_zero, src_tag = nil, false, "none"
+	-- Fast path: reuse last confirmed visible Currency panel (1 C++ call instead of 5-10 FindChildTraverse walks!)
+	local gp = B._gold_panel
+	if gp then
+		local ok_v, valid = pcall(B._pvalid, gp)
+		if ok_v and valid then
+			local ok_vis, vis = pcall(B._pvis, gp)
+			if ok_vis and vis then
+				local gt = text_of(gp)
+				if gt and gt:match("%d") then
+					local gn = number_of(gt)
+					if gn and gn >= 0 then
+						B.last_gold_src = "cached_gold"
+						return gn
+					end
+				end
+			end
+		end
+		B._gold_panel = nil
+	end
+	local best_pos, best_panel, saw_zero, zero_panel, src_tag = nil, nil, false, nil, "none"
 	local function scan_panel(panel, tag)
 		if not panel then return end
 		local ok_vis, pvis = pcall(B._pvis, panel)
@@ -1850,9 +1870,9 @@ local function gold()
 			local n = number_of(own_t)
 			if n then
 				if n > 0 and (is_vis or best_pos == nil) and (best_pos == nil or n > best_pos) then
-					best_pos, src_tag = n, tag
+					best_pos, best_panel, src_tag = n, (is_vis and panel or best_panel), tag
 				elseif n == 0 and is_vis then
-					saw_zero = true
+					saw_zero, zero_panel = true, zero_panel or panel
 				end
 			end
 		end
@@ -1864,32 +1884,39 @@ local function gold()
 					local ok_cv, cvis = pcall(B._pvis, p)
 					local vis = is_vis and (not ok_cv or cvis)
 					if n > 0 and (vis or best_pos == nil) and (best_pos == nil or n > best_pos) then
-						best_pos, src_tag = n, tag
+						best_pos, best_panel, src_tag = n, (vis and p or best_panel), tag
 					elseif n == 0 and vis then
-						saw_zero = true
+						saw_zero, zero_panel = true, zero_panel or p
 					end
 				end
 			end
 		end)
 	end
 	local ids = {"Currency", "ShopCurrency", "GoldLabel", "CurrencyLabel", "PlayerGold"}
-	-- 1) Prefer ShopFrame & CustomUIRoot so a stale/hidden DotaHud "Currency" panel reading "0" never shadows real gold
+	-- 1) Prefer ShopFrame & CustomUIRoot; break immediately once found (never hammer 5x FindChildTraverse!)
 	local frame = find("ShopFrame", true)
 	if frame then
 		for _, pid in ipairs(ids) do
 			local ok_f, sp = pcall(B._pfind, frame, pid)
-			if ok_f and sp then scan_panel(sp, "shop:" .. pid) end
+			if ok_f and sp then
+				scan_panel(sp, "shop:" .. pid)
+				if best_pos or saw_zero then break end
+			end
 		end
 	end
-	if not best_pos then
+	if not best_pos and not saw_zero then
 		for _, pid in ipairs(ids) do
 			local cp = find(pid, true)
-			if cp then scan_panel(cp, "ui:" .. pid) end
-			if best_pos then break end
+			if cp then
+				scan_panel(cp, "ui:" .. pid)
+				if best_pos or saw_zero then break end
+			end
 		end
 	end
-	-- 2) If still 0/nil, search visible ShopFrame header labels (skip item cards/prices) for currency/gold IDs
-	if not best_pos and frame then
+	-- 2) If still 0/nil (and not confirmed visible 0), search visible ShopFrame header labels (throttled 0.8s)
+	local t_g = os.clock()
+	if not best_pos and not saw_zero and frame and t_g >= (B._gold_hdr_next or 0) then
+		B._gold_hdr_next = t_g + 0.80
 		local skip_sub = {
 			BasicItemsContainer = true, EnchantmentScrollsContainer = true,
 			LimitedTimeOffersContainer = true, LifeItem = true, RerollItem = true,
@@ -1905,7 +1932,7 @@ local function gold()
 					if t and t:match("%d") and is_number(t) then
 						local n = number_of(t)
 						if n and n > 0 and (best_pos == nil or n > best_pos) then
-							best_pos, src_tag = n, "hdr:" .. pid
+							best_pos, best_panel, src_tag = n, p, "hdr:" .. pid
 						end
 					end
 				end
@@ -1922,9 +1949,9 @@ local function gold()
 			best_pos, src_tag = math.floor(pg), "player_api"
 		end
 	end
-	-- Never keep a stale "0" Currency panel pinned in cache
+	if best_panel then B._gold_panel = best_panel
+	elseif zero_panel then B._gold_panel = zero_panel end
 	if not best_pos then
-		cached["Currency"] = nil
 		B.last_gold_src = saw_zero and "zero_vis" or src_tag
 		return 0
 	end
@@ -2078,7 +2105,7 @@ local function read_offer(card)
 	local rows
 	local card_ok, card_pin = pcall(function()
 		return card:HasClass("Pinned") or card:HasClass("IsPinned") or card:HasClass("Locked") or card:HasClass("IsLocked")
-			or card:HasClass("ItemLocked") or card:HasClass("CardLocked") or card:HasClass("ShopItemLocked")
+			or card:HasClass("is_locked") or card:HasClass("ItemLocked") or card:HasClass("CardLocked") or card:HasClass("ShopItemLocked")
 			or card:HasClass("ShopItemPinned") or card:HasClass("PinActive") or card:HasClass("Frozen")
 	end)
 	if card_ok and card_pin then offer.pinned = true end
@@ -2088,7 +2115,7 @@ local function read_offer(card)
 	local card_r = offer.rect
 	local function check_pin_active(p)
 		if p:HasClass("Pinned") or p:HasClass("IsPinned") or p:HasClass("Locked") or p:HasClass("IsLocked")
-			or p:HasClass("ItemLocked") or p:HasClass("CardLocked") or p:HasClass("ShopItemLocked")
+			or p:HasClass("is_locked") or p:HasClass("ItemLocked") or p:HasClass("CardLocked") or p:HasClass("ShopItemLocked")
 			or p:HasClass("Selected") or p:HasClass("Active") or p:HasClass("Checked") or p:HasClass("Toggled")
 			or p:HasClass("ShopItemPinned") or p:HasClass("PinActive") or p:HasClass("Frozen") then
 			return true
@@ -2096,6 +2123,16 @@ local function read_offer(card)
 		if p.IsSelected then
 			local ok_sel, sel = pcall(p.IsSelected, p)
 			if ok_sel and sel == true then return true end
+		end
+		if (p:GetPanelType() or "") == "Image" then
+			local isrc = image_src(p)
+			if isrc then
+				local lsrc = isrc:lower()
+				if (lsrc:find("locked", 1, true) and not lsrc:find("unlocked", 1, true))
+					or (lsrc:find("pinned", 1, true) and not lsrc:find("unpinned", 1, true)) then
+					return true
+				end
+			end
 		end
 		return false
 	end
@@ -2476,41 +2513,40 @@ local function read_craftable_specials(specials, counts)
 		end
 	end
 
-	-- Reuse the located craft container while it stays visible: the fallback text scan over the
-	-- whole shop root costs ~100ms and used to run on every 1s shop refresh.
-	local now_t = os.clock()
-	local craft_box = nil
-	if craft_cache.box then
-		local ok_v, valid = pcall(B._pvalid, craft_cache.box)
-		local ok_vis, vis = pcall(B._pvis, craft_cache.box)
-		if ok_v and valid and ok_vis and vis then craft_box = craft_cache.box end
-	end
-	-- Method 1: known / probable Panorama container IDs (note: exact ID can be verified via dc_action_dumper.lua)
-	if not craft_box then
-		for _, cid in ipairs({
-			"CraftableItemsContainer", "CraftableFromInventory", "CraftableContainer",
-			"InventoryCraftContainer", "CraftableRecipesContainer", "CraftableItems",
-			"RecipeUpgradesContainer", "UpgradeItemsContainer", "InventoryUpgradesContainer",
-			"AvailableUpgradesContainer", "AvailableRecipesContainer", "CombineItemsContainer",
-			"QuickCraftContainer", "QuickUpgradeContainer", "OwnedRecipesContainer",
-			"ShopCraftableContainer", "BottomCraftContainer", "CraftableRow", "CraftableRecipes",
-			"RecipeBar", "CraftableBar",
-		}) do
-			local c = find(cid) or (shop_root.FindChildTraverse and shop_root:FindChildTraverse(cid))
-			if c and c:IsVisible() then craft_box = c break end
+	-- Single-pass Craftable container lookup (replaces 42x FindChildTraverse DOM walks that caused severe shop FPS drops!)
+	local CRAFT_BOX_IDS = {
+		CraftableItemsContainer = true, CraftableFromInventory = true, CraftableContainer = true,
+		InventoryCraftContainer = true, CraftableRecipesContainer = true, CraftableItems = true,
+		RecipeUpgradesContainer = true, UpgradeItemsContainer = true, InventoryUpgradesContainer = true,
+		AvailableUpgradesContainer = true, AvailableRecipesContainer = true, CombineItemsContainer = true,
+		QuickCraftContainer = true, QuickUpgradeContainer = true, OwnedRecipesContainer = true,
+		ShopCraftableContainer = true, BottomCraftContainer = true, CraftableRow = true, CraftableRecipes = true,
+		RecipeBar = true, CraftableBar = true,
+	}
+	local craft_box, craft_lbl = nil, nil
+	local cb_c = B._craft_box_c
+	if cb_c then
+		local ok_cv, cval = pcall(B._pvalid, cb_c)
+		local ok_cs, cvis = false, false
+		if ok_cv and cval then ok_cs, cvis = pcall(B._pvis, cb_c) end
+		if ok_cv and cval and ok_cs and cvis then
+			craft_box = cb_c
+		else
+			B._craft_box_c = nil
 		end
 	end
-
-	-- Method 2: locate "CRAFTABLE FROM INVENTORY" (EN/RU) label inside shop_root and inspect its row container.
-	-- Rate-limited: if no craft header is found, don't rescan the whole shop every second.
-	local craft_lbl = nil
-	if not craft_box and (not craft_cache.scan_at or now_t - craft_cache.scan_at > 3) then
-		craft_cache.scan_at = now_t
+	local t_cb = os.clock()
+	if not craft_box and t_cb >= (B._craft_scan_next or 0) then
+		B._craft_scan_next = t_cb + 0.85
 		each_child(shop_root, function(p)
-			if craft_lbl or not p:IsVisible() then return false end
+			if craft_box or not p:IsVisible() then return false end
 			local pid = p:GetID() or ""
 			if skip_ids[pid] then return false end
-			if (p:GetPanelType() or "") == "Label" then
+			if CRAFT_BOX_IDS[pid] then
+				craft_box = p
+				return false
+			end
+			if not craft_lbl and (p:GetPanelType() or "") == "Label" then
 				local u = upper(p:GetText() or "")
 				if u:find("CRAFTABLE", 1, true) or u:find("FROM INVENTORY", 1, true)
 					or u:find("READY TO CRAFT", 1, true) or u:find("CAN BE CRAFTED", 1, true)
@@ -2526,10 +2562,11 @@ local function read_craftable_specials(specials, counts)
 					return false
 				end
 			end
-		end)
-		if craft_lbl then
+		end, 0)
+		if not craft_box and craft_lbl then
 			craft_box = craft_lbl:GetParent()
 		end
+		if craft_box then B._craft_box_c = craft_box end
 	end
 	craft_cache.box = craft_box
 
@@ -2847,7 +2884,8 @@ end
 --#region Value
 -- the shop's default augment price per level, for augments that come without a visible premium
 local LEVEL_GOLD = {[1] = 260, [2] = 500, [3] = 820, [4] = 1180, [5] = 1600, [6] = 2100, [7] = 2650, [8] = 3300}
-local TIER_GOLD = {S = 3000, A = 2200, B = 1500, C = 900, D = 400}
+-- Permanent slotless LTO souvenirs scale across the entire run without using an inventory slot!
+local TIER_GOLD = {S = 4400, A = 3400, B = 2500, C = 1900, D = 750}
 local TOOL_GOLD = {
 	item_dark_carnival_socket_tool_upgrade = 700, item_dark_carnival_socket_tool_duplicate = 900,
 	item_dark_carnival_socket_tool_extract = 150,
@@ -4281,17 +4319,100 @@ end
 --     Tiara when holding Soul Booster -> Octarine Core) may temporarily stage in 1 free backpack slot at 6/6 (`cur == cap`).
 --   * All brand-new unrelated standalone items remain STRICTLY forbidden at >= 6 items!
 --   * Filling the 6th slot (5 -> 6) allows any solid full item (core, pair component, boots, pinned card, or full cost >= 1800g).
+-- Reverse lookup: component item -> list of uncollected target relics it directly crafts into.
+-- Used when "Farm Relics" is enabled so crafting ingredients of missing relics are also prioritized!
+-- Pre-built reverse index: component item -> list of Dark Carnival relics that use it.
+-- Avoids scanning all 47 relics + calling NPC.GetItemByIndex 9x per relic inside plan_shop() (which caused 0-2 FPS spikes!).
+local function get_relic_part_map()
+	local n = 0
+	for _ in pairs(ACH.RELIC_ITEMS or {}) do n = n + 1 end
+	if B._relic_part_map and B._relic_part_map_n == n then return B._relic_part_map end
+	local map = {}
+	for relic in pairs(ACH.RELIC_ITEMS or {}) do
+		local rd = ITEM_DATA[relic]
+		if rd and type(rd.parts) == "table" then
+			local seen_p = {}
+			for _, p in ipairs(rd.parts) do
+				if not p:find("^item_recipe_") and not seen_p[p] then
+					seen_p[p] = true
+					local lst = map[p]
+					if not lst then lst = {}; map[p] = lst end
+					lst[#lst + 1] = relic
+				end
+			end
+		end
+	end
+	B._relic_part_map = map
+	B._relic_part_map_n = n
+	return map
+end
+
+function B.target_relic_part(item, counts)
+	if not (ACH and ACH.relic_mode and ACH.relic_mode() and item) then return nil, 0, 0 end
+	if item:find("^item_recipe_") or B.NEVER_BUY[item] then return nil, 0, 0 end
+	local rmap = get_relic_part_map()
+	local rel_list = rmap[item]
+	if not rel_list then
+		-- Also check canonical equivalent if item is a DC variant (e.g. item_dc_tranquil_boots)
+		local alt = item:find("^item_dc_") and ("item_" .. item:sub(9)) or nil
+		rel_list = alt and rmap[alt] or nil
+		if not rel_list then return nil, 0, 0 end
+	end
+	local best_relic, best_sib, best_tot = nil, -1, 99
+	for _, relic in ipairs(rel_list) do
+		local owned_rel = counts and (B.same_count(counts, relic) > 0) or (B.count_owned(relic) > 0)
+		if ACH.is_target_relic(relic) and not owned_rel then
+			local rd = ITEM_DATA[relic]
+			if rd and type(rd.parts) == "table" then
+				local need_this, sib_owned, non_rec = 0, 0, 0
+				for _, p in ipairs(rd.parts) do
+					if not p:find("^item_recipe_") then
+						non_rec = non_rec + 1
+						if B.same_item(p, item) then
+							need_this = need_this + 1
+						elseif counts and B.same_count(counts, p) > 0 then
+							sib_owned = sib_owned + 1
+						end
+					end
+				end
+				if need_this > 0 then
+					local have_this = counts and B.same_count(counts, item) or B.count_owned(item)
+					if have_this < need_this then
+						local ic = B.item_cost(item, 0)
+						if ic >= 600 or item:find("^item_dc_") or sib_owned > 0 then
+							if sib_owned > best_sib or (sib_owned == best_sib and non_rec < best_tot) then
+								best_relic, best_sib, best_tot = relic, sib_owned, non_rec
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+	return best_relic, math.max(0, best_sib), best_tot
+end
+
 function B.cap_allows(item, consumed_n, state, is_core, cost, has_pair, is_pinned, view)
 	if not B.is_cap_item(item) then return true end
+	local bp_free = (state and state.bp_free) or 0
+	-- Achievement Relic / Relic-component bypass: allow owning uncollected relics (even in backpack!)
+	if ACH.is_target_relic(item) and B.count_owned(item) == 0 then
+		if (state and (state.free or 0) > 0) or bp_free >= 1 or (B.is_final_shop and B.is_final_shop()) then
+			return true
+		end
+	end
 	local cap = B.max_items_cap()
 	local cur = B.owned_cap_count(state)
 	local cn = consumed_n or 0
 	if cn >= 1 then return true end
+	local rp_relic, rp_sib = B.target_relic_part(item, state and state.counts)
+	if rp_relic and (cur < cap or (bp_free >= 1 and (rp_sib > 0 or item:find("^item_dc_") ~= nil))) then
+		return true
+	end
 	if cur >= cap then
 		local pair_p, auto_comb, _, miss_other = B.pair_upgrade_info(item, state and state.counts, view)
 		-- Instant auto-combine (0 extra slots after purchase, e.g. Yasha + Kaya -> Y&K, Veil + Soul Booster -> Bloodstone!)
 		if auto_comb then return true end
-		local bp_free = (state and state.bp_free) or 0
 		-- At 6/6 (or transient 7/6 while staging a pair) with a free backpack slot, permit 1 final sibling component.
 		-- A guided build component that is ONE piece away from combining (e.g. Dragon Lance -> Hydra's Breath with
 		-- Specialists Array already owned) earns a backpack slot too: it progresses a guided recipe rather than hoarding.
@@ -4446,13 +4567,23 @@ local function slot_change(item, consumed, state, prof, v, fallback_cost, is_pin
 	-- parent with at most ONE missing piece (e.g. Dragon Lance -> Hydra's Breath: Specialists Array owned,
 	-- only Orb of Venom + recipe missing). These are bought to PROGRESS the build, not for raw stats.
 	local guided_tight = (c_parent ~= nil and c_depth == 1) or (c_pair ~= nil and (pair_miss or 99) <= 1)
-	if not B.cap_allows(item, used_n, state, is_core, c, c_pair ~= nil, is_pinned) then
+	local is_ach_r = ACH.is_target_relic(item) and B.count_owned(item) == 0
+	local ach_rp, ach_rp_sib = B.target_relic_part(item, state.counts)
+	if not is_ach_r and not B.cap_allows(item, used_n, state, is_core, c, c_pair ~= nil, is_pinned) then
 		return -9999, bw * mult, nil, used_eq, used_bp, nil, mult, tag .. "+cap", is_core, used_n
 	end
 
-	-- Allow direct upgrades & instant auto-combines down to mult 0.68 (unless banned/early junk)
+	-- Allow direct upgrades & instant auto-combines down to mult 0.68 (unless banned/early junk).
+	-- Achievement target relics and their crafting parts bypass EARLY_JUNK and low-mult rejection!
 	local min_mult = ((used_n > 0 or is_instant_combine) and not B.EARLY_JUNK[item] and not B.NEVER_BUY[item]) and 0.68
 		or (is_stage_sibling and not B.EARLY_JUNK[item] and not B.NEVER_BUY[item] and 0.74 or 0.78)
+	if is_ach_r then
+		min_mult = 0.0
+		if mult < 0.85 then mult = 0.85 end
+	elseif ach_rp then
+		min_mult = 0.35
+		if mult < 0.76 then mult = 0.76 end
+	end
 	if mult < min_mult and (used_n or 0) >= 2 and consumed_max_c >= 1200 and not B.EARLY_JUNK[item] and not B.NEVER_BUY[item] then
 		-- Combining 2+ owned parts always frees slots and is worth doing even when replay stats
 		-- are silent on this custom-mode item (never hoard gold while ignoring a ready combine)
@@ -4493,6 +4624,7 @@ local function slot_change(item, consumed, state, prof, v, fallback_cost, is_pin
 	local bypass_full = is_instant_combine
 		or (is_stage_sibling and (state.bp_free + bp_freed) >= 1 and (state.cap_items or 0) <= B.max_items_cap())
 		or (guided_tight and (state.bp_free + bp_freed) >= 1)
+		or ((is_ach_r or (ach_rp ~= nil and (ach_rp_sib or 0) > 0)) and (state.bp_free + bp_freed) >= 1)
 	if not out and state.free + main_freed <= 0 and not bypass_full then
 		-- Find weakest replaceable equipped slot, protecting our only pair of boots
 		for i, e in ipairs(state.equipped) do
@@ -4832,6 +4964,20 @@ local function card_option(offer, prof, v, init_state)
 		offer.is_upgrade = (used_n or 0) > 0 or pair_auto_co == true
 		offer.is_boots_upgrade = offer.is_upgrade and ((ITEM_DATA[offer.item] and ITEM_DATA[offer.item].boots == true) or (pair_p_co ~= nil and ITEM_DATA[pair_p_co] and ITEM_DATA[pair_p_co].boots == true) or false)
 		local min_m = offer.is_upgrade and 0.68 or (has_great_aug and 0.74 or 0.78)
+		local ach_relic = ACH.is_target_relic(offer.item) and offer.aug_fit ~= "curse" and B.count_owned(offer.item) == 0
+		local ach_rp, ach_rp_sib = nil, 0
+		if not ach_relic and offer.aug_fit ~= "curse" then
+			ach_rp, ach_rp_sib = B.target_relic_part(offer.item, state and state.counts)
+		end
+		offer.is_ach_relic = ach_relic
+		offer.is_ach_relic_part = ach_rp ~= nil
+		if ach_relic then
+			min_m = 0.0
+			offer.tag = "ach_relic"
+		elseif ach_rp then
+			min_m = 0.35
+			offer.tag = "ach_part->" .. tostring(ach_rp):gsub("^item_dc_", ""):gsub("^item_", "")
+		end
 		if mult < min_m then return gain + aug_neg * 1.65, replaced end
 		-- Strongly reject cursed (Eldritch / Stage 3 negative) items unless the host is an essential core item
 		if aug_neg < 0 and not is_core and mult < 1.15 then
@@ -4848,6 +4994,19 @@ local function card_option(offer, prof, v, init_state)
 				commit_bonus = commit_bonus + 360
 				if state and (state.free or 0) == 1 then commit_bonus = commit_bonus + 280 end
 			end
+		end
+		if ach_relic then
+			local rnd = B.current_round and B.current_round() or 0
+			local real_n = state and (state.real_items or 0) or 0
+			if B.is_final_shop and B.is_final_shop() then
+				commit_bonus = commit_bonus + 4200
+			elseif not replaced then
+				commit_bonus = commit_bonus + ((rnd >= 3 or real_n >= 1 or offer.is_upgrade or offer.pinned) and 3200 or 1650)
+			elseif rnd >= 5 then
+				commit_bonus = commit_bonus + 2400
+			end
+		elseif ach_rp then
+			commit_bonus = commit_bonus + (ach_rp_sib > 0 and 2100 or 1250)
 		end
 		-- Scale positive item-attached augments by how well the host item fits our build:
 		-- full value (1.0-1.20x) on core/guided items, strong (0.82x) on solid items, blocked on junk (<0.74).
@@ -4945,13 +5104,28 @@ local function lto_option(entry, prof, v, is_bot)
 	elseif item:find("^item_dark_carnival_relic_") then
 		local relic = item:gsub("^item_dark_carnival_relic_", "")
 		local tier = SOUVENIR_TIER[relic] or "C"
-		local val = TIER_GOLD[tier] or 900
-		if v and v.souvenirs and v.souvenirs[relic] and (v.souvenirs[relic].n or 0) >= 8 and v.souvenirs[relic].wr then
+		local val = TIER_GOLD[tier] or 1900
+		local wr_good = false
+		if v and v.souvenirs and v.souvenirs[relic] and (v.souvenirs[relic].n or 0) >= 6 and v.souvenirs[relic].wr then
 			local sv = v.souvenirs[relic]
-			local delta = (sv.wr - (v.data.wr or 0.5)) * (sv.n / (sv.n + 25))
-			val = val * B.clamp(1 + delta * 3.0, 0.55, 1.55)
+			local base_wr = v.data.wr or 0.5
+			local delta = (sv.wr - base_wr) * (sv.n / (sv.n + 20))
+			val = val * B.clamp(1 + delta * 3.4, 0.50, 1.65)
+			if sv.wr >= base_wr - 0.015 then
+				wr_good = true
+				val = math.max(val, (entry.price or 0) * 1.18)
+			end
+		elseif tier == "S" or tier == "A" or tier == "B" then
+			val = math.max(val, (entry.price or 0) * (tier == "S" and 1.45 or (tier == "A" and 1.28 or 1.12)))
 		end
 		entry.note, entry.tag = string.format(S.why_tier, tier), "relic_" .. tier
+		entry.is_good_souvenir = (tier == "S" or tier == "A" or tier == "B" or wr_good)
+		if ACH.souvenir_mode() and not ACH.has_souvenir(relic) then
+			local rnd = B.current_round and B.current_round() or 0
+			val = val + (rnd >= 4 and 4600 or 2800)
+			entry.tag = "ach_souvenir"
+			entry.is_good_souvenir = true
+		end
 		entry.worth = function() return val end
 		entry.apply = function() end
 	elseif TOOL_GOLD[item] then
@@ -4973,13 +5147,22 @@ local function lto_option(entry, prof, v, is_bot)
 		end
 		entry.worth = function(state)
 			local gain, _, replaced, _, _, _, mult, tag, is_core = slot_change(item, {}, state, prof, v, entry.price)
-			entry.tag, entry.mult, entry.is_core = "lto:" .. (tag or ""), mult, is_core
-			if mult < 0.76 then return gain + aug_neg * 1.65, replaced end
+			local lto_ach_r = ACH.is_target_relic(item) and B.count_owned(item) == 0 and aug_neg >= 0
+			local lto_ach_p, lto_ach_sib = nil, 0
+			if not lto_ach_r and aug_neg >= 0 then
+				lto_ach_p, lto_ach_sib = B.target_relic_part(item, state and state.counts)
+			end
+			entry.is_ach_relic = lto_ach_r
+			entry.is_ach_relic_part = lto_ach_p ~= nil
+			entry.tag, entry.mult, entry.is_core = lto_ach_r and "lto:ach_relic" or ("lto:" .. (tag or "")), mult, is_core
+			local min_lm = lto_ach_r and 0.0 or (lto_ach_p and 0.35 or 0.76)
+			if mult < min_lm then return gain + aug_neg * 1.65, replaced end
 			if aug_neg < 0 and not is_core and mult < 1.15 then
 				return gain + aug_pos * 0.45 + aug_neg * 1.95 - 450, replaced
 			end
+			local ach_b = lto_ach_r and 3400 or (lto_ach_p and (lto_ach_sib > 0 and 1900 or 1150) or 0)
 			local aug_scale = mult >= 1.05 and (has_great_aug and 1.18 or 1.00) or (mult >= 0.85 and 0.74 or 0.35)
-			return gain + aug_pos * aug_scale + aug_neg * 1.45, replaced
+			return gain + ach_b + aug_pos * aug_scale + aug_neg * 1.45, replaced
 		end
 		entry.apply = function(state) apply_purchase(item, {}, state, prof, v, entry.price) end
 	end
@@ -5042,7 +5225,8 @@ function B.craft_option(entry, prof, v, init_state)
 		local slot_relief = (un >= 2 and (cap_n >= 6 and 2400 or 1650) or (cap_n >= 6 and 1100 or 750))
 		entry.is_core = is_core or ((mult or 0) >= 0.80) or (un >= 2 and (mult or 0) >= 0.68)
 		local floor_val = ((mult or 0) >= 0.72) and ((entry.price or 0) * 1.38 + slot_relief) or (gain + slot_relief)
-		return math.max(gain + slot_relief, floor_val), replaced
+		local ach_c = (ACH.is_target_relic(item) and B.count_owned(item) == 0) and 2400 or 0
+		return math.max(gain + slot_relief, floor_val) + ach_c, replaced
 	end
 	entry.apply = function(state) apply_purchase(item, consumed, state, prof, v, entry.price) end
 	return entry
@@ -5112,7 +5296,7 @@ local function plan_shop(options, money, state, prof)
 	state.money = money
 	for _, o in ipairs(options) do
 		local g, rep = o.worth(state)
-		if g and g > 0 and o.item and o.kind ~= "affix" then
+		if g and g > 0 and o.item and o.kind ~= "affix" and not o.is_ach_relic and not o.is_ach_relic_part then
 			local iname = o.item
 			if plan_set[iname] then
 				g = g * 1.18
@@ -5134,7 +5318,7 @@ local function plan_shop(options, money, state, prof)
 	local part_slots_free = ((state and state.free) or 0) + ((state and state.bp_free) or 0)
 	for _, o in ipairs(options) do
 		if o.kind == nil and o.parts and o.slot ~= nil and (o.cost or 0) > money and part_slots_free > 0 then
-			local want = o.pinned or o.is_core
+			local want = o.pinned or o.is_core or o.is_ach_relic or o.is_ach_relic_part
 				or (o.is_upgrade and (o.mult or 0) >= 0.85)
 				or (o.mult or 0) >= 0.90
 				or (final_s and (o.mult or 0) >= 0.78 and (o.gain or 0) > 0)
@@ -5148,12 +5332,13 @@ local function plan_shop(options, money, state, prof)
 					local base_w = item_worth(part.item, prof or {}, 0, part.price or 0)
 						if not base_w then base_w = (part.price or 0) * 0.94 end
 					local pw = base_w * 0.92 + ((unowned_non_recipe <= 1) and 650 or 0)
-					pw = pw + (o.pinned and 140 or 0)
+					pw = pw + (o.pinned and 140 or 0) + (o.is_ach_relic and 1400 or (o.is_ach_relic_part and 750 or 0))
 					local pin = part.item or ("row:" .. tostring(part.index))
 					local ptag = string.format("шаг->%s:%s",
 						tostring(o.item):gsub("^item_", ""), tostring(pin):gsub("^item_", ""))
 					local popt = { kind = "part", item = o.item, slot = o.slot, parts = o.parts,
 						cost = part.price, tag = ptag, mult = o.mult, is_core = o.is_core,
+						is_ach_relic = o.is_ach_relic, is_ach_relic_part = o.is_ach_relic_part,
 						is_upgrade = true, is_save_step = true, pinned = o.pinned,
 						parent_cost = o.cost, parent_item = o.item, part_item = part.item }
 					popt.worth = function() return pw end
@@ -5195,9 +5380,10 @@ local function plan_shop(options, money, state, prof)
 		local cur_cap_sv = B.owned_cap_count(state)
 		local cap_sv = B.max_items_cap()
 		for _, o in ipairs(options) do
-			local high_prio = o.is_core or (o.is_upgrade and (o.mult or 0) >= 0.95) or ((o.mult or 0) >= 1.15 and o.parts)
+			local ach_r_sv = ACH.is_target_relic(o.item) and o.aug_fit ~= "curse" and B.count_owned(o.item) == 0
+			local high_prio = o.is_core or (o.is_upgrade and (o.mult or 0) >= 0.95) or ((o.mult or 0) >= 1.15 and o.parts) or ach_r_sv
 			if final_s then high_prio = (o.pinned == true) end  -- in the final lap ONLY a locked card may hold the reserve
-			local allowed_sv = ((cur_cap_sv < cap_sv) or o.is_upgrade or (not B.is_cap_item(o.item))) or (final_s and o.pinned)
+			local allowed_sv = ((cur_cap_sv < cap_sv) or o.is_upgrade or (not B.is_cap_item(o.item))) or (final_s and o.pinned) or ach_r_sv
 			if allowed_sv and high_prio and o.kind ~= "craft" and o.item and o.cost and o.cost > money and o.gain and o.gain > lambda * o.cost and o.aug_fit ~= "curse" then
 				local min_frac = o.parts and 0.30 or 0.58
 				if money >= o.cost * min_frac or (o.cost - money) <= 2000 or o.pinned then
@@ -5217,14 +5403,25 @@ local function plan_shop(options, money, state, prof)
 		for _, o in ipairs(options) do
 			if not o.order and o.cost and (o.cost > 0 or (o.kind == "craft" and o.cost == 0)) and o.cost <= money then
 				local blocked_by_save = false
-				if save_target and o.kind ~= "life" and o.kind ~= "craft" and not o.is_save_step then
+				local same_save_step = o.is_save_step and save_target and o.parent_item == save_target.item
+				if save_target and o.kind ~= "life" and o.kind ~= "craft" and not same_save_step then
 					if save_target.kind == "craft" then
 						-- Protect gold for pending inventory recipe combine (only allow cheap critical scrolls/shard if rich)
 						local keep_need = save_target.cost * 0.85
 						if (money - o.cost) < keep_need and not (o.item == "item_aghanims_shard" and money >= o.cost + save_target.cost * 0.5) then
 							blocked_by_save = true
 						end
+					elseif o.kind == "part" and not final_s then
+						-- Never spend gold reserved for save_target on an unrelated card's partial component
+						if not (o.is_ach_relic and not save_target.is_ach_relic) then
+							if (money - o.cost) < save_target.cost * 0.65 then
+								blocked_by_save = true
+							end
+						end
 					elseif not o.is_core
+						and not o.is_ach_relic
+						and not o.is_ach_relic_part
+						and not o.is_good_souvenir
 						and not o.is_boots_upgrade
 						and not (o.is_upgrade and (o.mult or 0) >= 0.96)
 						and not (o.item and B.is_part_of(o.item, save_target.item)) then
@@ -5236,7 +5433,7 @@ local function plan_shop(options, money, state, prof)
 				if not blocked_by_save then
 					local gain, replaced = o.worth(state)
 					-- Guard low late-game lambda: slot replacements still require strong items
-					local quality_ok = (not replaced) or o.kind == "craft" or o.is_core or (o.mult or 0) >= 0.92
+					local quality_ok = (not replaced) or o.kind == "craft" or o.is_core or (o.mult or 0) >= 0.92 or ACH.is_target_relic(o.item)
 					local net = quality_ok and (gain - lam * o.cost) or -9999
 					if net > 0 and (not best or net > best_net) then best, best_net = o, net end
 					o.net, o.replaced_now = net, replaced
@@ -5298,9 +5495,20 @@ local function read_shop()
 			offer.slot = i
 			-- Sync with direct dark_carnival_lock_item toggle memory (never double-toggle a pinned card!)
 			B.locked_slots = B.locked_slots or {}
+			B.lock_pending = B.lock_pending or {}
 			local tracked = B.locked_slots[i]
+			local pend = B.lock_pending[i]
+			local now_rs = os.clock()
+			if pend and now_rs >= (pend.until_t or 0) then
+				B.lock_pending[i] = nil
+				pend = nil
+			end
 			if offer.item then
-				if offer.pinned then
+				if pend and pend.item == offer.item then
+					-- Trust our just-sent lock/unlock until server round-trip updates Panorama classes
+					offer.pinned = pend.want
+					if pend.want then B.locked_slots[i] = offer.item else B.locked_slots[i] = nil end
+				elseif offer.pinned then
 					B.locked_slots[i] = offer.item
 				elseif tracked == offer.item then
 					offer.pinned = true
@@ -5917,7 +6125,12 @@ local function draw_sockets()
 	local view = sockets.view
 	if not view then return end
 	if not grid_open() then sockets.view = nil; return end
-	local c = {accent = Menu.Style("primary"), bg = Menu.Style("additional_background")}
+	local tc = os.clock()
+	if not sockets._style or tc >= (sockets._style_t or 0) then
+		sockets._style = {accent = Menu.Style("primary"), bg = Menu.Style("additional_background")}
+		sockets._style_t = tc + 0.50
+	end
+	local c = sockets._style
 	-- augments in backpack items do nothing until the item is equipped
 	for _, cell in ipairs(view.cells) do
 		local r = cell.rect
@@ -6047,10 +6260,13 @@ local function souvenir_stats(v, relic)
 	return st
 end
 
--- replay data beats the tier list; the tier list only decides when no card has data
+-- replay data beats the tier list; the tier list only decides when no card has data.
+-- When Achievement Souvenir mode is on, uncollected souvenirs always take priority over already collected ones.
 local function best_souvenir(dialog_panel)
 	local best, best_points, best_panel
+	local best_new, best_new_points, best_new_panel
 	local v = stats_view()
+	local ach_sv = ACH.souvenir_mode()
 	each_child(dialog_panel, function(p)
 		if not (p:GetID() or ""):match("^EventOption%d+$") then return end
 		local relic = card_souvenir(p)
@@ -6062,9 +6278,17 @@ local function best_souvenir(dialog_panel)
 			-- a handful of runs barely counts: 4 runs once beat 70 just by luck
 			if st.wr and st.runs >= 2 then points = points + (st.wr - v.data.wr) * 100 * st.runs / (st.runs + 25) end
 		end
-		if relic and (not best_points or points > best_points) then best, best_points, best_panel = relic, points, p end
+		if relic then
+			if not best_points or points > best_points then best, best_points, best_panel = relic, points, p end
+			if ach_sv and not ACH.has_souvenir(relic) then
+				if not best_new_points or points > best_new_points then best_new, best_new_points, best_new_panel = relic, points, p end
+			end
+		end
 		return false
 	end)
+	if ach_sv and best_new then
+		return best_new, best_new_points, best_new_panel
+	end
 	return best, best_points, best_panel
 end
 
@@ -6215,6 +6439,33 @@ local function npc_target(panel)
 		end
 		return target, hint
 	end
+	if dnpc:find("egg_keeper", 1, true) or dnpc:find("egg", 1, true) then
+		local egg_opt = option_panel(panel, "egg_keeper_turn_in_egg") or option_panel(panel, "egg_keeper_take_egg")
+		if egg_opt then return egg_opt, hint end
+		-- Fallback: pick the first visible non-leave option card in Egg Keeper's dialog
+		local leave_re = {"LEAVE", "DECLINE", "NO THANKS", "NEVERMIND", "CANCEL", "CLOSE", "REFUSE", "PASS",
+			"УЙТИ", "ОТКАЗ", "НЕ НАДО", "ОТМЕНА", "ЗАКРЫТЬ", "ПОКИНУТЬ", "ОСТАВИТЬ", "НЕТ"}
+		local fallback_opt
+		each_child(panel, function(p)
+			if fallback_opt or not p:IsVisible() then return false end
+			local id = p:GetID() or ""
+			if not id:match("^EventOption%d+$") then return end
+			local is_leave = false
+			each_child(p, function(c)
+				if is_leave or not c:IsVisible() then return false end
+				local t = text_of(c)
+				if t and t ~= "" then
+					local ut = upper(t)
+					for _, w in ipairs(leave_re) do
+						if ut:find(w, 1, true) then is_leave = true break end
+					end
+				end
+			end)
+			if not is_leave then fallback_opt = p end
+			return false
+		end)
+		if fallback_opt then return fallback_opt, hint end
+	end
 	return option_panel(panel, key), hint
 end
 
@@ -6298,12 +6549,14 @@ local function option_stats(panel)
 	local kind, short = STATS.npc_kind(dialog.npc)
 	local options = v and v.dialogs[kind] or {}
 	local out = {}
-	for key in pairs(OPTION_TITLES) do
-		if key:sub(1, #short + 1) == short .. "_" then
-			local card = option_panel(panel, key)
-			local o = card and options[key:sub(#short + 2)]
-			if o then
-				out[card:GetID()] = {wr = o.wr, runs = o.picked or 0, pick = o.offered >= 3 and o.pick_rate or nil}
+	if short and short ~= "" then
+		for key in pairs(OPTION_TITLES) do
+			if key:sub(1, #short + 1) == short .. "_" then
+				local card = option_panel(panel, key)
+				local o = card and options[key:sub(#short + 2)]
+				if o then
+					out[card:GetID()] = {wr = o.wr, runs = o.picked or 0, pick = o.offered >= 3 and o.pick_rate or nil}
+				end
 			end
 		end
 	end
@@ -6395,7 +6648,12 @@ end
 local function draw_npc()
 	local panel = find("EventNPCDialog")
 	if not B.npc_panel_visible(panel) then npc_view = {at = 0, cards = {}}; return end
-	local bg = Menu.Style("additional_background")
+	local tc = os.clock()
+	if not npc_view._bg or tc >= (npc_view._bg_t or 0) then
+		npc_view._bg = Menu.Style("additional_background")
+		npc_view._bg_t = tc + 0.50
+	end
+	local bg = npc_view._bg
 	local view = read_npc_view(panel)
 	local target_id, hint = view.target_id, view.hint
 	for _, card in ipairs(view.cards) do
@@ -6898,6 +7156,7 @@ end
 
 -- Auto-click helper for "CRAFTABLE FROM INVENTORY:" recipe buttons (fallback when recipe ID is unknown)
 B.BUY_CRAFT_JS = [[
+(function() {
 try {
   var root = $.GetContextPanel();
   var badRe = /(life|reroll|refresh|replace|tome|socket|scroll|enchant|lock|pin|tool|жизн|обнов|переброс|заменит|сменит|свиток|свитк|сокет|ячейк|реролл|книг|фолиант|примочк|закреп)/i;
@@ -6941,6 +7200,7 @@ try {
     $.DispatchEvent('Activated', tgt, 'mouse');
   }
 } catch (e) {}
+})();
 ]]
 
 -- Auto-click helper for "CRAFTABLE FROM INVENTORY:" recipe buttons (Way 2: root search by itemname / price / index)
@@ -6949,6 +7209,7 @@ function B.buy_craft_by_root_js(craft_idx, item_name, price)
 	if not (hud and hud:IsValid()) then return false end
 	local safe_name = tostring(item_name or ""):gsub("[^%w_]", "")
 	local js = string.format([[
+(function() {
 try {
   var hud = $.GetContextPanel();
   var basic = hud && hud.FindChildTraverse ? hud.FindChildTraverse('BasicItemsContainer') : null;
@@ -7047,6 +7308,7 @@ try {
   }
   if (pick && wantIdx >= -1) $.DispatchEvent('Activated', pick, 'mouse');
 } catch (e) {}
+})();
 ]], safe_name, math.floor(price or 0), math.floor(craft_idx or 0))
 	local ok = pcall(Engine.RunScript, js, hud)
 	return ok == true
@@ -7122,9 +7384,12 @@ function B.send_lock_item(slot_idx, item_name, want_lock)
 	local idx = math.floor(slot_idx)
 	if idx < 0 then return false end
 	B.locked_slots = B.locked_slots or {}
+	B.lock_pending = B.lock_pending or {}
 	local ok = pcall(net.send, "dark_carnival_lock_item", {{"item_index", idx}})
 	if not ok then return false end
-	if want_lock then
+	local wl = want_lock == true
+	B.lock_pending[idx] = {item = item_name, want = wl, until_t = os.clock() + 1.4}
+	if wl then
 		B.locked_slots[idx] = item_name or true
 	else
 		B.locked_slots[idx] = nil
@@ -7145,8 +7410,8 @@ function B.manage_pins(money)
 	local v = shop.view
 	local st = shop.state
 
-	-- Score every shop card to choose up to 2 best unaffordable wanted cards (plus any actively started crafts!)
-	local want_map, cands = {}, {}
+	-- Score every shop card once and cache per-offer metadata so Pass 1 & Pass 2 NEVER disagree.
+	local want_map, cands, meta = {}, {}, {}
 	for _, o in ipairs(shop.offers or {}) do
 		if o.item and o.slot ~= nil then
 			local owned_all, owned_real, missing_n = B.card_part_counts(o)
@@ -7158,14 +7423,34 @@ function B.manage_pins(money)
 			local c_pair = B.owned_pair_upgrade(o.item, counts, v)
 			local is_guided_boot = o.is_boots_upgrade and (o.is_core or c_boot_p or (o.mult or 0) >= 1.0)
 			local started_craft = owned_real > 0 or buyer.crafted_items[o.item] == true
+			local is_ach_relic = ACH.is_target_relic(o.item) and (o.aug_fit ~= "curse") and (not already_have)
+			local ach_rp_pin, ach_rp_sib_pin = nil, 0
+			if not is_ach_relic and o.aug_fit ~= "curse" then
+				ach_rp_pin, ach_rp_sib_pin = B.target_relic_part(o.item, counts)
+			end
+			local is_ach_part = ach_rp_pin ~= nil
 			local cap_ok = B.cap_allows(o.item, eff_owned, st, o.is_core, o.cost, c_pair ~= nil, o.pinned)
+			local why_pin = started_craft and "начатый крафт"
+				or (is_ach_relic and "реликвия")
+				or (is_ach_part and "часть реликвии")
+				or ((save_it ~= nil and o.item == save_it) and "копим")
+				or (o.is_core and "кор")
+				or "билд"
+			meta[o] = {
+				missing_n = missing_n, already_have = already_have, is_banned = is_banned,
+				is_curse_noncore = is_curse_noncore, started_craft = started_craft,
+				is_ach_relic = is_ach_relic, is_ach_part = is_ach_part, cap_ok = cap_ok,
+				why_pin = why_pin,
+			}
 			-- Preserve an already-pinned wanted card even once affordable (don't unpin it right before buying it!)
 			if (not already_have) and (not is_banned) and (not is_curse_noncore) and missing_n > 0
-				and (started_craft or cap_ok) and ((o.cost or 0) > money or o.pinned) then
+				and (started_craft or cap_ok or is_ach_relic or is_ach_part) and ((o.cost or 0) > money or o.pinned) then
 				local gain_ok = started_craft or (o.gain == nil) or (o.gain > 0)
 				local is_good_part = c_parent ~= nil and c_depth == 1 and (o.mult or 0) >= 0.90 and not B.is_raw_component(o.item)
 				local is_good_upg = (o.is_upgrade and owned_real > 0 and (o.mult or 0) >= 0.85) or is_guided_boot
 				local is_wanted = started_craft
+					or is_ach_relic
+					or is_ach_part
 					or (gain_ok and (
 						(save_it ~= nil and o.item == save_it)
 						or (o.is_core and (o.mult or 0) >= 0.88)
@@ -7176,6 +7461,8 @@ function B.manage_pins(money)
 					))
 				if is_wanted then
 					local pri = (started_craft and 5000 or 0)
+						+ (is_ach_relic and 4200 or 0)
+						+ (is_ach_part and (ach_rp_sib_pin > 0 and 2700 or 1900) or 0)
 						+ (o.is_core and 2900 or 0)
 						+ (c_pair and 1800 or 0)
 						+ (is_good_upg and 1400 or 0)
@@ -7183,16 +7470,14 @@ function B.manage_pins(money)
 						+ (is_good_part and 950 or 0)
 						+ ((save_it and o.item == save_it) and 1100 or 0)
 						+ ((o.mult or 0) * 500)
-					cands[#cands + 1] = {o = o, pri = pri, force = started_craft}
+					-- Only off-build pure relics count against the 1-relic pin quota; core/started crafts keep normal build slots!
+					local offbuild_relic = is_ach_relic and not o.is_core and not started_craft
+					cands[#cands + 1] = {o = o, pri = pri, force = started_craft, offbuild_relic = offbuild_relic}
 				end
 			end
 		end
 	end
-	-- Pin contest with INERTIA (user report: save target kept nudging the two good pins out by 1-2 points,
-	-- churning sange -> veil -> yasha -> janggo inside ONE visit). A card we already pinned gets +1500 in the
-	-- contest, and the active save target (the thing we're saving gold for) is auto-reserved a slot - it must
-	-- be beaten by a REAL margin, not by evaluation noise. A pinned card loses its slot only to a much better
-	-- card or to invalidation (owned/banned/curse/cap-blocked/missing nothing), never to a point or two.
+	-- Pin contest with INERTIA: an already-pinned card gets +1500 so evaluation noise never churns pins.
 	local cand_score = {}
 	for _, c in ipairs(cands) do
 		local sc = c.pri + (c.o.pinned and 1500 or 0)
@@ -7201,17 +7486,19 @@ function B.manage_pins(money)
 		cand_score[c.o] = sc
 	end
 	table.sort(cands, function(a, b) return (a.score or 0) > (b.score or 0) end)
-	-- Hard cap at 2 pinned shop cards (leave at least 1 of 3 slots rotating every backstage so Aghanim's/Octarine/T3 boots can roll!).
+	-- Hard cap at 2 pinned shop cards (and at most 1 off-build achievement relic pin so 1 slot stays for core build!).
 	local max_pins = 2
-	local kept_pins = 0
+	local kept_pins, kept_relic_pins = 0, 0
 	for _, c in ipairs(cands) do
 		if kept_pins < max_pins then
-			want_map[c.o] = true
-			kept_pins = kept_pins + 1
+			if not c.offbuild_relic or kept_relic_pins < 1 then
+				want_map[c.o] = true
+				kept_pins = kept_pins + 1
+				if c.offbuild_relic then kept_relic_pins = kept_relic_pins + 1 end
+			end
 		end
 	end
-	-- Deterministic excess eviction: if more than max_pins are currently pinned, the LOWEST-scored
-	-- un-wanted pinned cards are evicted first (before any 'mult < 0.82' style heuristic can misfire).
+	-- Deterministic excess eviction: if more than max_pins are currently pinned, evict the lowest-scored unwanted card first.
 	local pinned_list = {}
 	for _, o in ipairs(shop.offers or {}) do
 		if o.pinned then
@@ -7230,36 +7517,51 @@ function B.manage_pins(money)
 	end
 
 	for _, o in ipairs(shop.offers or {}) do
-		if o.item and o.slot ~= nil then
-			local owned_all, owned_real, missing_n = B.card_part_counts(o)
-			local eff_owned = math.max(owned_all, B.effective_owned_parts(o, counts))
-			local already_have = B.count_owned(o.item) > 0
-			local is_banned = B.NEVER_BUY[o.item] == true
-			local is_curse_noncore = (o.aug_fit == "curse") and not o.is_core
-			local started_craft = owned_real > 0 or buyer.crafted_items[o.item] == true
-			local c_pair = B.owned_pair_upgrade(o.item, counts, v)
-			local cap_ok = B.cap_allows(o.item, eff_owned, st, o.is_core, o.cost, c_pair ~= nil, o.pinned)
+		local m = meta[o]
+		if m and o.item and o.slot ~= nil then
 			local want_pin = want_map[o] == true
-			local want_unpin = o.pinned and (already_have or is_banned or missing_n == 0 or is_curse_noncore
-				or (not cap_ok and not started_craft)
-				or forced_unpin[o] == true
-				or ((not want_pin) and (o.mult or 0) < 0.82 and not started_craft))
-			local pk = string.format("slot:%d:%s:%s", math.floor(o.slot), o.item, want_pin and "1" or "0")
-			if (want_pin and not o.pinned) or want_unpin then
-				-- dark_carnival_lock_item is a SERVER TOGGLE: send strictly ONCE per (slot, item, state) so we never unpin ourselves!
+			local hard_invalid = m.already_have or m.is_banned or m.missing_n == 0 or m.is_curse_noncore
+			local ach_exempt = m.is_ach_relic or m.is_ach_part
+			local do_pin = want_pin and (not o.pinned)
+			local unpin_why = nil
+			if (not want_pin) and o.pinned then
+				if m.already_have then unpin_why = "уже куплен"
+				elseif m.is_banned then unpin_why = "в бане"
+				elseif m.missing_n == 0 then unpin_why = "собран"
+				elseif m.is_curse_noncore then unpin_why = "проклятье"
+				elseif forced_unpin[o] then unpin_why = "лимит пинов"
+				elseif (not m.cap_ok) and (not m.started_craft) and (not ach_exempt) then unpin_why = "лимит слотов"
+				elseif (o.mult or 0) < 0.82 and (not m.started_craft) and (not ach_exempt) then
+					unpin_why = (ACH.is_relic(o.item) and ACH.has_relic(o.item)) and "реликвия уже в ачивке" or "слабый предмет"
+				end
+			end
+			local do_unpin = unpin_why ~= nil
+			-- Never unpin a card we JUST pinned in this exact shop visit unless it became hard-invalid!
+			local pin_k = string.format("slot:%d:%s:1", math.floor(o.slot), o.item)
+			if do_unpin and (not hard_invalid) and (buyer.pin_tries[pin_k] or 0) > 0 then
+				do_unpin = false
+			end
+			if do_pin or do_unpin then
+				local target_state = do_pin
+				local pk = string.format("slot:%d:%s:%s", math.floor(o.slot), o.item, target_state and "1" or "0")
+				-- dark_carnival_lock_item is a SERVER TOGGLE: send strictly ONCE per (slot, item, state)!
 				local tries = buyer.pin_tries[pk] or 0
 				if tries < 1 then
 					buyer.pin_tries[pk] = 1
-					-- Clear opposite-state guard in case we later want to unpin this same card after buying it
-					local opp = string.format("slot:%d:%s:%s", math.floor(o.slot), o.item, want_pin and "0" or "1")
-					buyer.pin_tries[opp] = nil
-					if B.send_lock_item(o.slot, o.item, want_pin) then
-						o.pinned = want_pin
+					if hard_invalid and do_unpin then
+						buyer.pin_tries[pin_k] = nil
+					end
+					if B.send_lock_item(o.slot, o.item, target_state) then
+						o.pinned = target_state
 						shop.next = 0
-						buyer.pin_next = t + 0.35
-						Log.Write(string.format("[Build] %s %s (слот %d, dark_carnival_lock_item)",
-							want_pin and "Закрепили" or "Открепили",
-							(o.item or "?"):gsub("^item_", ""), math.floor(o.slot + 1)))
+						buyer.pin_next = t + 0.45
+						local pmsg = string.format("[Build] %s %s (слот %d, %s)",
+							target_state and "Закрепили" or "Открепили",
+							(o.item or "?"):gsub("^item_", ""), math.floor(o.slot + 1),
+							target_state and m.why_pin or tostring(unpin_why))
+						Log.Write(pmsg)
+						local sh_p = __require("assets.shared")
+						if sh_p and sh_p.push_log then sh_p.push_log(pmsg) end
 						return true
 					end
 				end
@@ -7317,19 +7619,46 @@ function B.pick_partial_craft(money)
 		end
 	end
 	local lam = shop.lambda or 0.90
+	local final_s = B.is_final_shop and B.is_final_shop() or false
 	local st_item = shop.save_target and shop.save_target.kind ~= "craft" and shop.save_target.item or nil
 	local st_cost = shop.save_target and shop.save_target.cost or 0
-	local protect_save = st_item ~= nil and st_cost > 0 and money >= st_cost * 0.50
-		and (shop.save_target.is_core == true or B.plan_index(st_item) ~= nil)
+	-- Find any card we ALREADY started crafting (or pinned/core/relic save target) so we don't fragment saved gold
+	-- onto a brand-new unrelated partial craft (e.g. buying Boots of Elves for Yasha right after pinning Consecrated Wraps!).
+	local active_started, active_next_need = nil, 0
+	if not final_s then
+		for _, o in ipairs(shop.offers or {}) do
+			if o.item and o.parts and B.count_owned(o.item) == 0 then
+				local _, or_n, miss_n = B.card_part_counts(o)
+				local is_st = (or_n > 0) or (buyer.crafted_items and buyer.crafted_items[o.item] == true)
+				if miss_n > 0 and (is_st or o.pinned or (st_item ~= nil and o.item == st_item)) then
+					local np = B.next_unowned_part(o, nil, nil)
+					local need_p = (np and np.price) or o.cost or 0
+					if is_st or (st_item ~= nil and o.item == st_item and (o.pinned or o.is_core or o.is_ach_relic or B.plan_index(o.item) ~= nil)) then
+						if not active_started or is_st then
+							active_started = o
+							active_next_need = need_p
+						end
+					end
+				end
+			end
+		end
+	end
+	local protect_save = (not final_s) and (
+		(active_started ~= nil and (active_next_need <= 0 or money >= active_next_need * 0.45))
+		or (st_item ~= nil and st_cost > 0 and money >= st_cost * 0.40
+			and (shop.save_target.pinned == true or shop.save_target.is_core == true or shop.save_target.is_ach_relic == true or B.plan_index(st_item) ~= nil))
+	)
 	local best_offer, best_part, best_score
 	for _, o in ipairs(shop.offers or {}) do
 		local k = (o.item or "?") .. ":" .. tostring(o.slot or 0)
 		if o.parts and #o.parts >= 2 and o.slot ~= nil and not buyer.skip[k] and B.count_owned(o.item) == 0 then
 			local owned_n, owned_real, _, non_rec_miss = B.card_part_counts(o)
 			local is_curse_noncore = (o.aug_fit == "curse") and not o.is_core
-			local is_save_card = st_item ~= nil and o.item == st_item
-			-- Don't blow saved gold on an unrelated non-core partial craft (e.g. Specialist's Array when saving 1868/3340 for Soul Booster!)
-			if protect_save and not is_save_card and owned_real == 0 and not o.is_core then
+			local is_save_card = (st_item ~= nil and o.item == st_item) or (active_started ~= nil and o.item == active_started.item)
+			local is_ach_r_pc = ACH.is_target_relic(o.item) and (o.aug_fit ~= "curse")
+			local save_is_ach = active_started and active_started.is_ach_relic == true
+			-- Don't blow saved gold on a brand-new unrelated partial craft when an active started/pinned/save card is waiting!
+			if protect_save and not is_save_card and owned_real == 0 and not (is_ach_r_pc and not save_is_ach) then
 				-- skip
 			else
 			local full_item_c = B.item_cost(o.item, o.cost or 0)
@@ -7520,7 +7849,7 @@ function B.can_reroll(money, life, want_max_life)
 				local need_g = math.max(o.cost or 0, o.parts_sum or 0)
 				local owned_all = math.max(B.card_part_counts(o), B.effective_owned_parts(o, counts))
 				local has_pair = B.owned_pair_upgrade(o.item, counts, shop.view) ~= nil
-				if need_g > 0 and money >= need_g and (o.mult or 0) >= 0.80
+				if need_g > 0 and money >= need_g and ((o.mult or 0) >= 0.80 or o.is_ach_relic or o.is_ach_relic_part)
 					and B.cap_allows(o.item, owned_all, shop.state, o.is_core, o.cost, has_pair, true)
 					and B.all_parts_buyable(o) and B.slots_can_fit(o) then
 					return false, nil
@@ -7959,10 +8288,9 @@ function B.try_auto_socket_loose(sync_only)
 	local gopen = grid_open()
 	local active_ui = gopen or shop_open() or B.pending_loose_move ~= nil
 	local has_q = (B.loose_queue and #B.loose_queue > 0) and not (B.sockets_full_sig and B.sockets_full_sig == B.last_inv_sig)
-	-- Only scan Abilities.GetAll() rapidly while the socket grid/shop is open or a move is in-flight;
-	-- during big combat waves (hundreds of creeps/abilities), skip Abilities.GetAll() / Entities.GetAll()
-	-- completely when outside airlock, grid is closed, and inventory hasn't changed.
-	B.loose_next = t + (active_ui and 0.30 or (has_q and 1.1 or 2.5))
+	-- Only scan Abilities.GetAll() rapidly while the socket grid is open or a move is in-flight;
+	-- when sync_only (shop open, grid closed), 0.90s is plenty and avoids hammering Abilities.GetAll() during shopping!
+	B.loose_next = t + ((gopen or B.pending_loose_move ~= nil) and 0.30 or (sync_only and 0.90 or (has_q and 1.1 or 2.5)))
 	if not sync_only and not active_ui and B.seen_affixes ~= nil then
 		local sh_al = __require("assets.shared")
 		local in_al = sh_al and sh_al.in_airlock
@@ -8081,9 +8409,13 @@ function B.try_auto_socket_loose(sync_only)
 			if ok_v and val then
 				B.loose_click_sig = psig
 				B.loose_next = t + 0.75
+				B.socket_changed_at = t
 				pcall(Engine.RunScript, B.CLICK_SOCKET_JS, sock.panel)
 				Log.Write(string.format("[Build] Клик по сокету %d предмета %s для примочки (%s)",
 					math.floor(sock.index), Ability.GetName(item), tostring(view.placing.ability or "?")))
+				if buyer.socket then
+					buyer.socket = nil
+				end
 				B.schedule_close_grid(t, 0.45)
 				return
 			end
@@ -8683,7 +9015,9 @@ local function finish_shopping(reason)
 	local eid = (dialog and dialog.entindex) or (sh and sh.shop_entindex) or -1
 	Config.WriteString("dc_shared", "shop_done", tostring(eid))
 	local extra = reason and (" (" .. reason .. ")") or ""
-	Log.Write("[Build] Лавка завершена, золото: " .. tostring(gold()) .. extra)
+	local done_msg = "[Build] Лавка завершена, золото: " .. tostring(gold()) .. extra
+	Log.Write(done_msg)
+	if sh and sh.push_log then sh.push_log(done_msg) end
 end
 
 local function force_read_shop(t)
@@ -8723,9 +9057,12 @@ local function log_shop_plan(money)
 	local gnote = money == 0 and ("/" .. tostring(B.last_gold_src or "?")) or ""
 	local ph = B.build_phase(shop.state, shop.view)
 	local ph_ru = ph == "affixes" and "примочки" or (ph == "upgrade" and "апгрейд" or "сбор")
-	Log.Write(string.format("[Build] План (%s, gold=%d%s, offers=%d, items=%d/%d [%s], lam=%.2f): %s%s%s",
+	local plan_msg = string.format("[Build] План (%s, gold=%d%s, offers=%d, items=%d/%d [%s], lam=%.2f): %s%s%s",
 		src, math.floor(money), gnote, math.floor(off_n), math.floor(cap_n), math.floor(B.max_items_cap()), ph_ru, shop.lambda or 0.95,
-		#items > 0 and table.concat(items, " ") or "копить", save_txt, craft_txt))
+		#items > 0 and table.concat(items, " ") or "копить", save_txt, craft_txt)
+	Log.Write(plan_msg)
+	local sh_bp = __require("assets.shared")
+	if sh_bp and sh_bp.push_log then sh_bp.push_log(plan_msg) end
 end
 
 local function auto_buy()
@@ -8746,17 +9083,21 @@ local function auto_buy()
 		local rw = buyer.reroll_wait
 		force_read_shop(t)
 		local cur_sig_shop = B.shop_signature()
-		if cur_sig_shop ~= rw.sig or money < rw.gold then
+		local sig_changed = cur_sig_shop ~= rw.sig
+		local gold_dropped = money < rw.gold
+		local paid_synced = (rw.cost or 0) <= 0 or gold_dropped or t >= rw.until_t
+		if (sig_changed and paid_synced) or gold_dropped then
 			local spent = math.max(0, rw.gold - money)
-			if rw.cost == 0 and spent == 0 then
+			if (rw.cost or 0) == 0 and spent == 0 then
 				buyer.free_rerolls = (buyer.free_rerolls or 0) + 1
 				Log.Write(string.format("[Build] Бесплатный реролл лавки #%d (осталось %d)", buyer.free_rerolls, math.floor(money)))
 			else
 				buyer.rerolls = (buyer.rerolls or 0) + 1
-			B.shop_rerolls_done = buyer.rerolls
+				B.shop_rerolls_done = buyer.rerolls
 				Log.Write(string.format("[Build] Реролл лавки #%d за %d (осталось %d)", buyer.rerolls, math.floor(spent), math.floor(money)))
 			end
 			buyer.reroll_wait = nil
+			buyer.gold, buyer.expect_cost, buyer.shop_sig = nil, nil, nil
 			buyer.skip = {}
 			buyer.pin_tries = {}
 			buyer.misses = 0
@@ -8810,24 +9151,34 @@ local function auto_buy()
 				end
 			end
 			local rr_c = shop.specials and shop.specials.reroll_cost
-			local exp_c = buyer.active and (buyer.active.cost or buyer.active.price)
-			if rr_c and rr_c > 0 and buyer.active and buyer.active.kind ~= "reroll"
-				and math.abs(spent - rr_c) <= 2
-				and (not exp_c or math.abs(spent - exp_c) >= 20) then
+			local exp_c = buyer.expect_cost or (buyer.active and (buyer.active.cost or buyer.active.price))
+			local shop_rerolled = false
+			if rr_c and rr_c > 0 and math.abs(spent - rr_c) <= 2 then
+				if not exp_c or math.abs(spent - exp_c) >= 20 then
+					shop_rerolled = true
+				elseif buyer.shop_sig then
+					force_read_shop(t)
+					if B.shop_signature() ~= buyer.shop_sig then shop_rerolled = true end
+				end
+			end
+			if shop_rerolled then
 				Log.Write(string.format("[Build] Списано %dg (= цена реролла %dg вместо %s) — обновляем витрину лавки",
 					math.floor(spent), math.floor(rr_c), tostring(buyer.last_part_name or buyer.key or "?")))
-				if buyer.active.kind == "scroll" then buyer.socket = nil end
-				buyer.misses, buyer.way, buyer.gold = 0, 1, nil
+				if buyer.last_kind == "scroll" or (buyer.active and buyer.active.kind == "scroll") then buyer.socket = nil end
+				buyer.misses, buyer.way, buyer.gold, buyer.expect_cost, buyer.shop_sig = 0, 1, nil, nil, nil
 				force_read_shop(t)
 				buyer.next = t + 0.45
 				return
 			end
 			if buyer.last_mode then B.preferred_buy_way = buyer.last_mode end
-			Log.Write(string.format("[Build] Куплено %s за %d (осталось %d%s)",
+			local buy_msg = string.format("[Build] Куплено %s за %d (осталось %d%s)",
 				buyer.last_part_name or buyer.key or "?", math.floor(spent), math.floor(money),
-				buyer.active and buyer.active.partial and ", часть" or ""))
+				buyer.active and buyer.active.partial and ", часть" or "")
+			Log.Write(buy_msg)
+			local sh_bb = __require("assets.shared")
+			if sh_bb and sh_bb.push_log then sh_bb.push_log(buy_msg) end
 			buyer.misses, buyer.way = 0, 1
-			buyer.gold = nil
+			buyer.gold, buyer.expect_cost, buyer.shop_sig = nil, nil, nil
 			if bought_life then
 				buyer.skip["life:0"] = nil
 				buyer.plan_logged = false
@@ -8965,6 +9316,8 @@ local function auto_buy()
 			act.last_part_idx = sent.index
 			buyer.last_mode = mode
 			buyer.gold = money
+			buyer.expect_cost = next_part.price or 0
+			buyer.shop_sig = B.shop_signature()
 		else
 			buyer.skip[buyer.key] = true
 			buyer.active = nil
@@ -9071,7 +9424,7 @@ local function auto_buy()
 				local eff_owned = math.max(owned_all, B.effective_owned_parts(o, shop.counts))
 				local started = owned_real > 0 or (buyer.crafted_items and buyer.crafted_items[o.item] == true)
 				local curse_bad = (o.aug_fit == "curse") and not o.is_core
-				if (o.pinned or started) and not curse_bad and (o.mult or 0) >= 0.80 then
+				if (o.pinned or started) and not curse_bad and ((o.mult or 0) >= 0.80 or o.is_ach_relic or o.is_ach_relic_part) then
 					local need_gold = math.max(o.cost or 0, o.parts_sum or 0)
 					local has_pair = B.owned_pair_upgrade(o.item, shop.counts or {}, shop.view) ~= nil
 					if need_gold > 0 and money >= need_gold
@@ -9143,6 +9496,8 @@ local function auto_buy()
 					B.crafted_items = buyer.crafted_items
 					buyer.last_mode = mode
 					buyer.gold = money
+					buyer.expect_cost = p_part.price or 0
+					buyer.shop_sig = B.shop_signature()
 					return
 				else
 					buyer.skip[pk .. ":p" .. tostring(p_part.index)] = true
@@ -9163,6 +9518,7 @@ local function auto_buy()
 			local sig_before = B.shop_signature()
 			if B.trigger_reroll(1) then
 				if sh_act then sh_act.shop_active_at = t end
+				buyer.gold, buyer.expect_cost, buyer.shop_sig = nil, nil, nil
 				buyer.reroll_wait = {
 					sig = sig_before,
 					gold = money,
@@ -9190,6 +9546,7 @@ local function auto_buy()
 	if key ~= buyer.key then buyer.way = 1 end
 	buyer.key = key
 	if pick.parts and pick.slot ~= nil then
+		local is_part_step = (pick.kind == "part")
 		buyer.active = {
 			item = pick.item,
 			slot = pick.slot,
@@ -9197,14 +9554,22 @@ local function auto_buy()
 			before_count = B.count_owned(pick.item),
 			last_part_idx = nil,
 			wait_ui_until = 0,
+			partial = is_part_step,
 		}
-		local first_part = B.next_unowned_part(pick)
+		local first_part = B.next_unowned_part(pick, nil, is_part_step and money or nil)
 		buyer.last_part_name = first_part and (first_part.item or ("part#" .. tostring(first_part.index))) or pick.item
 		local ok_s, sent, mode = send_purchase(pick, buyer.way, first_part)
 		if ok_s and sent then
 			buyer.active.last_part_idx = sent.index
+			if is_part_step then
+				buyer.crafted_items = buyer.crafted_items or {}
+				buyer.crafted_items[pick.item] = true
+				B.crafted_items = buyer.crafted_items
+			end
 			buyer.last_mode = mode
 			buyer.gold = money
+			buyer.expect_cost = first_part and first_part.price or pick.cost or pick.price or 0
+			buyer.shop_sig = B.shop_signature()
 		else
 			Log.Write("[Build] Невозможно купить " .. key)
 			buyer.skip[key] = true
@@ -9228,6 +9593,8 @@ local function auto_buy()
 		local ok_s = send_purchase(pick, buyer.way)
 		if ok_s then
 			buyer.gold = money
+			buyer.expect_cost = pick.cost or pick.price or 0
+			buyer.shop_sig = B.shop_signature()
 		else
 			Log.Write("[Build] Невозможно купить " .. key)
 			buyer.skip[key] = true
@@ -9288,6 +9655,7 @@ end
 function build.OnUpdate()
 	if not ui.enable:Get() or not in_mode() then return end
 	local t_upd = os.clock()
+	B._last_upd_t = t_upd
 	local active_b = dialog ~= nil or buyer.socket ~= nil or B.close_grid_plan ~= nil
 	if t_upd < (B._upd_next or 0) then return end
 	B._upd_next = t_upd + (active_b and 0.08 or 0.14)
@@ -9330,7 +9698,10 @@ function build.OnDraw()
 	recover_dialog()
 	if not dialog then return end
 	if shop_open() then
-		refresh_shop()
+		-- Only run DOM read_shop() inside OnDraw when game is paused (OnUpdate isn't ticking)
+		if os.clock() - (B._last_upd_t or 0) > 0.35 then
+			refresh_shop()
+		end
 		draw_shop()
 	else
 		draw_npc()
@@ -9349,17 +9720,18 @@ function build.OnGameEnd()
 	B.shop_done_at = nil
 	B._in_mode_t, B._recover_next, B._upd_next, B._find_next = nil, nil, nil, nil
 	B._shop_vis_t, B._shop_vis_v, B._npc_vis_t, B._npc_vis_v, B._npc_vis_p, shop._draw_c = nil, nil, nil, nil, nil, nil
+	B._gold_panel, B._gold_hdr_next, B._craft_box_c, B._craft_scan_next, B._last_upd_t = nil, nil, nil, nil, nil
 	guide_cache = {at = 0}
 	npc_view = {at = 0, cards = {}}
 	B.seen_affixes, B.loose_queue, B.loose_grid_since, B.loose_next = nil, nil, nil, 0
 	B.loose_click_sig, B.loose_open_tries, B.loose_open_next, B.close_grid_plan, B.match_seen_at = nil, {}, 0, nil, nil
 	B.slotted_affixes, B.bad_affixes, B.shop_new_affixes, B.pending_loose_move, B.last_filled_total, B.socket_changed_at, B.no_grid_sock_try = {}, {}, {}, nil, nil, nil, nil
 	B.locked_slots = {}
+	B.lock_pending = {}
 	buyer.crafted_items = {}
 	B.crafted_items = {}
 	B._gm, B._plan_pref_hk, B._plan_prefs = nil, nil, nil
 	Config.WriteString("dc_shared", "shop_done", "")
 end
-
 return build
 end

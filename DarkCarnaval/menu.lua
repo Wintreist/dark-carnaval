@@ -32,6 +32,5 @@ end
 function M.find(page, group, widget)
 	return Menu.Find("Miscellaneous", "Other", "Dark Carnival", page, group, widget)
 end
-
 return M
 end

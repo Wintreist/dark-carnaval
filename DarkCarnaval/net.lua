@@ -186,6 +186,5 @@ function net.parse_chat_event(msg)
 	return js:match('"type"%s*:%s*"([^"]+)"')
 end
 --#endregion
-
 return net
 end

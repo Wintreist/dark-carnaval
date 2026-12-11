@@ -231,12 +231,77 @@ function M.load_hero(npc)
 	end)
 end
 
--- The lobby carries the difficulty the party picked; replays count it from 1 (Clown).
-function M.read_difficulty()
+local DIFF_CYR_LO = {
+	["А"]="а",["Б"]="б",["В"]="в",["Г"]="г",["Д"]="д",["Е"]="е",["Ё"]="ё",["Ж"]="ж",["З"]="з",["И"]="и",["Й"]="й",
+	["К"]="к",["Л"]="л",["М"]="м",["Н"]="н",["О"]="о",["П"]="п",["Р"]="р",["С"]="с",["Т"]="т",["У"]="у",["Ф"]="ф",
+	["Х"]="х",["Ц"]="ц",["Ч"]="ч",["Ш"]="ш",["Щ"]="щ",["Ъ"]="ъ",["Ы"]="ы",["Ь"]="ь",["Э"]="э",["Ю"]="ю",["Я"]="я",
+}
+local function diff_lower(s)
+	if type(s) ~= "string" or s == "" then return "" end
+	return s:lower():gsub("[\xD0\xD1][\x80-\xBF]", function(c) return DIFF_CYR_LO[c] or c end)
+end
+
+local function read_hud_difficulty()
+	if not (Panorama and Panorama.GetPanelByName) then return nil end
+	local function pcall1(fn, ...) local ok, r = pcall(fn, ...); return ok and r or nil end
+	local found = nil
+	local function check_txt(t)
+		if type(t) ~= "string" or t == "" or #t > 48 then return nil end
+		local lt = diff_lower(t)
+		if lt:find("клоун", 1, true) or lt == "clown" or lt:find("clown", 1, true) then return 1 end
+		if lt:find("джокер", 1, true) or lt == "joker" or lt:find("joker", 1, true) then return 2 end
+		if lt:find("шут", 1, true) or lt == "jester" or lt:find("jester", 1, true) then return 3 end
+		if lt:find("арлекин", 1, true) or lt:find("harlequin", 1, true) then return 4 end
+		if lt:find("король кукол", 1, true) or lt:find("король марионет", 1, true) or lt:find("puppet king", 1, true) then return 5 end
+		if lt:find("безум", 1, true) or lt:find("insanity", 1, true) or lt:find("madness", 1, true) then return 6 end
+		return nil
+	end
+	local seen = {}
+	local function walk(p, depth, in_ctx)
+		if not p or found or depth > 9 or seen[p] then return end
+		seen[p] = true
+		if not pcall1(p.IsValid, p) then return end
+		local pid = (pcall1(p.GetID, p) or ""):lower()
+		local cls = pcall1(p.GetClassList, p) or {}
+		local cs = type(cls) == "table" and table.concat(cls, " "):lower() or ""
+		local ctx = in_ctx or pid:find("diff", 1, true) or pid:find("ascension", 1, true) or pid:find("carnival", 1, true)
+			or cs:find("diff", 1, true) or cs:find("ascension", 1, true)
+		if ctx and pcall1(p.GetPanelType, p) == "Label" then
+			local txt = pcall1(p.GetText, p)
+			local d = check_txt(txt)
+			if d then found = d return end
+		end
+		local n = pcall1(p.GetChildCount, p) or 0
+		for i = 0, n - 1 do
+			local ch = pcall1(p.GetChild, p, i)
+			if ch then walk(ch, depth + 1, ctx) end
+		end
+	end
+	for _, rname in ipairs({"CustomUIRoot", "DotaHud"}) do
+		local r = pcall1(Panorama.GetPanelByName, rname, false)
+		if r then walk(r, 0, false) end
+		if found then break end
+	end
+	return found
+end
+
+-- Reads current match difficulty (1=Clown .. 6=Insanity):
+-- HUD badge takes priority (always exact); Lobby JSON custom_difficulty is 1-based in Act 2 (0 maps to 1).
+function M.read_difficulty(force_hud)
+	if M.difficulty and M._diff_from_hud and not force_hud then return M.difficulty end
+	local hud_d = read_hud_difficulty()
+	if hud_d then
+		M.difficulty = tostring(hud_d)
+		M._diff_from_hud = true
+		return M.difficulty
+	end
 	if M.difficulty then return M.difficulty end
 	local ok, raw = pcall(GameRules.GetLobbyObjectJson)
 	local level = ok and type(raw) == "string" and tonumber(raw:match('"custom_difficulty"%s*:%s*(%d+)'))
-	if level then M.difficulty = tostring(level + 1) end
+	if level then
+		local d = (level == 0) and 1 or level
+		M.difficulty = tostring(d)
+	end
 	return M.difficulty
 end
 
@@ -338,7 +403,7 @@ function M.view(npc)
 	local v = M.views[cache_key]
 	if v then return v end
 	local by = hero.by_difficulty or {}
-	local key = diff and by[diff] and by[diff].games >= MIN_GAMES and diff or "all"
+	local key = diff and by[diff] and (by[diff].games or 0) >= MIN_GAMES and diff or "all"
 	if not by[key] then return nil end
 	v = make_view(by[key], key)
 	M.views[cache_key] = v
@@ -397,7 +462,7 @@ end
 ---@param unit string npc_dota_dark_carnival_funhouse_event_npc_*
 function M.npc_kind(unit)
 	local short = unit:gsub("^npc_dota_dark_carnival_funhouse_event_npc_", "")
-	if short:find("crumpy", 1, true) then return "SouvenirDealer" end
+	if short:find("crumpy", 1, true) then return "SouvenirDealer", short end
 	return (short:gsub("_(%a)", string.upper):gsub("^%a", string.upper)), short
 end
 
@@ -460,8 +525,8 @@ end
 
 function M.reset()
 	M.difficulty = nil
+	M._diff_from_hud = nil
 	M.views = {}
 end
-
 return M
 end

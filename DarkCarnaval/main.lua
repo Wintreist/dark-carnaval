@@ -112,6 +112,8 @@ __loaders["assets.fight"] = function() return require("DarkCarnaval.fight")(ENV)
 
 __loaders["assets.stats"] = function() return require("DarkCarnaval.stats")(ENV) end
 
+__loaders["assets.ach"] = function() return require("DarkCarnaval.ach")(ENV) end
+
 local __modules = {}
 
 __modules[#__modules + 1] = {"selfplay", require("DarkCarnaval.modules.selfplay")(ENV)}
@@ -129,6 +131,12 @@ __modules[#__modules + 1] = {"stats", require("DarkCarnaval.modules.stats")(ENV)
 __modules[#__modules + 1] = {"update", require("DarkCarnaval.update")(ENV)}
 
 __modules[#__modules + 1] = {"helper", require("DarkCarnaval.modules.helper")(ENV)}
+
+__modules[#__modules + 1] = {"achievements", require("DarkCarnaval.modules.achievements")(ENV)}
+
+__modules[#__modules + 1] = {"tg_party", require("DarkCarnaval.modules.tg_party")(ENV)}
+
+__modules[#__modules + 1] = {"first_run", require("DarkCarnaval.modules.first_run")(ENV)}
 
 -- One handler per callback name, calling each module's in turn.
 local suite = {}

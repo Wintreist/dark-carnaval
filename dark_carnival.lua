@@ -8269,7 +8269,8 @@ local function move_to(pos, attack_move)
 	local hero = Heroes.GetLocal()
 	-- During an open backstage rush we may WANT to be ordered into the trigger zone even at <40u;
 	-- don't silently eat the order (the exit sometimes lives under the arch lip).
-	if (Entity.GetAbsOrigin(hero) - pos):Length2D() < 40 and not run.backstage_since then return end
+	-- 3D distance: a target directly above/below (ramp, ledge) must still get an order.
+	if (Entity.GetAbsOrigin(hero) - pos):Length() < 40 and not run.backstage_since then return end
 	local last = run.last_move
 	local t = now()
 	attack_move = attack_move == true
@@ -11513,9 +11514,17 @@ walk_to = function(goal, attack_move)
 	-- Active native-engine direct walk (for narrow slanted wooden bridges): monitor progress so we never camp in a cliff!
 	local wd = run.walk_direct
 	if wd and t < wd.until_t and (wd.goal - goal):Length2D() < 260 then
-		if t - (wd.chk_t or t) > 1.45 then
-			local dm = math.sqrt((pos.x - (wd.chk_x or pos.x)) ^ 2 + (pos.y - (wd.chk_y or pos.y)) ^ 2)
-			if dm < 38 and not NPC.IsStunned(hero) then
+		local interval = wd.long and 2.4 or 1.45
+		if t - (wd.chk_t or t) > interval then
+			-- Long routes (height/zigzag) may legitimately take a couple of seconds
+			-- before they show movement; compare in 3D so a ramp still counts.
+			local dm
+			if wd.long then
+				dm = (pos - Vector(wd.chk_x or pos.x, wd.chk_y or pos.y, wd.chk_z or pos.z)):Length()
+			else
+				dm = math.sqrt((pos.x - (wd.chk_x or pos.x)) ^ 2 + (pos.y - (wd.chk_y or pos.y)) ^ 2)
+			end
+			if dm < (wd.long and 30 or 38) and not NPC.IsStunned(hero) then
 				run.walk_direct = nil
 				local dside = -(run.detour_side or 1)
 				run.detour_side = dside
@@ -11526,7 +11535,7 @@ walk_to = function(goal, attack_move)
 					return
 				end
 			else
-				wd.chk_x, wd.chk_y, wd.chk_t = pos.x, pos.y, t
+				wd.chk_x, wd.chk_y, wd.chk_z, wd.chk_t = pos.x, pos.y, pos.z, t
 			end
 		end
 		if run.walk_direct then
@@ -11646,6 +11655,16 @@ walk_to = function(goal, attack_move)
 				w.x, w.y, w.t = pos.x, pos.y, t
 				move_to(goal, attack_move)
 				return
+			elseif w.stalls >= 2 and math.abs((goal.z or 0) - (pos.z or 0)) > 90 then
+				-- Goal is on another level (ramp/ledge/lower floor). The custom A*
+				-- can't stitch the height, so let the engine pathfinder build it.
+				run.walk_direct = {goal = goal, until_t = t + 5.0, chk_x = pos.x, chk_y = pos.y,
+					chk_z = pos.z, chk_t = t, long = true}
+				run.path, run.walk_detour = nil, nil
+				log("walk: height difference, long engine route", string.format("dz=%.0f", (goal.z or 0) - (pos.z or 0)))
+				w.x, w.y, w.t = pos.x, pos.y, t
+				move_to(goal, attack_move)
+				return
 			elseif w.stalls == 1 and open_n >= 4 then
 				-- Stamp a small arc across the blocked tree/fence/cliff edge (short 8s TTL on timed stages)
 				local ba = math.atan(uy, ux)
@@ -11662,7 +11681,10 @@ walk_to = function(goal, attack_move)
 					local dist_g2 = (goal - pos):Length2D()
 					local hp_now = hp_frac and hp_frac(hero) or 1
 					if dist_g2 <= 2600 and hp_now > 0.30 and not NPC.IsStunned(hero) then
-						run.walk_direct = {goal = goal, until_t = t + 2.1, chk_x = pos.x, chk_y = pos.y, chk_t = t}
+						-- After repeated failures give the engine a longer window (zigzag/height exits).
+						local long_exit = w.stalls >= 3
+						run.walk_direct = {goal = goal, until_t = t + (long_exit and 5.0 or 2.1),
+							chk_x = pos.x, chk_y = pos.y, chk_z = pos.z, chk_t = t, long = long_exit}
 						run.path = nil
 						log("exit: pushing through the open gate directly", string.format("dist=%.0f", dist_g2))
 						w.x, w.y, w.t = pos.x, pos.y, t
@@ -11708,7 +11730,9 @@ walk_to = function(goal, attack_move)
 					move_to(detour_pt, attack_move)
 					return
 				end
-				run.walk_direct = {goal = goal, until_t = t + 2.0, chk_x = pos.x, chk_y = pos.y, chk_t = t}
+				local long_walk = w.stalls >= 3
+				run.walk_direct = {goal = goal, until_t = t + (long_walk and 5.0 or 2.0),
+					chk_x = pos.x, chk_y = pos.y, chk_z = pos.z, chk_t = t, long = long_walk}
 				w.x, w.y, w.t = pos.x, pos.y, t
 				move_to(goal, attack_move)
 				return
@@ -21328,11 +21352,13 @@ local function stage_step(hero)
 			elseif roshan_danger then
 				run.gate_leave = t_now
 				log("gate hold: R'shan close, leaving")
-			elseif run.boss_room and (run.boss_killed or run.objectives.DefeatBoss == true) then
-				-- Boss room: once the boss is down there is nothing left to defend,
-				-- so go through the backstage instead of holding the doorway.
+			elseif run.boss_room then
+				-- Boss room: the gate is open, so either the boss is dead or the
+				-- timer expired with it still alive. In both cases leave the doorway
+				-- (fight the boss on the way out; R'shan/low HP still force it above).
 				run.gate_leave = t_now
-				log("gate hold: boss defeated, leaving")
+				log((run.boss_killed or run.objectives.DefeatBoss == true)
+					and "gate hold: boss defeated, leaving" or "gate hold: boss alive, going out")
 			end
 		end
 		-- Hold as long as possible: only HP or R'shan makes us leave the door.

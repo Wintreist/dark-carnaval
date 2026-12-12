@@ -44,16 +44,26 @@ return function(env)
 		end
 		if boss then return api.cast_target(ability, boss.npc) end
 
-		-- Captains (like bosses above) are top-tier: press the ultimate on them whenever it is
-		-- ready. The event's kill threshold is unreliable, so waiting for a "guaranteed kill"
-		-- meant the ult was almost never used; damage now is better than no cast at all.
-		local cap, cap_hp
+		-- Captains (like bosses above) are top-tier: press the ultimate on a cluster of 3+
+		-- captains. A single captain is not worth it, but a real captain pack is.
+		local cap, cap_n, cap_hp
 		for _, u in ipairs(ctx.units) do
 			if fight.is_captain_or_above(u) and not fight.is_boss_target(u) then
 				local d = fight.dist(hx, hy, u.x, u.y)
 				if d <= reach_of(u) then
-					local hp = Entity.GetHealth(u.npc) or math.huge
-					if not cap_hp or hp < cap_hp then cap, cap_hp = u, hp end
+					local n = 1
+					for _, v in ipairs(ctx.units) do
+						if v ~= u and fight.is_captain_or_above(v) and not fight.is_boss_target(v)
+							and fight.dist(u.x, u.y, v.x, v.y) <= 340 then
+							n = n + 1
+						end
+					end
+					if n >= 3 then
+						local hp = Entity.GetHealth(u.npc) or math.huge
+						if not cap_n or n > cap_n or (n == cap_n and hp < cap_hp) then
+							cap, cap_n, cap_hp = u, n, hp
+						end
+					end
 				end
 			end
 		end

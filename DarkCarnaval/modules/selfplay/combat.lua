@@ -36,6 +36,7 @@ local HERO_STEP_API = {
 		DCSP.run.focus = npc
 		DCSP.order(DCSP.ORDER.DOTA_UNIT_ORDER_ATTACK_TARGET, npc)
 	end,
+	hold = function() DCSP.order(DCSP.ORDER.DOTA_UNIT_ORDER_HOLD_POSITION) end,
 	now = function() return DCSP.now() end,
 }
 
@@ -1145,7 +1146,11 @@ local function combat_step(hero, units, goal, pull, anchor, goal_final, exit_rus
 	local kite_close = (behavior and behavior:kite_close_mult()) or 0.78
 	local kiting_now = exit_rush or hp < kite_hp or close_melee > engage_limit(hero, hp) * kite_close or t < (DCSP.shared.kiting_until or 0)
 	local cast_max_cp = exit_rush and 0.22 or ((kiting_now and close_melee >= 2.5 and hp < 0.50) and 0.28 or nil)
-	if DCSP.fight_step(hero, units, kiting_now, true, {kiting = kiting_now, max_cp = cast_max_cp}) then return true end
+	local fs0 = os.clock()
+	local fs_ok = DCSP.fight_step(hero, units, kiting_now, true, {kiting = kiting_now, max_cp = cast_max_cp})
+	DCSP.hot_log("fight_step", string.format("units=%d kiting=%s ms=%.1f",
+		#units, tostring(kiting_now), (os.clock() - fs0) * 1000))
+	if fs_ok then return true end
 
 	-- Hero-specific attack positioning (e.g. Kunkka's Tidebringer cleave cone).
 	if not exit_rush and DCSP.shared.hero_attack_steps then

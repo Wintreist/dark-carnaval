@@ -22,7 +22,7 @@
       selfplay/
         main.lua                    -- bootstrap: собирает DCSP и подключает под-модули
         ui.lua                      -- тексты и меню Self-Play
-        state.lua                   -- run, now/log, perf, set_task
+        state.lua                   -- run, now/log/hot_log, perf-счётчики, set_task
         dodger.lua                  -- координация со встроенным доджером Umbrella
         orders.lua                  -- ордера, move_to, walk_to, диалоги
         hud.lua                     -- HUD-цели, события, level-up
@@ -39,13 +39,24 @@
       first_run.lua           -- стартовые настройки Umbrella
       heroes/                 -- герой-специфичная логика
         base.lua              -- базовый класс поведения героя (общие методы + переопределения)
+        tank_base.lua         -- базовый класс танков: врыв в толпу, приоритет капитанов
         sniper.lua            -- Assassinate: шестерёнка у «Скилы в бою»
         arc_warden.lua        -- Flux/Magnetic Field/Spark Wraith/Runic Infusion + Tempest Double
         troll_warlord.lua     -- Battle Trance только при HP < 40%
         venomancer.lua        -- Gale/Snakekiss/Plague Ward/Noxious Plague
         kunkka.lua            -- Torrent/Tidebringer positioning/Ghost Ship; X Marks never
         axe.lua               -- танк: врывается в толпу, Berserker's Call, Culling Blade; <40% HP отходит
+        legion_commander.lua  -- танк: Overwhelming Odds, Press the Attack, арена Gladiators Unite
+        timbersaw.lua         -- наследует танковое поведение
+        mars.lua              -- наследует танковое поведение
 ```
+
+`modules/heroes/tank_base.lua` наследует обычный `base.lua` и задаёт повышенные параметры
+для танков (`engage_mult`, `kite_hp`, `kite_close_mult`) и общий `attack_step`, который
+врывается в самую плотную толпу, приоритетно бьёт капитанов/героев/боссов и отходит ниже
+40% HP. Axe, Legion Commander, Timbersaw и Mars создают поведение через
+`TankBase.new({...})` и переопределяют только свои способности/особые состояния (например,
+удержание арены у Legion Commander).
 
 `modules/heroes/base.lua` — базовый класс поведения. Общий бой, автокаст, движение и
 удержание позиции остаются в `combat.lua`; герой создаёт экземпляр

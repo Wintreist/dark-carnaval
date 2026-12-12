@@ -58,6 +58,26 @@ local function log(...)
 	print("[SelfPlay] " .. msg)
 end
 
+-- Targeted post-boss diagnostics: log only the suspected heavy calls, throttled per key.
+-- Active for 2 minutes after the boss dies (or the exit opens); silent in normal play.
+function DCSP.hot_log(key, msg)
+	if not DCSP.run.boss_killed_at then
+		local killed = DCSP.run.boss_killed
+			or (DCSP.run.objectives and DCSP.run.objectives.DefeatBoss == true)
+		if killed then DCSP.run.boss_killed_at = DCSP.now() end
+	end
+	local t0 = DCSP.run.boss_killed_at or DCSP.run.gate_open_at
+	if not t0 then return end
+	if DCSP.now() - t0 > 120 then return end
+	local c = os.clock()
+	DCSP.run.hot_next = DCSP.run.hot_next or {}
+	if c < (DCSP.run.hot_next[key] or 0) then return end
+	DCSP.run.hot_next[key] = c + 2.0
+	local line = "[Hot] " .. tostring(key) .. ": " .. tostring(msg)
+	if Log and Log.Write then Log.Write(line) end
+	if DCSP.shared and DCSP.shared.push_log then DCSP.shared.push_log(line) end
+end
+
 -- Dev-only performance counters (flushed once per second from OnUpdate/OnDraw).
 local perf = {next = 0}
 local _dev_widget

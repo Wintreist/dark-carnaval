@@ -962,6 +962,7 @@ local function stage_step(hero)
 		-- latched retreat through the exit (survival first), not a hover in place.
 		local hp_gate = DCSP.hp_frac(hero)
 		local guard_units = DCSP.fight.enemies(hero, pos, 1800)
+		DCSP.hot_log("hold", string.format("near=%d close=%d guard=%d", near_foes, close_foes, #guard_units))
 		local roshan_danger = roshan_live and roshan_dist <= 1100
 		local rs_by_name = false
 		if not roshan_danger then
@@ -1615,7 +1616,10 @@ local function stage_step(hero)
 			DCSP.run.combat_since = DCSP.run.combat_since or DCSP.now()
 			if push_goal and (push_goal - pos):Length2D() > 280 then
 				local p_pull = corridor_goal and 1.15 or 1.45
-				if DCSP.combat_step(hero, units, DCSP.waypoint(pos, push_goal), p_pull, nil, push_goal) then return true end
+				local cs0 = os.clock()
+				local cs_ok = DCSP.combat_step(hero, units, DCSP.waypoint(pos, push_goal), p_pull, nil, push_goal)
+				DCSP.hot_log("combat_step", string.format("units=%d mode=push ms=%.1f", #units, (os.clock() - cs0) * 1000))
+				if cs_ok then return true end
 			else
 				-- On killable boss stages, NEVER drift toward the exit — keep full aggression on the boss!
 				local eff_hold = (is_boss_stage and not DCSP.run.survive_boss) and nil or hold
@@ -1629,7 +1633,10 @@ local function stage_step(hero)
 					local strong_zone = anchor_zone ~= nil and (arena_inside or zone_dist <= 450)
 					eff_pull = strong_zone and 1.6 or math.max(eff_pull or 0, 0.9)
 				end
-				if DCSP.combat_step(hero, units, nil, eff_pull, eff_hold) then return true end
+				local cs0 = os.clock()
+				local cs_ok = DCSP.combat_step(hero, units, nil, eff_pull, eff_hold)
+				DCSP.hot_log("combat_step", string.format("units=%d mode=normal ms=%.1f", #units, (os.clock() - cs0) * 1000))
+				if cs_ok then return true end
 			end
 		else
 			DCSP.run.combat_since = nil
@@ -2531,7 +2538,9 @@ local function selfplay_on_update_body()
 	if DCSP.ext.check_auto_leave(hero, t) then return end
 	local h0 = os.clock()
 	DCSP.read_hud()
-	DCSP.perf_add("hud", (os.clock() - h0) * 1000)
+	local hms = (os.clock() - h0) * 1000
+	DCSP.perf_add("hud", hms)
+	DCSP.hot_log("hud", string.format("ms=%.1f", hms))
 	-- State heartbeat: makes a stuck state visible in the log (task names from the status bar).
 	if DCSP.ui.debug:Get() and (not DCSP.run.dbg_state_at or t - DCSP.run.dbg_state_at >= 5) then
 		DCSP.run.dbg_state_at = t
@@ -2548,7 +2557,11 @@ local function selfplay_on_update_body()
 	if Entity.IsAlive(hero) then
 		local s0 = os.clock()
 		DCSP.spot.scan(hero, t)
-		DCSP.perf_add("spot_scan", (os.clock() - s0) * 1000)
+		local sms = (os.clock() - s0) * 1000
+		DCSP.perf_add("spot_scan", sms)
+		local pn = 0
+		if DCSP.spot.particles then for _ in pairs(DCSP.spot.particles) do pn = pn + 1 end end
+		DCSP.hot_log("spot_scan", string.format("ms=%.1f particles=%d", sms, pn))
 	else
 		DCSP.spot.active, DCSP.spot.aim, DCSP.spot.best = false, nil, nil
 	end
@@ -2716,53 +2729,7 @@ local function count_tbl(t)
 	return n
 end
 
-local function perf_flush()
-	local t = os.clock()
-	if t < (DCSP.perf.next or 0) then return end
-	DCSP.perf.next = t + 2.0
-	-- Only around a boss kill, so normal play does not spam the log. Derive the kill time here
-	-- as well: the final boss objective row can disappear without ever reporting DefeatBoss=true,
-	-- which left boss_killed_at nil and silently disabled the profiler.
-	local killed = DCSP.run.boss_killed or (DCSP.run.objectives and DCSP.run.objectives.DefeatBoss == true)
-	if killed and not DCSP.run.boss_killed_at then DCSP.run.boss_killed_at = DCSP.now() end
-	-- Use the latched kill time, not the live `killed` flag: HUD objective rows can flicker and
-	-- reset boss_killed for a tick right after the kill, which used to close the profiler window.
-	local boss_window = DCSP.run.boss_killed_at
-		and (DCSP.now() - DCSP.run.boss_killed_at <= 60)
-	-- Diagnostic builds intentionally log this short window even without Developer Mode: the
-	-- profiler kept being disabled by menu/dev-mode state, so the freeze could never be measured.
-	if not boss_window then
-		for k, p in pairs(DCSP.perf) do
-			if type(p) == "table" then p.sum, p.max, p.n = 0, 0, 0 end
-		end
-		return
-	end
-	local function get(k)
-		local p = DCSP.perf[k]
-		if not p then return "0.0/0.0/0" end
-		return string.format("%.1f/%.1f/%d", p.sum, p.max, p.n)
-	end
-	local npcs, ents = 0, 0
-	if NPCs and NPCs.GetAll then
-		local l = NPCs.GetAll()
-		if type(l) == "table" then npcs = #l end
-	end
-	if DCSP.fight and DCSP.fight.entities then
-		local l = DCSP.fight.entities()
-		if type(l) == "table" then ents = #l end
-	end
-	local line = string.format(
-		"[Perf] upd %s | draw %s | hud %s | pickupAll %s | pickupScan %s | sideScan %s | spot %s | particles %s | particleMs %s | npcs %d ents %d rew %d haz %d fx %d",
-		get("upd"), get("draw"), get("hud"), get("pickup_all"), get("pickup_scan"),
-		get("side_scan"), get("spot_scan"), get("particle"), get("particle_ms"), npcs, ents,
-		count_tbl(DCSP.side.rewards), count_tbl(DCSP.side.hazards), count_tbl(DCSP.spot.particles))
-	Log.Write(line)
-	-- Also keep it in the F8 bug-report buffer; the console may not be open during the lag.
-	if DCSP.shared and DCSP.shared.push_log then DCSP.shared.push_log(line) end
-	for k, p in pairs(DCSP.perf) do
-		if type(p) == "table" then p.sum, p.max, p.n = 0, 0, 0 end
-	end
-end
+local function perf_flush() end
 
 function DCSP.selfplay.OnUpdate()
 	local u0 = os.clock()

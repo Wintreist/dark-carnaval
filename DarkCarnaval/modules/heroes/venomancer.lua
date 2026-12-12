@@ -64,11 +64,30 @@ return function(env)
 		return false
 	end
 
-	-- 2) Snakekiss: heal any friendly hero below 50% HP, including ourselves.
+	local pid_cache = {idx = nil, pid = nil}
+	local function local_player_id(hero)
+		local idx = Entity.GetIndex(hero)
+		if pid_cache.idx == idx and pid_cache.pid then return pid_cache.pid end
+		local pid
+		if Hero and Hero.GetPlayerID then
+			local ok, v = pcall(Hero.GetPlayerID, hero)
+			if ok and type(v) == "number" and v >= 0 then pid = v end
+		end
+		if not pid and Players and Players.GetLocal and Player and Player.GetPlayerID then
+			local ok, v = pcall(function() return Player.GetPlayerID(Players.GetLocal()) end)
+			if ok and type(v) == "number" and v >= 0 then pid = v end
+		end
+		pid_cache.idx, pid_cache.pid = idx, pid
+		return pid
+	end
+
+	-- 2) Snakekiss: heal friendly heroes (including ourselves) first, then our controlled
+	-- units (summons, clones, dominated creeps) if no hero is below 50%.
 	local function hurt_ally(hero, hx, hy, range)
 		local best, best_hp
 		local function consider(a)
-			if a and Entity.IsAlive(a) and not NPC.IsIllusion(a) and NPC.IsHero(a) then
+			if a and Entity.IsAlive(a) and not Entity.IsDormant(a) and not NPC.IsIllusion(a)
+				and not (NPC.IsBuilding and NPC.IsBuilding(a)) then
 				local hp = Entity.GetHealth(a) / math.max(1, Entity.GetMaxHealth(a))
 				if hp < 0.50 and not has_snakekiss(a) and (not best_hp or hp < best_hp) then
 					best, best_hp = a, hp
@@ -82,6 +101,28 @@ return function(env)
 		if ok and type(allies) == "table" then
 			for _, a in ipairs(allies) do
 				if a ~= hero then consider(a) end
+			end
+		end
+		if best then return best end
+
+		local pid = local_player_id(hero)
+		local max_r = math.max(range, 300) + 80
+		local max_r2 = max_r * max_r
+		if pid then
+			for _, a in ipairs(NPCs.GetAll()) do
+				if a ~= hero and Entity.IsAlive(a) and not Entity.IsDormant(a)
+					and not NPC.IsHero(a) and not NPC.IsIllusion(a)
+					and Entity.GetTeamNum(a) == team
+					and NPC.IsControllableByPlayer(a, pid) then
+					local un = (NPC.GetUnitName(a) or ""):lower()
+					if not un:find("courier", 1, true) and not un:find("plague_ward", 1, true) then
+						local o = Entity.GetAbsOrigin(a)
+						if o then
+							local dx, dy = o.x - hx, o.y - hy
+							if dx * dx + dy * dy <= max_r2 then consider(a) end
+						end
+					end
+				end
 			end
 		end
 		return best

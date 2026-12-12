@@ -58,28 +58,6 @@ local function log(...)
 	print("[SelfPlay] " .. msg)
 end
 
--- Targeted post-boss diagnostics: log only the suspected heavy calls, throttled per key.
--- Active for 2 minutes after the boss dies (or the exit opens); silent in normal play.
--- `cost_ms` (optional) filters out fast calls: only genuinely slow ticks are written.
-function DCSP.hot_log(key, msg, cost_ms)
-	if cost_ms and cost_ms < 2.0 then return end
-	if not DCSP.run.boss_killed_at then
-		local killed = DCSP.run.boss_killed
-			or (DCSP.run.objectives and DCSP.run.objectives.DefeatBoss == true)
-		if killed then DCSP.run.boss_killed_at = DCSP.now() end
-	end
-	local t0 = DCSP.run.boss_killed_at or DCSP.run.gate_open_at
-	if not t0 then return end
-	if DCSP.now() - t0 > 120 then return end
-	local c = os.clock()
-	DCSP.run.hot_next = DCSP.run.hot_next or {}
-	if c < (DCSP.run.hot_next[key] or 0) then return end
-	DCSP.run.hot_next[key] = c + 2.0
-	local line = "[Hot] " .. tostring(key) .. ": " .. tostring(msg)
-	if Log and Log.Write then Log.Write(line) end
-	if DCSP.shared and DCSP.shared.push_log then DCSP.shared.push_log(line) end
-end
-
 -- Dev-only performance counters (flushed once per second from OnUpdate/OnDraw).
 local perf = {next = 0}
 local _dev_widget
@@ -93,6 +71,34 @@ local function dev_mode()
 	end
 	local ok, on = pcall(function() return _dev_widget:Get() end)
 	return ok and on == true
+end
+
+-- Targeted post-boss diagnostics: only under Developer Mode, only for genuinely slow calls
+-- (>= 3 ms), at most two lines per key per match and never more than once in 30 s.
+-- This is a tracing aid, not a frame profiler: it must never spam the normal log.
+function DCSP.hot_log(key, msg, cost_ms)
+	if not dev_mode() then return end
+	if cost_ms and cost_ms < 3.0 then return end
+	if not DCSP.run.boss_killed_at then
+		local killed = DCSP.run.boss_killed
+			or (DCSP.run.objectives and DCSP.run.objectives.DefeatBoss == true)
+		if killed then DCSP.run.boss_killed_at = DCSP.now() end
+	end
+	local t0 = DCSP.run.boss_killed_at or DCSP.run.gate_open_at
+	if not t0 then return end
+	local since = DCSP.now() - t0
+	if since > 120 then return end
+	local key_id = tostring(key)
+	DCSP.run.hot_next = DCSP.run.hot_next or {}
+	DCSP.run.hot_count = DCSP.run.hot_count or {}
+	if (DCSP.run.hot_count[key_id] or 0) >= 2 then return end
+	local c = os.clock()
+	if c < (DCSP.run.hot_next[key_id] or 0) then return end
+	DCSP.run.hot_next[key_id] = c + 30.0
+	DCSP.run.hot_count[key_id] = (DCSP.run.hot_count[key_id] or 0) + 1
+	local line = string.format("[Hot +%.0fs] %s: %s", since, key_id, tostring(msg))
+	if Log and Log.Write then Log.Write(line) end
+	if DCSP.shared and DCSP.shared.push_log then DCSP.shared.push_log(line) end
 end
 local function perf_add(key, ms)
 	local p = perf[key]

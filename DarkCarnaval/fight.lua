@@ -3640,12 +3640,12 @@ function fight.invoker_pick_aghanim(hero)
 	var hud = $.GetContextPanel();
 	while (hud && hud.GetParent && hud.GetParent()) hud = hud.GetParent();
 	if (!hud) return;
-	function findByType(p, t) {
-		if (!p) return null;
+	function findByType(p, t, d) {
+		if (!p || (d || 0) > 12) return null;
 		if (p.paneltype === t) return p;
 		var n = p.GetChildCount ? p.GetChildCount() : 0;
 		for (var i = 0; i < n; i++) {
-			var r = findByType(p.GetChild(i), t);
+			var r = findByType(p.GetChild(i), t, (d || 0) + 1);
 			if (r) return r;
 		}
 		return null;

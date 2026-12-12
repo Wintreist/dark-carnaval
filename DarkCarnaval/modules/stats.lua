@@ -24,20 +24,34 @@ local hud = {next = 0, cards = {}, allies = {}, abilities = {}, nodes = {}}
 -- the upgrade tree's rows top to bottom, named as the data names them
 local TREE_ROWS = {"power", "resources", "attack", "spells", "survival", "shop", "discounts", "fortune"}
 
+local hud_root, hud_root_at = nil, 0
+
 local function find_hud()
-	return Panorama.GetPanelByName("DotaHud", false)
+	if hud_root and hud_root:IsValid() then return hud_root end
+	local t = os.clock()
+	if t < (hud_root_at or 0) then return nil end
+	hud_root_at = t + 1.0
+	hud_root = Panorama.GetPanelByName("DotaHud", false) or nil
+	return hud_root
 end
 
 -- FindChildTraverse walks the whole HUD, so found panels are kept. A new match builds a new pick
 -- screen while the old panels can still pass IsValid (and the old one still says HasPicked),
--- so a kept panel that's off screen gets looked up again.
-local found = {}
+-- so a kept panel that's off screen gets looked up again — but at most twice per second.
+local found, found_at = {}, {}
 local function find(id)
+	local t = os.clock()
 	local panel = found[id]
-	if panel and panel:IsValid() and panel:IsVisible() then return panel end
+	if panel and panel ~= false and panel:IsValid() then
+		if panel:IsVisible() then return panel end
+		if t < (found_at[id] or 0) then return nil end
+	elseif panel == false and t < (found_at[id] or 0) then
+		return nil
+	end
 	local root = find_hud()
-	panel = root and root:FindChildTraverse(id)
-	found[id] = panel
+	panel = root and root:FindChildTraverse(id) or nil
+	found[id] = panel or false
+	found_at[id] = t + 0.5
 	return panel
 end
 

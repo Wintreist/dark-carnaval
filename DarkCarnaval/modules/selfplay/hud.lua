@@ -2,13 +2,27 @@
 -- Shared state comes from DCSP; module-private locals stay local.
 return function(env, DCSP)
 --#region Hud and events
-local hud_cache = {}
+-- FindChildTraverse walks the whole HUD. Cache both the root and misses: read_hud runs
+-- at 10 Hz and a panel that does not exist yet used to trigger a full traversal every tick.
+local hud_cache, hud_miss = {}, {}
+local hud_root, hud_root_at = nil, 0
+local function hud_root_panel()
+	if hud_root and hud_root:IsValid() then return hud_root end
+	local t = DCSP.now()
+	if t < hud_root_at then return nil end
+	hud_root_at = t + 1.0
+	hud_root = Panorama.GetPanelByName("DotaHud", false) or nil
+	return hud_root
+end
 local function hud_panel(id)
+	local t = DCSP.now()
 	local p = hud_cache[id]
 	if p and p:IsValid() then return p end
-	local root = Panorama.GetPanelByName("DotaHud", false)
-	p = root and root:FindChildTraverse(id)
-	hud_cache[id] = p
+	if p == false and t < (hud_miss[id] or 0) then return nil end
+	local root = hud_root_panel()
+	p = root and root:FindChildTraverse(id) or nil
+	hud_cache[id] = p or false
+	if not p then hud_miss[id] = t + 0.5 end
 	return p
 end
 

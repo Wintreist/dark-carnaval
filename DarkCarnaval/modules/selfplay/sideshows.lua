@@ -384,7 +384,6 @@ function side.scan_pickups_and_hazards(hero, pos, max_r)
 		for i = 1, #sc.hazards do hz2[i] = sc.hazards[i] end
 		local sms = (os.clock() - p0) * 1000
 		DCSP.perf_add("side_scan", sms)
-		DCSP.hot_log("side_scan", string.format("cache rew=%d haz=%d ms=%.1f", #rw2, #hz2, sms), sms)
 		return rw2, hz2
 	end
 	side.prune_fx(t)
@@ -624,7 +623,6 @@ function side.scan_pickups_and_hazards(hero, pos, max_r)
 	side.scan_cache = {t = t, px = pos.x, py = pos.y, enc = (DCSP.run.encounter or ""), max_r = max_r, rewards = rewards, hazards = hazards}
 	local sms = (os.clock() - p0) * 1000
 	DCSP.perf_add("side_scan", sms)
-	DCSP.hot_log("side_scan", string.format("world=%d rew=%d haz=%d ms=%.1f", #DCSP.fight.world(), #rewards, #hazards, sms), sms)
 	return rewards, hazards
 end
 

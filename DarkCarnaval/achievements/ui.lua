@@ -1,8 +1,7 @@
 -- Achievements menu, status labels and tooltip probe queue.
 return function(env, ACH)
 	local __require = env.require
-	local protobuf = __require("protobuf")
-	local JSON = __require("assets.JSON")
+	local INFO = __require("assets.event")
 	local PAGES = __require("assets.menu")
 
 	local TEXT = {
@@ -118,17 +117,10 @@ return function(env, ACH)
 	end
 
 	function U.ask_gc_event_points()
-		if not (protobuf and protobuf.encodeFromJSON and GC and GC.SendMessage and GC.GetSteamID) then return end
-		local ok_s, raw = pcall(GC.GetSteamID)
-		local steam = ok_s and math.tointeger(tonumber(raw or "")) or nil
-		local account = (steam and steam > 76561197960265728) and (steam - 76561197960265728) or nil
-		if not account then return end
-		local payload = JSON and JSON.encode and (select(2, pcall(JSON.encode, JSON, {event_id = 54, account_id = account}))) or nil
-		if not payload then return end
-		local ok, req = pcall(protobuf.encodeFromJSON, "CMsgDOTAGetEventPoints", payload)
-		if ok and req and req.binary then
-			pcall(GC.SendMessage, req.binary, 7387, req.size)
-		end
+		-- Manual refresh (Scan Achievements): drop the cache and ask once. The reply is
+		-- delivered asynchronously to every subscriber, this function never blocks.
+		INFO.invalidate("ach_dump")
+		INFO.request_points("ach_dump")
 	end
 
 	ui.souvenirs:SetCallback(function() U.sync_modes() end)

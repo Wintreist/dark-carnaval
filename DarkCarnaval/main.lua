@@ -114,6 +114,8 @@ __loaders["assets.stats"] = function() return require("DarkCarnaval.stats")(ENV)
 
 __loaders["assets.ach"] = function() return require("DarkCarnaval.achievements.data")(ENV) end
 
+__loaders["assets.event"] = function() return require("DarkCarnaval.event")(ENV) end
+
 __loaders["assets.hero_base"] = function() return require("DarkCarnaval.modules.heroes.base")(ENV) end
 
 __loaders["assets.tank_base"] = function() return require("DarkCarnaval.modules.heroes.tank_base")(ENV) end
@@ -121,6 +123,8 @@ __loaders["assets.tank_base"] = function() return require("DarkCarnaval.modules.
 local __modules = {}
 
 __modules[#__modules + 1] = {"selfplay", require("DarkCarnaval.modules.selfplay.main")(ENV)}
+
+__modules[#__modules + 1] = {"event", __require("assets.event")}
 
 __modules[#__modules + 1] = {"autoplay", require("DarkCarnaval.modules.autoplay")(ENV)}
 

@@ -937,7 +937,7 @@ local function parse_gc_party_json(tbl)
 				if #list ~= prev_n then
 					gc_party.force_sync = true
 				end
-				Log.Write(string.format("[DC-Party] GC Party: id=%s leader=%s members=%d state=%s",
+				Log.Write(string.format("[DC-Party] id=%s leader=%s members=%d state=%s",
 					tostring(gc_party.party_id), tostring(gc_party.leader_id), #list, tostring(gc_party.state or "")))
 			end
 		end
@@ -1011,7 +1011,7 @@ local function decode_so_object(type_id, obj_data, is_remove)
 		if tid == 2003 then
 			gc_party.party_id, gc_party.leader_id, gc_party.state, gc_party.members = nil, nil, nil, {}
 			gc_party.last_logged_sig = nil
-			Log.Write("[DC-Party] GC Party удалена (SO remove 2003)")
+			Log.Write("[DC-Party] удалена (SO remove 2003)")
 		elseif tid == 2006 then
 			local b64_list = (type(obj_data) == "table") and obj_data or (obj_data and {obj_data} or {})
 			local removed_any = false
@@ -1465,9 +1465,9 @@ function tg.OnGCMessage(msg)
 							if oid == "" or not gc_party.party_id or oid == tostring(gc_party.party_id) then
 								gc_party.party_id, gc_party.leader_id, gc_party.state, gc_party.members = nil, nil, nil, {}
 								gc_party.last_logged_sig = nil
-								Log.Write(string.format("[DC-Party] GC Party отписка (SO Unsubscribed type=2 id=%s)", oid))
+								Log.Write(string.format("[DC-Party] отписка (SO Unsubscribed type=2 id=%s)", oid))
 							else
-								Log.Write(string.format("[DC-Party] GC Party отписка проигнорирована (старый id=%s != cur=%s)", oid, tostring(gc_party.party_id)))
+								Log.Write(string.format("[DC-Party] отписка проигнорирована (старый id=%s != cur=%s)", oid, tostring(gc_party.party_id)))
 							end
 						elseif otype == 4 then
 							gc_party.invites = {}

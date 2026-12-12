@@ -581,7 +581,7 @@ end
 function spot.filter_reachable(pos, units, t)
 	local good = {}
 	for _, u in ipairs(units) do
-		local is_real_boss = u.big and spot.is_boss_unit(u.name, u.npc)
+		local is_real_boss = DCSP.fight.is_boss_target and DCSP.fight.is_boss_target(u)
 		if not spot.is_bad_target(u.npc, t) and (is_real_boss or spot.is_reachable(pos, u)) then
 			good[#good + 1] = u
 		end
@@ -589,7 +589,7 @@ function spot.filter_reachable(pos, units, t)
 	if #good > 0 then return good, true end
 	-- Second pass: ignore temporary bad_targets, still prefer navigable ground or real boss
 	for _, u in ipairs(units) do
-		local is_real_boss = u.big and spot.is_boss_unit(u.name, u.npc)
+		local is_real_boss = DCSP.fight.is_boss_target and DCSP.fight.is_boss_target(u)
 		if is_real_boss or spot.is_reachable(pos, u) then good[#good + 1] = u end
 	end
 	return #good > 0 and good or units, #good > 0
@@ -931,6 +931,8 @@ local function target_in_range(hero, units, hx, hy, range, z)
 	local ranged = NPC.IsRanged(hero)
 	local origin = z and Vector(hx, hy, z) or nil
 	local want_boss = DCSP.wants("DefeatBoss")
+	local beh = DCSP.fight.hero_behavior and DCSP.fight.hero_behavior(hero)
+	local tank_class = beh ~= nil and beh.is_tank == true
 	local focus_npc = DCSP.run.focus
 	local has_real = false
 	for i = 1, #units do
@@ -950,7 +952,11 @@ local function target_in_range(hero, units, hx, hy, range, z)
 				local score = math.min(5, u.hp / dmg) + d / 300
 				if u.ranged then score = score - 2 end
 				local bossish = u.hero or DCSP.fight.is_boss_target(u)
-				if want_boss and bossish then
+				if want_boss and ranged and not tank_class then
+					-- Ranged non-tanks have no target priority: whoever is closest is the one
+					-- to fight off, bosses and captains included.
+					score = d
+				elseif want_boss and bossish then
 					-- Final/boss rooms: captains and the boss are equal priority — hit whoever
 					-- is physically closer. Normal monsters stay behind them.
 					score = d
@@ -960,7 +966,7 @@ local function target_in_range(hero, units, hx, hy, range, z)
 					-- Outside boss rooms: captains and above first, captains outrank bosses.
 					if u.hero then
 						score = score - 12
-					elseif u.big and spot.is_boss_unit(u.name, u.npc) then
+					elseif DCSP.fight.is_boss_target and DCSP.fight.is_boss_target(u) then
 						score = score - 9.5
 					end
 				end
@@ -1159,8 +1165,7 @@ local function combat_step(hero, units, goal, pull, anchor, goal_final, exit_rus
 	local fs0 = os.clock()
 	local fs_ok = DCSP.fight_step(hero, units, kiting_now, true, {kiting = kiting_now, max_cp = cast_max_cp})
 	local fsms = (os.clock() - fs0) * 1000
-	DCSP.hot_log("fight_step", string.format("units=%d kiting=%s ms=%.1f",
-		#units, tostring(kiting_now), fsms), fsms)
+	DCSP.perf_add("fight_step", fsms)
 	if fs_ok then return true end
 
 	-- Hero-specific attack positioning (e.g. Kunkka's Tidebringer cleave cone).
@@ -1213,7 +1218,7 @@ local function combat_step(hero, units, goal, pull, anchor, goal_final, exit_rus
 	-- normal low-HP hero (kites out, shields, retreats) instead of trading itself into the boss/add pack.
 	-- (User report: way too aggressive on bosses at low hp.)
 	local boss_tgt = nil
-	for _, u in ipairs(units) do if u.big and spot.is_boss_unit(u.name, u.npc) then boss_tgt = u; break end end
+	for _, u in ipairs(units) do if DCSP.fight.is_boss_target(u) then boss_tgt = u; break end end
 	-- Any real boss in the pack == boss fight, no matter what the objective tracker says (Tide/Morph/finale).
 	-- HP no longer switches the mode off — below 50% we stop trading DPS ONLY via evade/pinch, never via a silent orbit.
 	local boss_fight_mode = (DCSP.wants("DefeatBoss") or spot.boss ~= nil or boss_tgt ~= nil) and not DCSP.run.survive_boss and not exit_rush
@@ -1334,31 +1339,18 @@ local function combat_step(hero, units, goal, pull, anchor, goal_final, exit_rus
 		return true
 	end
 
-	-- Ranged boss standoff: shoot from max range and back off when the boss closes in.
-	-- Without this a 450-600 range hero walks into the boss's melee/AoE and dies under its spells.
+	-- Ranged boss standoff: only back off when the boss itself gets too close. Target choice
+	-- and attacking stay with the normal logic: for ranged heroes every enemy is equal and the
+	-- nearest one is the one to fight off, boss included.
 	if boss_fight_mode and ranged and boss_tgt and not exit_rush and hp > 0.26 and not evade then
 		local ar = NPC.GetAttackRange(hero) or 600
 		local hull = boss_tgt.hull or 0
 		local boss_ranged = NPC.IsRanged and NPC.IsRanged(boss_tgt.npc)
 		local boss_melee = NPC.GetAttackRange(boss_tgt.npc) or 150
-		-- Prefer the far edge of our own range, but never stand inside the boss's reach.
 		local stand = math.min(ar - 20, math.max(boss_melee + (boss_ranged and 180 or 140), ar * 0.8))
 		local d = DCSP.fight.dist(hx, hy, boss_tgt.x, boss_tgt.y)
 		local edge = math.max(0, d - hull)
-		local can_shoot = edge <= ar - 10
-		local function boss_shot()
-			DCSP.set_task("boss")
-			DCSP.order(DCSP.ORDER.DOTA_UNIT_ORDER_ATTACK_TARGET, boss_tgt.npc)
-			DCSP.run.swing = {target = boss_tgt.npc, t = t, in_range = true,
-				release = t + 0.12 + face_time(hero, boss_tgt.npc) + point + 0.05}
-			DCSP.run.last_shot = t
-			DCSP.run.spot, DCSP.run.mv = nil, nil
-			return true
-		end
 		if edge < stand then
-			-- Too close: shoot only if the attack is ready and we are still outside its melee,
-			-- otherwise step straight away from the boss (kite).
-			if can_shoot and ready and edge >= boss_melee + 40 then return boss_shot() end
 			local ux, uy = hx - boss_tgt.x, hy - boss_tgt.y
 			local l = math.sqrt(ux * ux + uy * uy)
 			if l < 1 then ux, uy, l = 1, 0, 1 end
@@ -1369,22 +1361,6 @@ local function combat_step(hero, units, goal, pull, anchor, goal_final, exit_rus
 			DCSP.run.spot = {x = ax, y = ay, until_t = t + 0.45}
 			DCSP.order(DCSP.ORDER.DOTA_UNIT_ORDER_MOVE_TO_POSITION, nil, Vector(ax, ay, pos.z))
 			return true
-		end
-		if can_shoot then
-			if ready then return boss_shot() end
-		else
-			-- Out of range: close the gap (attack-move so adds on the way still get hit).
-			local ux, uy = boss_tgt.x - hx, boss_tgt.y - hy
-			local l = math.sqrt(ux * ux + uy * uy)
-			if l > 1 then
-				local step = math.min(360, l - math.max(stand, ar - 40))
-				if step > 40 then
-					DCSP.set_task("approach")
-					DCSP.run.spot = nil
-					DCSP.move_to(Vector(hx + ux / l * step, hy + uy / l * step, pos.z), true)
-					return true
-				end
-			end
 		end
 	end
 	DCSP.run.dbg = string.format("n %d tgt %s near %.0f threat %.1f %s pack %d htk %.1f %s", #units,
@@ -1725,7 +1701,7 @@ local function combat_step(hero, units, goal, pull, anchor, goal_final, exit_rus
 				sc = sc + 2600
 			end
 			if u.decoy then sc = sc + 2600 end
-			if is_boss_stage and u.big and spot.is_boss_unit(u.name, u.npc) then
+			if is_boss_stage and DCSP.fight.is_boss_target(u) then
 				sc = sc - (same_lane and 1600 or 900)
 			elseif is_boss_stage and u.big and same_lane then
 				sc = sc - 550

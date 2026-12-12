@@ -1,30 +1,23 @@
--- Achievements callback module: GC points replies, menu scanning and per-run relic tracking.
+-- Achievements callback module: menu scanning and per-run relic tracking.
+-- Event points come from the shared event-data cache (assets.event) as a subscription.
 return function(env)
 	local __require = env.require
 	local ach_mod = {}
 
-	local protobuf = __require("protobuf")
-	local JSON = __require("assets.JSON")
 	local shared = __require("assets.shared")
 	local ACH = __require("assets.ach")
+	local INFO = __require("assets.event")
 	local UI = require("DarkCarnaval.achievements.ui")(env, ACH)
 
-	local next_scan_t, next_tip_t, next_inv_t, next_gc_ask_t = 0, 0, 0, 0
+	local next_scan_t, next_tip_t, next_inv_t = 0, 0, 0
 
-	function ach_mod.OnGCMessage(msg)
-		if not (msg and msg.binary_buffer_recv and msg.msg_type == 7388 and protobuf and protobuf.decodeToJSON) then
-			return true
+	-- Any fresh points reply (script start, match end, purchase) feeds Diff 5 tracking.
+	INFO.on_points(function(snap)
+		if snap.raw then
+			ACH.on_gc_event_points(snap.raw)
+			UI.refresh_status()
 		end
-		local ok, js = pcall(protobuf.decodeToJSON, "CMsgDOTAGetEventPointsResponse", msg.binary_buffer_recv, msg.size)
-		if ok and type(js) == "string" and JSON and JSON.decode then
-			local okd, tbl = pcall(JSON.decode, JSON, js)
-			if okd and type(tbl) == "table" then
-				ACH.on_gc_event_points(tbl)
-				UI.refresh_status()
-			end
-		end
-		return true
-	end
+	end)
 
 	function ach_mod.OnFrame()
 		local t = os.clock()
@@ -47,10 +40,6 @@ return function(env)
 		if t < next_scan_t then return end
 		next_scan_t = t + 1.0
 		UI.sync_modes()
-		if not in_game and t >= next_gc_ask_t then
-			next_gc_ask_t = t + 60.0
-			UI.ask_gc_event_points()
-		end
 		UI.refresh_status()
 	end
 

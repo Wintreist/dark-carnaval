@@ -458,6 +458,15 @@ end
 
 -- Boss detection, shared with the generic spell caster and the spotlight/boss logic.
 -- (Declared here because cast_spell is defined before the `spot` table.)
+-- True while a finale boss can be present: DefeatBoss objective pending, boss room, or a boss
+-- objective already seen this stage.
+local function boss_context()
+	local obj = shared and shared.cur_objectives
+	if obj and obj.DefeatBoss == false then return true end
+	local run = DCSP and DCSP.run
+	return run ~= nil and (run.had_boss_obj == true or run.boss_room == true)
+end
+
 ---@param name string|nil
 ---@param npc userdata|nil
 ---@return boolean
@@ -476,6 +485,13 @@ function fight.is_boss_unit(name, npc)
 			or ln:find("dark_carnival_boss", 1, true)
 			or ln:find("puppet_king", 1, true)
 			or ln:find("showstopper", 1, true) then
+			return true
+		end
+		-- Finale bosses can be plain units with a hero name (Morphling/Tidehunter
+		-- automatons) and neither hero nor "boss" flags. Only treat them as bosses while a
+		-- boss objective is active, and never in the player-vs-player brawl.
+		if not fight.brawl and boss_context()
+			and (ln:find("morphling", 1, true) or ln:find("tidehunter", 1, true)) then
 			return true
 		end
 	end
@@ -521,7 +537,7 @@ function fight.is_monster_plus(u)
 	return u ~= nil and not u.decoy and (fight.is_monster(u) or fight.is_captain_or_above(u))
 end
 
--- Boss target, including hero-form finale bosses (Tide/Morph/Pudge), which are flagged as
+-- Boss target, including hero-form finale bosses (Tide/Morph), which are flagged as
 -- heroes and therefore missed by the name-based `is_boss_unit` alone.
 ---@param u table unit entry built by fight.enemies
 ---@return boolean

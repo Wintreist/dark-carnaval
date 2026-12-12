@@ -8,15 +8,6 @@ return function(env)
 
 	local AXE_UNIT = "npc_dota_hero_axe"
 
-	local function special(ability, keys)
-		local lvl = math.max(1, Ability.GetLevel(ability))
-		for _, key in ipairs(keys) do
-			local ok, v = pcall(Ability.GetLevelSpecialValueFor, ability, key, lvl)
-			if ok and type(v) == "number" and v > 0 then return v end
-		end
-		return nil
-	end
-
 	local function cast_berserkers_call(ability, ctx, info, api)
 		-- Never taunt the pack while retreating: below 40% the shared cautious logic owns him.
 		if ctx.hp < 0.40 then return false end
@@ -68,21 +59,25 @@ return function(env)
 		end
 		if cap then return api.cast_target(ability, cap.npc) end
 
-		local threshold = special(ability, {"kill_threshold", "threshold", "kill_damage"})
-		-- Standard Culling Blade kill thresholds; some custom/renamed variants do not expose
-		-- the special value, and without a fallback the hook silently never fired.
-		if not threshold then
-			local lvl = math.max(1, Ability.GetLevel(ability) or 1)
-			threshold = lvl >= 3 and 400 or (lvl == 2 and 325 or 250)
-		end
-		local best, best_hp
+		-- No boss/captain in range: spend the ultimate only on a real monster clump.
+		-- Single-target finishing is not worth it in this event; 7+ bodies is.
+		local best, best_n, best_hp
 		for _, u in ipairs(ctx.units) do
-			local d = fight.dist(hx, hy, u.x, u.y)
-			if d <= reach_of(u) then
-				local hp = Entity.GetHealth(u.npc) or math.huge
-				-- The kill check is "current HP below the threshold": armor does not reduce it.
-				if hp <= threshold and (not best_hp or hp < best_hp) then
-					best, best_hp = u, hp
+			if fight.is_monster(u) then
+				local d = fight.dist(hx, hy, u.x, u.y)
+				if d <= reach_of(u) then
+					local n = 0
+					for _, v in ipairs(ctx.units) do
+						if fight.is_monster(v) and fight.dist(u.x, u.y, v.x, v.y) <= 340 then
+							n = n + 1
+						end
+					end
+					if n >= 7 then
+						local hp = Entity.GetHealth(u.npc) or math.huge
+						if not best_n or n > best_n or (n == best_n and hp < best_hp) then
+							best, best_n, best_hp = u, n, hp
+						end
+					end
 				end
 			end
 		end

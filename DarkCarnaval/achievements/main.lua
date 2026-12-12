@@ -1,39 +1,23 @@
--- Achievements callback module: GC points replies, menu scanning and per-run relic tracking.
+-- Achievements callback module: menu scanning and per-run relic tracking.
+-- Event points come from the shared event-data cache (assets.event) as a subscription.
 return function(env)
 	local __require = env.require
 	local ach_mod = {}
 
-	local protobuf = __require("protobuf")
-	local JSON = __require("assets.JSON")
 	local shared = __require("assets.shared")
 	local ACH = __require("assets.ach")
+	local INFO = __require("assets.event")
 	local UI = require("DarkCarnaval.achievements.ui")(env, ACH)
 
-	local next_scan_t, next_tip_t, next_inv_t, next_gc_ask_t = 0, 0, 0, 0
-	-- GC has no push: only a reply to our request can bring new data. Ask once at start,
-	-- once after every match (see OnGameEnd) and keep a rare fallback instead of polling
-	-- every minute — autoplay's own replies are fed into ACH.on_gc_event_points anyway.
-	local GC_ASK_FALLBACK = 300
+	local next_scan_t, next_tip_t, next_inv_t = 0, 0, 0
 
-	function ach_mod.OnGCMessage(msg)
-		if not (msg and msg.binary_buffer_recv and msg.msg_type == 7388 and protobuf and protobuf.decodeToJSON) then
-			return true
+	-- Any fresh points reply (script start, match end, purchase) feeds Diff 5 tracking.
+	INFO.on_points(function(snap)
+		if snap.raw then
+			ACH.on_gc_event_points(snap.raw)
+			UI.refresh_status()
 		end
-		local ok, js = pcall(protobuf.decodeToJSON, "CMsgDOTAGetEventPointsResponse", msg.binary_buffer_recv, msg.size)
-		if ok and type(js) == "string" and JSON and JSON.decode then
-			local okd, tbl = pcall(JSON.decode, JSON, js)
-			if okd and type(tbl) == "table" then
-				ACH.on_gc_event_points(tbl)
-				UI.refresh_status()
-			end
-		end
-		return true
-	end
-
-	-- A finished match changes cogs/tickets and Diff 5 progress: refresh once in the menu.
-	function ach_mod.OnGameEnd()
-		next_gc_ask_t = 0
-	end
+	end)
 
 	function ach_mod.OnFrame()
 		local t = os.clock()
@@ -56,17 +40,6 @@ return function(env)
 		if t < next_scan_t then return end
 		next_scan_t = t + 1.0
 		UI.sync_modes()
-		if not in_game and t >= next_gc_ask_t then
-			-- Do not duplicate a reply that just arrived (autoplay asks on match end,
-			-- hero select and toggle), then wait for the rare fallback.
-			local last = (shared and shared.last_points_reply_at) or 0
-			if last == 0 or (t - last) >= 20 then
-				next_gc_ask_t = t + GC_ASK_FALLBACK
-				UI.ask_gc_event_points()
-			else
-				next_gc_ask_t = t + 10
-			end
-		end
 		UI.refresh_status()
 	end
 

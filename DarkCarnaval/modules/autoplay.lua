@@ -15,7 +15,7 @@ if not ok_js then JSON_MOD = JSON end
 local PAGES = __require("assets.menu")
 local STATS = __require("assets.stats")
 local ACH = __require("assets.ach")
-local shared = __require("assets.shared")
+local INFO = __require("assets.event")
 
 --#region Text
 local TEXT = {
@@ -110,8 +110,6 @@ ui.apply_now:ForceLocalization(S.apply_now)
 --#endregion
 
 --#region Data
-local EVENT_ID = 54
-local ACTION_LEVEL, ACTION_COGS_IN, ACTION_COGS_OUT = 12000, 9000, 9001
 local LEVEL_MAX, LEVEL_BASE, LEVEL_STEP, UNLOCK_COST = 80, 20, 2, 100
 
 local MSG = {
@@ -224,9 +222,6 @@ local ORDER = {
 	"bex", "dawnbreaker",
 }
 
--- Event season -> overworld id (from scripts/events/dark_carnival.eventdef / .vdata).
-local SEASON_OVERWORLD = { [1] = 11, [2] = 12 }
-
 -- Hero -> ticket token ids, extracted from darkcarnival_act1/act2.vdata (m_vecHeroRewards).
 -- Index = event season. Sum of these tokens decides who to pick when farming scarce tickets.
 local HERO_TICKETS = {
@@ -319,7 +314,6 @@ do
 end
 
 local gc = {
-	account = nil, -- cached on first successful GC.GetSteamID lookup
 	known = false,
 	level = 0, cogs = 0,
 	unlocked = {},
@@ -336,20 +330,13 @@ local gc = {
 	last_unlock_at = 0,
 }
 
--- Ticket farming state (populated from the GC when the gear switch is on).
+-- Ticket farming view mirrored from the shared cache (assets.event).
 local tickets = {
 	season = nil,          -- season the counts belong to
 	counts = {},           -- token_id -> owned count
 	ow = nil,              -- overworld the counts were read from
-	requested_ow = nil,
-	season_asked_at = -100,
-	ow_asked_at = -100,
 	fetched_at = 0,
-	first_frame = true,
-	need_ow = false,
-	diag_done = false,
-	retry_at = 0,
-	retry_step = 0,
+	wait_since = 0,
 	deferred = false,      -- GC refresh postponed while the match tears down
 	deferred_at = 0,       -- earliest time the postponed refresh may run
 }
@@ -428,52 +415,21 @@ local function send_gc(name, body, msg_type, reply)
 	return true
 end
 
--- Send without touching gc.pending, so ticket polling never blocks upgrades.
-local function send_gc_plain(name, body, msg_type)
-	if not (protobuf and protobuf.encodeFromJSON and GC and GC.SendMessage) then return false end
-	local payload = json_encode(body)
-	if not payload then return false end
-	local ok, request = pcall(protobuf.encodeFromJSON, name, payload)
-	if not (ok and request and request.binary) then return false end
-	local ok_s = pcall(GC.SendMessage, request.binary, msg_type, request.size)
-	return ok_s == true
-end
-
--- Account id is always derived from the current Steam session (never a hardcoded value).
--- The GC needs it in CMsgDOTAGetEventPoints: without it the reply is empty
--- (level 0, no active_season_id), so the overworld/ticket request never starts.
-local function account_id()
-	-- Cached after the first successful lookup: the Steam account cannot change
-	-- without restarting the game/cheat, so there is nothing to refresh.
-	if gc.account then return gc.account end
-	if not (GC and GC.GetSteamID) then return nil end
-	local ok, raw = pcall(GC.GetSteamID)
-	local steam = ok and math.tointeger(tonumber(raw or "")) or nil
-	if steam and steam > 76561197960265728 then
-		gc.account = steam - 76561197960265728
-	end
-	return gc.account
-end
-
-local function points_request()
-	local req = {event_id = EVENT_ID}
-	local account = account_id()
-	if account then req.account_id = account end
-	return req
-end
-
+-- Dark Carnival GC data lives in the shared event-data module (assets.event): it owns
+-- the cache and the async request/reply plumbing. Autoplay only decides *when* the
+-- cache is stale.
 local function ask_event_points()
 	gc.asked_at = now()
-	send_gc("CMsgDOTAGetEventPoints", points_request(), MSG.points, MSG.points_reply)
+	gc.known = false
+	INFO.invalidate("autoplay")
+	INFO.request_points("autoplay")
 end
 
 -- Refresh the selected act and its ticket inventory (only when the gear switch is on).
--- Event-driven: script start, game end, new match, hero select (before auto-pick),
--- switch toggled on. `force` also re-requests the act; otherwise only chains the
--- overworld request after the act response.
+-- Event-driven: script start, game end, new game, hero select, purchase, toggle.
 local function ask_tickets(force)
 	if not (ui.farm_tickets and ui.farm_tickets:Get()) then return end
-	if not protobuf then return end
+	INFO.set_want_tickets(true)
 	if match_teardown() then
 		if not tickets.deferred then
 			tickets.deferred = true
@@ -481,35 +437,18 @@ local function ask_tickets(force)
 		end
 		return
 	end
-	local t = os.time()
-	if force and t - tickets.season_asked_at >= 1 then
-		tickets.season_asked_at = t
-		local req = points_request()
-		dev_log(string.format("[Tickets] request points (event=%s account=set)",
-			tostring(req.event_id)))
-		send_gc_plain("CMsgDOTAGetEventPoints", req, MSG.points)
-		gc.asked_at = now()
-	end
-	local season = gc.season
-	local ow = season and SEASON_OVERWORLD[season]
-	if not ow then
-		-- season == nil is the normal "GC has not replied yet" state:
-		-- do not log it on every retry. Log only a real unmapped season.
-		if season ~= nil then
-			dev_log("[Tickets] no overworld for season=" .. tostring(season))
-		end
-		return
-	end
-	if (force or tickets.ow ~= ow) and t - tickets.ow_asked_at >= 1 then
-		tickets.ow_asked_at = t
-		tickets.requested_ow = ow
-		dev_log("[Tickets] request overworld=" .. tostring(ow))
-		send_gc_plain("CMsgClientToGCOverworldGetUserData", {overworld_id = ow}, MSG.ow_get)
+	if force then
+		INFO.invalidate("tickets")
+		INFO.request_points("tickets")
+	else
+		INFO.request_tickets("tickets")
 	end
 end
 
--- Toggling the gear switch on requests fresh data immediately.
+-- Ticket counts are only fetched while the gear switch is on.
+INFO.set_want_tickets(ui.farm_tickets:Get() == true)
 ui.farm_tickets:SetCallback(function()
+	INFO.set_want_tickets(ui.farm_tickets:Get() == true)
 	if ui.farm_tickets:Get() then ask_tickets(true) end
 end, true)
 
@@ -838,10 +777,7 @@ local function upgrade_step()
 		if now() - gc.pending_since > 6 then gc.pending = nil end
 		return
 	end
-	if not gc.known then
-		if now() - gc.asked_at > 8 then ask_event_points() end
-		return
-	end
+	if not gc.known then return end
 	if ui.buy_points:Get() then
 		local n = affordable_levels(gc.level, gc.cogs)
 		if n > 0 then
@@ -879,56 +815,9 @@ local function maybe_buy_hero()
 	return true
 end
 
-local function read_points(response)
-	if response.event_id ~= EVENT_ID then return end
-	local prev_level, prev_cogs = gc.level, gc.cogs
-	local season = response.active_season_id
-	if season ~= nil and season ~= gc.season then
-		gc.season = season
-		tickets.retry_step, tickets.retry_at = 0, 0
-		pcall(Config.WriteInt, "dc_tickets", "season", season)
-		-- Counts are per act; never rank heroes against another act's tickets.
-		if tickets.season ~= season then
-			tickets.season = season
-			tickets.counts = {}
-			tickets.ow = nil
-		end
-	end
-	local granted, spent = 0, 0
-	gc.level, gc.unlocked = 0, {}
-	for _, action in ipairs(response.completed_actions or {}) do
-		local id, times = action.action_id, action.times_completed or 1
-		if id == ACTION_LEVEL then gc.level = times
-		elseif id == ACTION_COGS_IN then granted = times
-		elseif id == ACTION_COGS_OUT then spent = times
-		elseif id and id > ACTION_LEVEL and id < ACTION_LEVEL + 100 then gc.unlocked[id] = true end
-	end
-	gc.cogs = granted - spent
-	gc.known = true
-	tickets.retry_step, tickets.retry_at = 0, 0
-	-- GC has no push notifications: a reply is the only way to learn about a change.
-	-- Share the timestamp so other modules can piggyback instead of polling on their own.
-	if shared then shared.last_points_reply_at = now() end
-	local changed = (prev_level ~= gc.level) or (prev_cogs ~= gc.cogs)
-	if changed then
-		dev_log(string.format("[DCAutoplay] " .. S.status_points, math.floor(gc.level), math.floor(gc.cogs)))
-	end
-	-- Log a reply only when it actually carries news or answers our own question
-	-- (the achievements refresh asks every few minutes; identical replies are noise).
-	if changed or (now() - (gc.asked_at or -100)) <= 5 then
-		dev_log(string.format("[Tickets] points reply: event=%s season=%s actions=%d",
-			tostring(response.event_id), tostring(response.active_season_id), #(response.completed_actions or {})))
-	end
-	-- Chain the overworld (ticket inventory) request for the act we just learned.
-	-- Do it from OnFrame, never from inside OnGCMessage: sending a GC message
-	-- re-entrantly from its own callback can crash the network layer.
-	tickets.need_ow = true
-	-- Defer the hero-unlock decision to OnFrame (same reason: never send GC from OnGCMessage).
-	-- If ticket farming is on, wait for the overworld reply so "best by tickets" is fresh.
-	gc.need_unlock = true
-	gc.unlock_info_at = now()
-end
-
+-- GC points/tickets are decoded and cached by the shared event-data module; the
+-- subscriptions at the bottom mirror the snapshot into the local `gc`/`tickets`
+-- views used by the pick logic. Only GC purchase replies are parsed here.
 local function decode(name, msg)
 	if not (protobuf and protobuf.decodeToJSON) then return nil end
 	if not (msg and msg.binary_buffer_recv and (msg.size or 0) > 0) then return nil end
@@ -940,47 +829,20 @@ end
 function autoplay.OnGCMessage(msg)
 	if not (msg and msg.binary_buffer_recv and (msg.size or 0) > 0) then return true end
 	local t = msg.msg_type
-	if t == MSG.points_reply then
-		local r = decode("CMsgDOTAGetEventPointsResponse", msg)
-		if r and r.event_id == EVENT_ID then
-			read_points(r)
-			if ACH and ACH.on_gc_event_points then ACH.on_gc_event_points(r) end
-			if gc.pending == MSG.points_reply then gc.pending = nil end
-		end
-	elseif t == MSG.buy_level_reply then
+	if t == MSG.buy_level_reply then
 		local r = decode("CMsgClientToGCDarkCarnivalPurchaseBlessingLevelResponse", msg)
 		gc.pending, gc.known = nil, false
+		-- Values changed: the cache is stale until a fresh reply (deferred out of the callback).
+		gc.need_points = true
+		INFO.invalidate("buy_level")
 		if r then dev_log("[DCAutoplay] buy points: " .. tostring(r.result) .. " level " .. tostring(r.blessing_level)) end
 	elseif t == MSG.unlock_reply then
 		gc.pending, gc.known, gc.need_points = nil, false, true
+		INFO.invalidate("unlock")
 	elseif t == MSG.save_reply then
 		local r = decode("CMsgClientToGCDarkCarnivalSaveActivatedBlessingsResponse", msg)
 		gc.pending, gc.saved = nil, true
 		if r then dev_log("[DCAutoplay] save upgrades: " .. tostring(r.result)) end
-	elseif t == MSG.ow_get_reply then
-		local r = decode("CMsgClientToGCOverworldGetUserDataResponse", msg)
-		dev_log(string.format("[Tickets] ow reply: decoded=%s user_data=%s inventory=%s",
-			tostring(r ~= nil), tostring(r and r.user_data ~= nil),
-			tostring(r and r.user_data and r.user_data.token_inventory ~= nil)))
-		if r and not tickets.diag_done then
-			tickets.diag_done = true
-			local js = json_encode(r) or ""
-			dev_log("[Tickets] ow json: " .. js:sub(1, 600))
-		end
-		local list = r and r.user_data and r.user_data.token_inventory
-			and r.user_data.token_inventory.token_counts
-		if list then
-			local counts = {}
-			for _, tc in ipairs(list) do
-				local id = tonumber(tc.token_id)
-				if id then counts[id] = tonumber(tc.token_count) or 0 end
-			end
-			tickets.counts = counts
-			tickets.ow = tickets.requested_ow
-			tickets.fetched_at = os.time()
-			dev_log(string.format("[DCAutoplay] Билеты: сезон %s, overworld %s, типов %d.",
-				tostring(gc.season), tostring(tickets.ow), #list))
-		end
 	end
 	return true
 end
@@ -1188,33 +1050,10 @@ function autoplay.OnFrame()
 		tickets.deferred = false
 		ask_tickets(true)
 	end
-	-- Ticket farming: one refresh after script start (no periodic polling).
-	if tickets.first_frame then
-		tickets.first_frame = false
-		ask_tickets(true)
-	end
-	-- Deferred: never send GC messages from inside OnGCMessage.
-	if tickets.need_ow then
-		tickets.need_ow = false
-		ask_tickets(false)
-	end
-	-- An unlock reply does not carry the new unlock list: refresh points before auto-pick.
+	-- An unlock/purchase reply does not carry the new values: refresh points before auto-pick.
 	if gc.need_points then
 		gc.need_points = false
 		ask_event_points()
-	end
-	-- The first points reply can be lost right after a reload. Retry until the
-	-- season is known (Developer Mode log only).
-	if ui.farm_tickets and ui.farm_tickets:Get() and not gc.known and not match_teardown() then
-		local tt = os.time()
-		if tt >= (tickets.retry_at or 0) then
-			local delays = {1, 2, 5, 10, 15}
-			local step = (tickets.retry_step or 0) + 1
-			tickets.retry_step = step
-			tickets.retry_at = tt + delays[math.min(step, #delays)]
-			dev_log(string.format("[Tickets] retry points #%d (points pending)", step))
-			ask_tickets(true)
-		end
 	end
 	-- Main menu: show which hero auto-pick would take (Developer Mode only).
 	if not in_mode() then log_pick_preview() end
@@ -1237,9 +1076,7 @@ function autoplay.OnFrame()
 		-- Post-game / startup: refresh cogs/unlocks in the menu (never during the match teardown).
 		if gc.need_unlock_refresh and not match_teardown() then
 			gc.need_unlock_refresh = false
-			if (ui.unlock and ui.unlock:Get()) or (ui.farm_tickets and ui.farm_tickets:Get()) then
-				ask_event_points()
-			end
+			ask_event_points()
 		end
 		if gc.need_unlock then
 			-- Fresh points info just arrived. If ticket farming is on, give the chained
@@ -1322,15 +1159,11 @@ function autoplay.OnFrame()
 		pick.tried, pick.current, pick.done, pick.ready_sent, pick.ready_at, pick.ready_tries = {}, nil, false, false, 0, 0
 		pick.selection_since = now()
 		pick.last_state = state
-		-- Force a fresh act + ticket poll at hero select (the act may have been switched in the menu).
-		tickets.season_asked_at, tickets.ow_asked_at = -100, -100
 		tickets.wait_since = os.time()
-		ask_tickets(true)
-		-- Unlock data is needed for auto-pick even when ticket farming is off; hero purchases
-		-- themselves now happen only from a fresh points reply in the menu.
-		if not (ui.farm_tickets and ui.farm_tickets:Get()) and ui.auto_pick:Get() then
-			ask_event_points()
-		end
+		-- Always refresh cogs/unlocks at hero select (the act may have been switched in
+		-- the menu); ticket counts only matter when farming is on.
+		ask_event_points()
+		if ui.farm_tickets and ui.farm_tickets:Get() then INFO.request_tickets("hero_select") end
 	elseif selecting and pick.last_state ~= state then
 		-- Transition HERO_SELECTION -> STRATEGY: allow immediate Ready Up click again on the Strategy screen!
 		pick.last_state = state
@@ -1386,6 +1219,8 @@ function autoplay.OnGameEnd()
 	was_selecting = false
 	-- The just-finished match changed cogs/tickets: never re-use the pre-game snapshot.
 	gc.known, gc.saved = false, false
+	INFO.invalidate("match_end")
+	INFO.invalidate_tickets()
 	gc.need_unlock, gc.unlock_info_at, gc.need_unlock_refresh = false, 0, true
 	tickets.counts, tickets.ow = {}, nil
 	tickets.wait_since = os.time()
@@ -1394,6 +1229,43 @@ function autoplay.OnGameEnd()
 	tickets.deferred = true
 	tickets.deferred_at = now() + 5
 end
+
+-- Mirror the shared cache into the local pick/upgrade views. `changed` is true only
+-- when level/cogs/season actually moved, so identical replies stay silent.
+INFO.on_points(function(snap, changed)
+	if snap.season ~= nil and snap.season ~= gc.season then
+		gc.season = snap.season
+		if tickets.season ~= snap.season then
+			tickets.season = snap.season
+			tickets.counts = {}
+			tickets.ow = nil
+		end
+	end
+	gc.level, gc.cogs, gc.unlocked = snap.level, snap.cogs, snap.unlocked
+	gc.known = snap.known
+	if changed then
+		dev_log(string.format("[DCAutoplay] " .. S.status_points, math.floor(gc.level), math.floor(gc.cogs)))
+	end
+	if changed or (now() - (gc.asked_at or -100)) <= 5 then
+		dev_log(string.format("[Tickets] points reply: event=%s season=%s actions=%d",
+			tostring(INFO.EVENT_ID), tostring(snap.season),
+			#((snap.raw and snap.raw.completed_actions) or {})))
+	end
+	-- A reply never carries the unlock list for a purchase; decide on the next frame.
+	gc.need_unlock = true
+	gc.unlock_info_at = now()
+end)
+
+INFO.on_tickets(function(snap)
+	tickets.counts = snap.counts or {}
+	tickets.ow = snap.ow
+	tickets.season = snap.season
+	tickets.fetched_at = os.time()
+	local n = 0
+	for _ in pairs(tickets.counts) do n = n + 1 end
+	dev_log(string.format("[DCAutoplay] Билеты: сезон %s, overworld %s, типов %d.",
+		tostring(gc.season), tostring(tickets.ow), n))
+end)
 
 ui.apply_now:SetCallback(function()
 	gc.known, gc.saved, gc.pending = false, false, nil

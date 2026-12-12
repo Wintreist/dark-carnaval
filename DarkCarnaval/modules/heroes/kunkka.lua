@@ -92,28 +92,10 @@ return function(env)
 		return n
 	end
 
-	-- The generic caster must not press Tidebringer on its own. If it is active in this
-	-- mode, allow it only when the current attack direction already covers 5+ targets.
-	local function cast_tidebringer(ability, ctx, info, api)
-		local target = ctx.focus or fight.nearest(api.hx, api.hy, api.units)
-		if not target then return false end
-		local boss_near = fight.is_boss_target(target)
-		if not boss_near then
-			for _, u in ipairs(api.units) do
-				if fight.is_boss_target(u) then boss_near = true break end
-			end
-		end
-		local dist, half = cleave_geometry(ctx.hero)
-		if cone_count(api.hx, api.hy, api.units, target, dist, half) < 5 and not boss_near then
-			return false
-		end
-		local flags = Ability.GetBehavior(ability, false) or Ability.GetBehavior(ability) or 0
-		if has(flags, B_TOGGLE) then
-			if Ability.GetToggleState(ability) then return false end
-			Ability.Toggle(ability, false, ctx.push == true, true, ctx.tag)
-			return true
-		end
-		return api.cast_self(ability)
+	-- Tidebringer is managed by kunkka_attack_step (toggle/autocast state). Never let the
+	-- generic caster press it on its own.
+	local function cast_tidebringer()
+		return false
 	end
 
 	-- X Marks the Spot (and its DC variant) is intentionally never cast.
@@ -177,29 +159,43 @@ return function(env)
 			ISSUER, hero, false, false, true, true, TAG)
 	end
 
+	-- Tidebringer can be a toggle or an autocast in the mode. Keep it OFF by default and only
+	-- switch it ON for a 5+ cone / a boss; after the pack it is switched off again.
+	local B_AUTOCAST = 4096
+	local state_mem = {at = 0}
+	local function set_tidebringer_state(ability, hero, want)
+		local t = os.clock()
+		if t - (state_mem.at or 0) < 0.30 then return end
+		local flags = Ability.GetBehavior(ability, false) or Ability.GetBehavior(ability) or 0
+		local toggle_on = Ability.GetToggleState(ability) == true
+		local auto_on = Ability.GetAutoCastState(ability) == true
+		if has(flags, B_TOGGLE) or toggle_on then
+			if toggle_on ~= want then
+				state_mem.at = t
+				Ability.Toggle(ability, false, false, true, TAG)
+			end
+		elseif has(flags, B_AUTOCAST) or auto_on then
+			if auto_on ~= want then
+				state_mem.at = t
+				Player.PrepareUnitOrders(Players.GetLocal(), ORDER.DOTA_UNIT_ORDER_CAST_TOGGLE_AUTO, nil, Vector(0, 0, 0),
+					ability, ISSUER, hero, false, false, true, true, TAG)
+			end
+		end
+	end
+
 	local function kunkka_attack_step(hero, units, current)
 		local ab = NPC.GetAbility(hero, "kunkka_tidebringer")
 		if not ab or Ability.GetLevel(ab) <= 0 then return false end
-		if #units < 5 then return false end
 		if NPC.IsStunned(hero) or NPC.IsChannellingAbility(hero) then return false end
 		local t = os.clock()
 		local hp = Entity.GetHealth(hero) / math.max(1, Entity.GetMaxHealth(hero))
 		if hp < 0.35 then return false end
 		if shared.dodge_until and t < shared.dodge_until then return false end
 		if shared.kiting_until and t < shared.kiting_until then return false end
-		-- Bosses keep priority for Tidebringer even when they are alone.
-		if current and fight.is_boss_target(current) then return false end
+
 		local boss
 		for _, u in ipairs(units) do
 			if fight.is_boss_target(u) then boss = u break end
-		end
-		if boss then
-			if step_mem.npc == boss.npc and t < step_mem.until_t and NPC.IsAttacking(hero) then
-				return true
-			end
-			attack_target(hero, boss.npc)
-			step_mem.npc, step_mem.until_t = boss.npc, t + 0.55
-			return true
 		end
 		local pos = Entity.GetAbsOrigin(hero)
 		local hx, hy = pos.x, pos.y
@@ -223,7 +219,21 @@ return function(env)
 				best, best_n = current, n
 			end
 		end
-		if not best or (best_n or 0) < 5 then return false end
+
+		local want = boss ~= nil or best ~= nil
+		set_tidebringer_state(ab, hero, want)
+		if not want then return false end
+
+		-- Bosses keep priority for Tidebringer even when they are alone.
+		if current and fight.is_boss_target(current) then return false end
+		if boss then
+			if step_mem.npc == boss.npc and t < step_mem.until_t and NPC.IsAttacking(hero) then
+				return true
+			end
+			attack_target(hero, boss.npc)
+			step_mem.npc, step_mem.until_t = boss.npc, t + 0.55
+			return true
+		end
 		if current and current.npc == best.npc then return false end
 		if step_mem.npc == best.npc and t < step_mem.until_t and NPC.IsAttacking(hero) then
 			return true

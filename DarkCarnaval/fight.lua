@@ -529,10 +529,12 @@ function fight.is_boss_target(u)
 	if not u then return false end
 	if fight.is_boss_unit(u.name, u.npc) then return true end
 	if u.big and not u.hero then return true end
+	-- Hero-form finale bosses: Tidehunter and Morphling only. Do NOT infer a boss
+	-- from max HP — captains can have more HP than 6000.
 	local objectives = shared and shared.cur_objectives
 	if objectives and objectives.DefeatBoss == false and fight.is_captain_or_above(u) then
-		local mh = (u.npc and Entity.IsEntity(u.npc) and Entity.GetMaxHealth(u.npc)) or 0
-		if mh >= 6000 then return true end
+		local name = (u.name or ""):lower()
+		if name:find("tidehunter", 1, true) or name:find("morphling", 1, true) then return true end
 	end
 	return false
 end

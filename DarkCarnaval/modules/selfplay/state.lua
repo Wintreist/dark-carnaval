@@ -75,6 +75,18 @@ local function dev_mode()
 	return ok and on == true
 end
 
+-- Developer Mode only: decisions that explain why the bot retreats / goes backstage.
+-- Unlike log(), this does not require the per-module Self-Play debug checkbox.
+function DCSP.dev_log(...)
+	if not dev_mode() then return end
+	local gt = (GameRules and GameRules.GetGameTime) and GameRules.GetGameTime() or 0
+	local parts = {string.format("%.1f", gt)}
+	for i = 1, select("#", ...) do parts[#parts + 1] = tostring((select(i, ...))) end
+	local msg = table.concat(parts, " ")
+	push_shared_log("[SP] " .. msg)
+	print("[SelfPlay] " .. msg)
+end
+
 local function perf_add(key, ms)
 	local p = perf[key]
 	if not p then p = {sum = 0, max = 0, n = 0}; perf[key] = p end

@@ -903,6 +903,23 @@ local function stage_step(hero)
 		exit_goal = DCSP.run.gate_exit_goal
 		want_exit = true
 	end
+	-- Why are we heading to the exit? Dev-only one-shot log so a "random" retreat can be
+	-- explained (objective finished, door arrow, latched/sticky gate, boss killed, ...).
+	local exit_reason
+	if not want_exit then
+		DCSP.run.exit_dec_sig = nil
+	else
+		local why = {}
+		if DCSP.run.arrow ~= nil then why[#why + 1] = "arrow" end
+		if DCSP.wants("GetBackstage") then why[#why + 1] = "GetBackstage" end
+		if DCSP.run.backstage_open then why[#why + 1] = "backstage_open" end
+		if DCSP.run.boss_killed then why[#why + 1] = "boss_killed" end
+		if DCSP.run.objectives and DCSP.run.objectives.Survive == true then why[#why + 1] = "Survive_done" end
+		if DCSP.run.objectives and DCSP.run.objectives.DefeatBoss == true then why[#why + 1] = "DefeatBoss_done" end
+		if not open and gate_open then why[#why + 1] = "gate_latched" end
+		if #why == 0 and gate_sticky then why[#why + 1] = "gate_sticky" end
+		exit_reason = #why > 0 and table.concat(why, "+") or "unknown"
+	end
 	if want_exit and exit_goal then
 		local t_now = DCSP.now()
 		-- FINALE urgency phases for the OPEN door (Survive curtain), by seconds left on the clock:
@@ -924,6 +941,15 @@ local function stage_step(hero)
 		local close_foes = #DCSP.fight.enemies(hero, pos, 700)
 		local hold_guard = (not DCSP.run.gate_leave) and DCSP.hp_frac(hero) > 0.30 and not roshan_live
 			and (near_foes >= 3 or close_foes > 0)
+		-- One line per distinct reason: explains every "why did he run to the exit?".
+		if exit_reason and DCSP.run.exit_dec_sig ~= exit_reason then
+			DCSP.run.exit_dec_sig = exit_reason
+			DCSP.dev_log("exit: want backstage", exit_reason,
+				string.format("hp=%.2f rosh=%s dR=%s phase=%s near=%d close=%d task=%s",
+					DCSP.hp_frac(hero), tostring(roshan_live),
+					roshan_dist == math.huge and "inf" or string.format("%.0f", roshan_dist or -1),
+					tostring(DCSP.phase_left()), near_foes, close_foes, tostring(DCSP.run.task)))
+		end
 		-- Post-kill boss coin sweep (controlled by UI toggle "Loot Boss Coins"):
 		-- grab dropped boss coins / bonus lives / affixes within 2200u right after boss death (up to 9.5s cap)
 		-- before rushing into the backstage exit! NEVER stop for coins if R'shan is alive!
@@ -1008,10 +1034,14 @@ local function stage_step(hero)
 			-- and the bot could never decide at the doorway.
 			if hp_gate <= 0.30 then
 				DCSP.run.gate_leave = t_now
-				DCSP.log("gate hold: low HP, leaving")
+				DCSP.dev_log("exit: gate leave", "low_hp",
+					string.format("hp=%.2f near=%d close=%d", hp_gate, near_foes, close_foes))
 			elseif roshan_danger then
 				DCSP.run.gate_leave = t_now
-				DCSP.log("gate hold: R'shan close, leaving")
+				DCSP.dev_log("exit: gate leave", "roshan",
+					string.format("dR=%s near=%d close=%d",
+						roshan_dist == math.huge and "inf" or string.format("%.0f", roshan_dist or -1),
+						near_foes, close_foes))
 			elseif DCSP.run.boss_room then
 				-- Boss room: leave immediately after the KILL, not merely because a timed exit
 				-- opened while the boss was still alive or the stage once had a boss objective.
@@ -1024,7 +1054,8 @@ local function stage_step(hero)
 						and not DCSP.captain_or_boss_alive(hero, 2400)
 					if not coin_grace then
 						DCSP.run.gate_leave = t_now
-						DCSP.log("gate hold: boss defeated, leaving")
+						DCSP.dev_log("exit: gate leave", "boss_dead",
+							string.format("phase=%s near=%d close=%d", tostring(DCSP.phase_left()), near_foes, close_foes))
 					end
 				end
 			end
@@ -1117,7 +1148,9 @@ local function stage_step(hero)
 			DCSP.run.exit_min_dist, DCSP.run.finale_commit_until = nil, nil
 			if DCSP.plates.clear_nav_cache then DCSP.plates.clear_nav_cache() end
 			DCSP.shared.kiting_until = 0
-			DCSP.log("gate OPEN -> rushing exit", string.format("%.0f,%.0f (d=%.0f)", exit_goal.x, exit_goal.y, (exit_goal - pos):Length2D()))
+			DCSP.dev_log("exit: rushing", tostring(exit_reason),
+				string.format("d=%.0f hp=%.2f phase=%s",
+					(exit_goal - pos):Length2D(), DCSP.hp_frac(hero), tostring(DCSP.phase_left())))
 		end
 		local rush_s = t_now - DCSP.run.backstage_since
 		local dist_exit = (exit_goal - pos):Length2D()
@@ -1127,7 +1160,7 @@ local function stage_step(hero)
 		DCSP.run.exit_min_dist = DCSP.run.exit_min_dist and math.min(DCSP.run.exit_min_dist, dist_exit) or dist_exit
 		if not DCSP.run.in_vestibule and DCSP.run.exit_min_dist and DCSP.run.exit_min_dist <= 450 and dist_exit > DCSP.run.exit_min_dist + 150 and rush_s > 1.4 then
 			DCSP.run.in_vestibule = true
-			DCSP.log("exit: past the arch, handing over to the backstage room logic")
+			DCSP.dev_log("exit: past arch", tostring(exit_reason), "handing over to backstage room logic")
 		end
 		local hp = DCSP.hp_frac(hero)
 		local exit_wp = DCSP.waypoint(pos, exit_goal)
@@ -1509,8 +1542,15 @@ local function stage_step(hero)
 		if exit then
 			hold, hold_exit, hold_left = DCSP.hold_spot(exit), exit, left
 			anchor_pull = left <= 7 and 1.75 or 0.75
+			if not DCSP.run.survive_exit_log then
+				DCSP.run.survive_exit_log = true
+				DCSP.dev_log("exit: survive clock", string.format("left=%.1f", left or -1), "leaning to exit")
+			end
+		else
+			DCSP.run.survive_exit_log = nil
 		end
 	end
+	if not DCSP.run.survive_boss then DCSP.run.survive_exit_log = nil end
 	-- Open exit / last seconds of a Survive clock: holding the exit beats any "approach" task.
 	-- (At exactly 0s the gate opens and the ordinary hold branch may have no `hold` value yet.)
 	local hold_urgent = open or (hold ~= nil and hold_left ~= nil and hold_left <= 12)
@@ -1522,8 +1562,25 @@ local function stage_step(hero)
 		and not DCSP.run.brawl_done and not DCSP.side.brawl_done
 		and (DCSP.run.brawl_state ~= nil and DCSP.run.brawl_state.started == true and not DCSP.run.brawl_state.done)
 	local push_goal = corridor_goal
+	local push_src = corridor_goal and "corridor" or nil
 	if not is_brawl and not push_goal and DCSP.ui.objectives:Get() and not DCSP.wants("Survive") and not DCSP.wants("DefeatBoss") then
-		push_goal = (open and DCSP.run.arrow) or DCSP.hint_spot(hero) or (not DCSP.run.timed_stage and DCSP.exit_spot(hero)) or nil
+		if open and DCSP.run.arrow then
+			push_goal, push_src = DCSP.run.arrow, "arrow"
+		else
+			push_goal = DCSP.hint_spot(hero)
+			push_src = push_goal and "hint" or nil
+			if not push_goal and not DCSP.run.timed_stage then
+				push_goal = DCSP.exit_spot(hero)
+				push_src = push_goal and "exit" or nil
+			end
+		end
+	end
+	if push_src and DCSP.run.push_log_sig ~= push_src then
+		DCSP.run.push_log_sig = push_src
+		DCSP.dev_log("stage: push goal", push_src,
+			string.format("open=%s timed=%s task=%s", tostring(open), tostring(DCSP.run.timed_stage), tostring(DCSP.run.task)))
+	elseif not push_src then
+		DCSP.run.push_log_sig = nil
 	end
 	local enc_l = (DCSP.run.encounter or ""):lower()
 	-- ringmaster = King of Puppets room; "king" catches combat_king-style slugs for the same boss

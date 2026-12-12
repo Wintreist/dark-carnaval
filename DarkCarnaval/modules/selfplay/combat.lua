@@ -1318,9 +1318,11 @@ local function combat_step(hero, units, goal, pull, anchor, goal_final, exit_rus
 			end
 		end
 	end
-	-- Big Top Brawl FFA + boss arena: hold the pocket and pump damage while healthy (>=45% HP) — no orbiting
+	-- Big Top Brawl FFA + boss arena: hold the pocket and pump damage while healthy (>=45% HP) — no orbiting.
+	-- Ranged heroes are the exception: standing still at attack range keeps them inside boss AoE/melee,
+	-- so they use the standoff kiting block below instead.
 	local pump = (DCSP.fight.brawl and hp >= 0.55)
-		or (boss_fight_mode and hp >= 0.45)
+		or (boss_fight_mode and hp >= 0.45 and not (ranged and boss_tgt))
 	local pump_target = target
 	if pump_target and pump_target.decoy and boss_tgt then pump_target = boss_tgt end
 	if pump and pump_target and not evade and not pinched then
@@ -1330,6 +1332,60 @@ local function combat_step(hero, units, goal, pull, anchor, goal_final, exit_rus
 		DCSP.run.last_shot = t
 		DCSP.run.spot, DCSP.run.mv = nil, nil
 		return true
+	end
+
+	-- Ranged boss standoff: shoot from max range and back off when the boss closes in.
+	-- Without this a 450-600 range hero walks into the boss's melee/AoE and dies under its spells.
+	if boss_fight_mode and ranged and boss_tgt and not exit_rush and hp > 0.26 and not evade then
+		local ar = NPC.GetAttackRange(hero) or 600
+		local hull = boss_tgt.hull or 0
+		local boss_ranged = NPC.IsRanged and NPC.IsRanged(boss_tgt.npc)
+		local boss_melee = NPC.GetAttackRange(boss_tgt.npc) or 150
+		-- Prefer the far edge of our own range, but never stand inside the boss's reach.
+		local stand = math.min(ar - 20, math.max(boss_melee + (boss_ranged and 180 or 140), ar * 0.8))
+		local d = DCSP.fight.dist(hx, hy, boss_tgt.x, boss_tgt.y)
+		local edge = math.max(0, d - hull)
+		local can_shoot = edge <= ar - 10
+		local function boss_shot()
+			DCSP.set_task("boss")
+			DCSP.order(DCSP.ORDER.DOTA_UNIT_ORDER_ATTACK_TARGET, boss_tgt.npc)
+			DCSP.run.swing = {target = boss_tgt.npc, t = t, in_range = true,
+				release = t + 0.12 + face_time(hero, boss_tgt.npc) + point + 0.05}
+			DCSP.run.last_shot = t
+			DCSP.run.spot, DCSP.run.mv = nil, nil
+			return true
+		end
+		if edge < stand then
+			-- Too close: shoot only if the attack is ready and we are still outside its melee,
+			-- otherwise step straight away from the boss (kite).
+			if can_shoot and ready and edge >= boss_melee + 40 then return boss_shot() end
+			local ux, uy = hx - boss_tgt.x, hy - boss_tgt.y
+			local l = math.sqrt(ux * ux + uy * uy)
+			if l < 1 then ux, uy, l = 1, 0, 1 end
+			local step = math.min(340, stand - edge + 140)
+			local ax, ay = hx + ux / l * step, hy + uy / l * step
+			DCSP.set_task("kite")
+			DCSP.run.swing = nil
+			DCSP.run.spot = {x = ax, y = ay, until_t = t + 0.45}
+			DCSP.order(DCSP.ORDER.DOTA_UNIT_ORDER_MOVE_TO_POSITION, nil, Vector(ax, ay, pos.z))
+			return true
+		end
+		if can_shoot then
+			if ready then return boss_shot() end
+		else
+			-- Out of range: close the gap (attack-move so adds on the way still get hit).
+			local ux, uy = boss_tgt.x - hx, boss_tgt.y - hy
+			local l = math.sqrt(ux * ux + uy * uy)
+			if l > 1 then
+				local step = math.min(360, l - math.max(stand, ar - 40))
+				if step > 40 then
+					DCSP.set_task("approach")
+					DCSP.run.spot = nil
+					DCSP.move_to(Vector(hx + ux / l * step, hy + uy / l * step, pos.z), true)
+					return true
+				end
+			end
+		end
 	end
 	DCSP.run.dbg = string.format("n %d tgt %s near %.0f threat %.1f %s pack %d htk %.1f %s", #units,
 		target and NPC.GetUnitName(target.npc):gsub("^npc_dota_", "") or "-",

@@ -312,7 +312,10 @@ return function(env)
 	end
 
 	function M.OnGCMessage(msg)
-		if not (msg and msg.binary_buffer_recv and (msg.size or 0) > 0) then return false end
+		-- Every GC message is also processed by the game itself. Never report "not handled"
+		-- from a script callback: a falsey result made GC replies (StartFindingMatchResponse,
+		-- profile card, showcase) look like timeouts and restarted the GC connection.
+		if not (msg and msg.binary_buffer_recv and (msg.size or 0) > 0) then return true end
 		local t = msg.msg_type
 		if t == M.MSG.points_reply then
 			local r = decode("CMsgDOTAGetEventPointsResponse", msg)
@@ -327,7 +330,7 @@ return function(env)
 				return true
 			end
 		end
-		return false
+		return true
 	end
 
 	--#endregion

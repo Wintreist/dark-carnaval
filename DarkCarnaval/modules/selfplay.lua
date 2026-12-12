@@ -6802,11 +6802,20 @@ local function target_in_range(hero, units, hx, hy, range, z)
 				-- Optimistic score (assuming clear LOS): skip expensive clear_line raycast if it can't beat best!
 				local score = math.min(5, u.hp / dmg) + d / 300
 				if u.ranged then score = score - 2 end
-				-- Captains and above first. Captains (u.hero) outrank bosses.
-				if u.hero then
-					score = score - 12
-				elseif u.big and (want_boss or spot.is_boss_unit(u.name, u.npc)) then
-					score = score - 9.5
+				local bossish = u.hero or fight.is_boss_target(u)
+				if want_boss and bossish then
+					-- Final/boss rooms: captains and the boss are equal priority — hit whoever
+					-- is physically closer. Normal monsters stay behind them.
+					score = d
+				elseif want_boss then
+					score = 1000 + d
+				else
+					-- Outside boss rooms: captains and above first, captains outrank bosses.
+					if u.hero then
+						score = score - 12
+					elseif u.big and spot.is_boss_unit(u.name, u.npc) then
+						score = score - 9.5
+					end
 				end
 				if focus_npc == u.npc then score = score - 0.5 end
 				if not best or score < best_score then
@@ -15346,10 +15355,9 @@ local function stage_step(hero)
 						end
 					end
 					local elite_bonus = 0
-					if is_boss_stage then
-						-- Captains first, then bosses, then the rest of the room.
-						if u.hero then elite_bonus = 900
-						elseif u.big then elite_bonus = 550 end
+					if is_boss_stage and fight.is_captain_or_above(u) then
+						-- Boss room: captains and the boss are equal priority; distance decides.
+						elite_bonus = 600
 					end
 					local score = du + 500 * pack - elite_bonus
 					if score < best then target, target_pack, best = u, pack, score end

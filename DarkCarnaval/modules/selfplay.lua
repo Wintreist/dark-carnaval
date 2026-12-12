@@ -14443,8 +14443,12 @@ local function stage_step(hero)
 		if boss_just_died and finale_phase ~= 3 and not hold_guard
 			and not captain_or_boss_alive(hero, 2400)
 			and (t_now - (run.boss_killed_at or t_now)) < 9.5 and hp_frac(hero) > 0.25 then
-			-- The boss just died: the pickup scan cache may still be from before the drop.
-			run.next_pickup_scan = 0
+			-- The boss just died: refresh the pickup cache ONCE (forcing it every tick
+			-- here made the entity scan run per frame and tanked FPS after the finale).
+			if run.boss_coin_scan_at ~= run.boss_killed_at then
+				run.boss_coin_scan_at = run.boss_killed_at
+				run.next_pickup_scan = 0
+			end
 			local b_coin, b_info = nearest_pickup(hero, 2200, {fast = true, coins_only = true, safe_only = true, include_physical = true})
 			-- A coin sitting safely inside the Puppet King's ring is fair game; nothing else is worth it while spotlighting
 			local in_spot_ok = (not spot.active) or (b_info and spot.point_inside(b_info.pos.x, b_info.pos.y, 44))

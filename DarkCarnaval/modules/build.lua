@@ -3010,6 +3010,12 @@ B = {
 		item_dagon_2 = true, item_dagon_3 = true, item_dagon_4 = true, item_dagon_5 = true,
 	},
 	-- High-WR core sustain/tank items ONLY (pure support auras moved to SUPPORT_AURA so builder stops forcing support gear)
+	-- Completed items whose unique effect/identity must never be bought twice.
+	-- (Stats can stack on paper, but a second Yasha & Kaya / Trident is a wasted slot.)
+	NO_DUPLICATE = {
+		item_yasha_and_kaya = true, item_kaya_and_sange = true, item_sange_and_yasha = true,
+		item_trident = true, item_dc_trident = true,
+	},
 	SURVIVAL = {
 		item_satanic = true, item_heart = true, item_skadi = true, item_black_king_bar = true,
 		item_shivas_guard = true, item_octarine_core = true, item_bloodstone = true,
@@ -3441,7 +3447,15 @@ function B.build_mult(name, v, counts, free_slots, surv_owned, prof, fallback_co
 	if not name or B.NEVER_BUY[name] then return 0, "banned", false end
 	if prof and not prof.attacker and (name == "item_mask_of_madness" or name == "item_morbid_mask") then
 		return 0, "banned_caster", false end
-	if B.same_count(counts, name) > 0 then return 0.25, "copy", false end
+	if B.same_count(counts, name) > 0 then
+		if B.NO_DUPLICATE[name] then return 0, "copy", false end
+		return 0.25, "copy", false
+	end
+	-- A completed Yasha & Kaya already consumed one Yasha+Kaya pair. Do not buy a fresh
+	-- Yasha next to it (the engine would recipe-less-combine a second Y&K).
+	if name == "item_yasha" and B.same_count(counts, "item_yasha_and_kaya") > 0 then
+		return 0, "yasha_pair_blocked", false
+	end
 	-- Training Scope (Sniper only): Aghanim's Scepter is a core Assassinate upgrade even
 	-- though replay stats usually don't list it for Sniper.
 	if training_scope_owned() then

@@ -470,6 +470,16 @@ local function is_unlocked(name)
 	return gc.unlocked[hero.unlock] == true
 end
 
+-- "Diff 5+ Hero Order" has an effect only at Difficulty 5+ and with auto-pick enabled.
+local function diff5_pick_active()
+	if not (ACH and ACH.mode_diff5 == true) then return false end
+	if not (ui.auto_pick and ui.auto_pick:Get()) then return false end
+	local ok, d = pcall(function()
+		return STATS and STATS.read_difficulty and STATS.read_difficulty()
+	end)
+	return ok and (tonumber(d) or 0) >= 5
+end
+
 local function hero_order()
 	-- Respect exact order of enabled heroes in the MultiSelect widget (incl. drag-reordering if supported)
 	local out = {}
@@ -488,7 +498,7 @@ local function hero_order()
 			end
 		end
 	end
-	if ACH.diff5_mode() and #out > 1 then
+	if diff5_pick_active() and #out > 1 then
 		local need, done = {}, {}
 		for _, name in ipairs(out) do
 			if ACH.has_diff5(name) then done[#done + 1] = name else need[#need + 1] = name end
@@ -538,19 +548,9 @@ local function pick_scarce_ticket(list)
 	return sorted[1], sorted
 end
 
--- "Pick Diff 5+" has an effect only at Difficulty 5+ and with auto-pick enabled.
-local function diff5_pick_active()
-	if not (ACH and ACH.mode_diff5_pick == true) then return false end
-	if not (ui.auto_pick and ui.auto_pick:Get()) then return false end
-	local ok, d = pcall(function()
-		return STATS and STATS.read_difficulty and STATS.read_difficulty()
-	end)
-	return ok and (tonumber(d) or 0) >= 5
-end
-
 -- Candidate list for auto-pick:
 --   1) full event roster, locked heroes removed;
---   2) "Pick Diff 5+" + current difficulty >= 5: remove heroes that already beat 5+;
+--   2) "Diff 5+ Hero Order" + current difficulty >= 5: remove heroes that already beat 5+;
 --      if nothing is left, fall back to the normal order;
 --   3) otherwise: only checked heroes, in the checked-list order (old auto-pick).
 local function autopick_candidates()
@@ -982,7 +982,7 @@ local function try_pick()
 	pick.current = nil
 	local order = pick_order()
 	-- Diff 5+ rotation: if the checked heroes are already cleared, append remaining unlocked un-cleared ones.
-	if ACH and ACH.diff5_mode and ACH.diff5_mode() then
+	if diff5_pick_active() then
 		local in_ord = {}
 		for _, n in ipairs(order) do in_ord[n] = true end
 		for _, n in ipairs(ORDER) do

@@ -195,9 +195,8 @@ local function pick_score(row, base, allies)
 end
 
 local function draw_cards()
-	local rows = DATA.tiers()
+	local rows, _, overall = DATA.tiers()
 	if not rows then return end
-	local _, _, overall = DATA.tiers()
 	local base = overall and overall.wr or 0.5
 	local by = {}
 	for _, row in ipairs(rows) do by[row.hero] = row end

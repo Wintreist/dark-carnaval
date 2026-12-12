@@ -1762,23 +1762,21 @@ local function find(id, prefer_custom)
 end
 
 local diag_nodes = 0
+-- Callback errors are already caught by pcall(fn, child), so an extra pcall(IsValid) for every
+-- child was pure overhead: a card tree has hundreds of nodes and the shop reader runs at 1 Hz.
+-- An invalid child simply fails fn and its own GetChildCount below, so the walk stays safe.
 local function each_child(panel, fn, depth)
 	if not panel then return end
 	depth = depth or 0
 	if depth > 14 then return end
-	local ok_v, valid = pcall(B._pvalid, panel)
-	if not (ok_v and valid) then return end
 	local ok_n, count = pcall(B._pchild_cnt, panel)
 	if not (ok_n and type(count) == "number") then return end
 	for i = 0, count - 1 do
 		local ok_c, child = pcall(B._pchild_at, panel, i)
 		if ok_c and child then
-			local ok_cv, cvalid = pcall(B._pvalid, child)
-			if ok_cv and cvalid then
-				diag_nodes = diag_nodes + 1
-				local ok_f, res = pcall(fn, child)
-				if ok_f and res ~= false then each_child(child, fn, depth + 1) end
-			end
+			diag_nodes = diag_nodes + 1
+			local ok_f, res = pcall(fn, child)
+			if ok_f and res ~= false then each_child(child, fn, depth + 1) end
 		end
 	end
 end
@@ -4888,6 +4886,20 @@ end
 --#endregion
 
 --#region Shop
+-- Diagnostics follow the project rule: only under Developer Mode.
+local _dev_widget
+local function dev_mode()
+	if _dev_widget == nil then
+		local ok, w = pcall(function()
+			return Menu and Menu.Find and Menu.Find("SettingsHidden", "", "", "", "Main", "Developer Mode")
+		end)
+		_dev_widget = (ok and w) or false
+		if not _dev_widget then return false end
+	end
+	local ok, on = pcall(function() return _dev_widget:Get() end)
+	return ok and on == true
+end
+
 local shop = {offers = {}, specials = {scrolls = {}, offers = {}}, next = 0, money = 0, lines = {}, profile_enabled = false,
 	profile = {report_at = 0, read_total = 0, read_peak = 0, read_count = 0, draw_total = 0, draw_peak = 0, draw_count = 0}}
 
@@ -4909,9 +4921,11 @@ do
 		local now = os.clock()
 		if now >= profile.report_at then
 			local reads, draws = math.max(profile.read_count, 1), math.max(profile.draw_count, 1)
-			print(string.format("[Build Helper Perf] read avg %.2f max %.2f ms (%d), draw avg %.2f max %.2f ms (%d)",
-				profile.read_total / reads * 1000, profile.read_peak * 1000, profile.read_count,
-				profile.draw_total / draws * 1000, profile.draw_peak * 1000, profile.draw_count))
+			if dev_mode() then
+				print(string.format("[Build Helper Perf] read avg %.2f max %.2f ms (%d), draw avg %.2f max %.2f ms (%d)",
+					profile.read_total / reads * 1000, profile.read_peak * 1000, profile.read_count,
+					profile.draw_total / draws * 1000, profile.draw_peak * 1000, profile.draw_count))
+			end
 			profile.report_at = now + 5
 			profile.read_total, profile.read_peak, profile.read_count = 0, 0, 0
 			profile.draw_total, profile.draw_peak, profile.draw_count = 0, 0, 0
@@ -5612,6 +5626,8 @@ local function plan_shop(options, money, state, prof)
 end
 
 local function read_shop()
+	local p0 = os.clock()
+	shop.last_read_at = p0
 	local container = find("BasicItemsContainer", true)
 	if not container then return end
 	local v = B.stats_view()
@@ -5622,6 +5638,7 @@ local function read_shop()
 	shop.state = state
 	shop.counts = {}
 	for name, n in pairs(state.counts) do shop.counts[name] = n end
+	local t_stats = os.clock() - p0
 
 	local autoplay = PAGES.find(PAGES.autoplay, "Self-Play", "Enable")
 	local is_bot = autoplay ~= nil and autoplay:Get()
@@ -5663,13 +5680,22 @@ local function read_shop()
 		end
 	end
 	local specials = read_specials(state.counts)
+	local t_cards = os.clock() - p0 - t_stats
 	for _, entry in ipairs(specials.crafts or {}) do options[#options + 1] = B.craft_option(entry, prof, v, state) end
 	for _, entry in ipairs(specials.scrolls) do options[#options + 1] = scroll_option(entry, prof, v, state) end
 	for _, entry in ipairs(specials.offers) do options[#options + 1] = lto_option(entry, prof, v, is_bot) end
 	if specials.life and is_bot then options[#options + 1] = life_option(specials.life) end
+	local t_specials = os.clock() - p0 - t_stats - t_cards
 
 	local picked, left, lam = plan_shop(options, shop.money, state, prof)
+	local t_plan = os.clock() - p0 - t_stats - t_cards - t_specials
 	shop.offers, shop.specials, shop.picked, shop.left, shop.lambda = offers, specials, picked, left, lam
+	shop.read_split = {
+		stats = t_stats * 1000,
+		cards = t_cards * 1000,
+		specials = t_specials * 1000,
+		plan = t_plan * 1000,
+	}
 end
 --#endregion
 
@@ -9234,6 +9260,10 @@ local function finish_shopping(reason)
 end
 
 local function force_read_shop(t)
+	-- Buying/rerolling/affix actions can fire several times in a row; each forced read is a full
+	-- DOM parse. Never run two of them back to back within 0.35s.
+	local c = os.clock()
+	if c - (shop.last_read_at or 0) < 0.35 then return end
 	shop.next = t + 1.0
 	local profile_started = shop.profile_start()
 	read_shop()
@@ -9850,12 +9880,14 @@ local function refresh_shop()
 	local profile_started = shop.profile_start()
 	read_shop()
 	shop.profile_finish("read", profile_started)
-	if opened and shop.profile_enabled then
+	if opened and shop.profile_enabled and dev_mode() then
 		shop.opens = (shop.opens or 0) + 1
 		local mem = select(2, pcall(collectgarbage, "count"))
+		local rs = shop.read_split or {}
 		Log.Write(string.format(
-			"[ShopDiag] open#%d read=%.0fms nodes=%d offers=%d picked=%d crafts=%d scrolls=%d lto=%d cache=%d imgs=%d sizes=%d loose=%d seen=%d def=%d mem=%sKB",
-			shop.opens, (os.clock() - t0) * 1000, diag_nodes - nodes0,
+			"[ShopDiag] open#%d read=%.0fms [stats %.1f cards %.1f spec %.1f plan %.1f] nodes=%d offers=%d picked=%d crafts=%d scrolls=%d lto=%d cache=%d imgs=%d sizes=%d loose=%d seen=%d def=%d mem=%sKB",
+			shop.opens, (os.clock() - t0) * 1000,
+			rs.stats or 0, rs.cards or 0, rs.specials or 0, rs.plan or 0, diag_nodes - nodes0,
 			#(shop.offers or {}), #(shop.picked or {}),
 			#((shop.specials or {}).crafts or {}), #((shop.specials or {}).scrolls or {}),
 			#((shop.specials or {}).offers or {}),

@@ -523,6 +523,7 @@ local function read_post_game_ui(want_hero, want_persona, want_match_id)
 	end
 
 	local seen = {}
+	local visited = 0
 	local col_parsed = false
 	local saw_dur_hdr = false
 	local function is_postgame_root(pid, cls_list)
@@ -549,6 +550,10 @@ local function read_post_game_ui(want_hero, want_persona, want_match_id)
 
 	local function walk(p, depth, in_pg)
 		if not p or depth > 13 or seen[p] then return end
+		-- The post-game dashboard is the biggest Panorama tree in the game: cap the walk and
+		-- stop as soon as our player column and the Dark Carnival markers are parsed.
+		visited = visited + 1
+		if visited > 1500 or (info.has_col and info.has_dc_pg) then return end
 		seen[p] = true
 		if not pcall1(p.IsValid, p) or pcall1(p.IsVisible, p) == false then return end
 		local pid = (pcall1(p.GetID, p) or ""):lower()
@@ -634,6 +639,8 @@ local function read_post_game_ui(want_hero, want_persona, want_match_id)
 	for _, rname in ipairs({"DotaDashboard", "CustomUIRoot", "DotaHud"}) do
 		local r = pcall1(Panorama.GetPanelByName, rname, false)
 		if r then walk(r, 0, false) end
+		-- The DC summary lives in DotaDashboard; once it is parsed the other roots are noise.
+		if info.has_col and info.has_dc_pg then break end
 	end
 	-- Reject stale/wrong Match ID or hidden Main Menu labels that lack real Dark Carnival post-game content!
 	if want_mid_s and info.pg_mid and info.pg_mid ~= want_mid_s then
@@ -1603,7 +1610,7 @@ function tg.OnFrame()
 	if match.pending_post then
 		local pp = match.pending_post
 		if t >= (pp.next_scan or 0) then
-			pp.next_scan = t + 0.35
+			pp.next_scan = t + 1.0
 			local _, _, pname = get_steam_info()
 			local pg = read_post_game_ui(pp.snap.hero, pname, pp.snap.match_id)
 			local got_good = (pg.has_col and (pg.dmg > 0 or pg.heal > 0 or pg.kills > 0))
@@ -1621,6 +1628,8 @@ function tg.OnFrame()
 		return
 	end
 	if match.logged or not match.saw_in_progress then return end
+	-- Match-log UI parsing is pointless when logging is disabled / Telegram is not configured.
+	if not (ui.log_matches:Get() == true and get_tg_key() ~= "" and get_base_url() ~= "") then return end
 	if t < match.next_post_scan then return end
 	match.next_post_scan = t + 0.35
 	if not (Engine and Engine.IsInGame and Engine.IsInGame() and Engine.GetLevelNameShort() == "camp") then return end
@@ -1817,7 +1826,11 @@ function tg.OnUpdateEx()
 end
 
 function tg.OnGameEnd()
-	if match.saw_in_progress and not match.logged then
+	-- The post-game UI scan walks the whole DotaDashboard tree for several seconds. It only
+	-- exists to fill the Telegram match log, so skip it entirely when that log is off or the
+	-- bot is not configured — otherwise every player pays for a feature they don't use.
+	local can_log = ui.log_matches:Get() == true and get_tg_key() ~= "" and get_base_url() ~= ""
+	if match.saw_in_progress and not match.logged and can_log then
 		-- Snapshot match telemetry and wait up to 3.2s in Main Menu so DotaDashboard post-game screen can be read!
 		local snap = {
 			match_id = match.match_id,
@@ -1843,7 +1856,7 @@ function tg.OnGameEnd()
 			safe_leave = shared.tg_safe_leave == true,
 			final_boss_killed = shared.final_boss_killed == true,
 			fallback_outcome = shared.tg_safe_leave and "safe_leave" or (shared.final_boss_killed and "win" or "unknown"),
-			deadline = os.clock() + 12.0,
+			deadline = os.clock() + 6.0,
 			next_scan = os.clock() + 0.65,
 		}
 	end

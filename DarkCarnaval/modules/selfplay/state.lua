@@ -41,10 +41,12 @@ local function push_shared_log(line)
 	if not buf then buf = {}; DCSP.shared.recent_logs = buf end
 	local t_now = os.clock()
 	buf[#buf + 1] = {t = t_now, s = line}
-	-- Keep full last 60 seconds of activity (up to 180 lines) for F8 bug reports
-	while #buf > 180 or (#buf > 0 and (t_now - (buf[1].t or 0)) > 62) do
-		table.remove(buf, 1)
-	end
+	-- Keep the last ~60 seconds (up to 180 lines) for F8 bug reports. Trim in one batch:
+	-- a per-line table.remove(1) shifted the whole array on every log during bursts.
+	local drop = #buf - 180
+	if drop < 0 then drop = 0 end
+	while drop < #buf and (t_now - (buf[drop + 1].t or 0)) > 62 do drop = drop + 1 end
+	if drop > 0 then table.remove(buf, 1, drop) end
 end
 DCSP.shared.push_log = push_shared_log
 
@@ -73,12 +75,11 @@ local function dev_mode()
 	return ok and on == true
 end
 
--- Targeted post-boss diagnostics: only under Developer Mode, only for genuinely slow calls
--- (>= 3 ms), at most two lines per key per match and never more than once in 30 s.
--- This is a tracing aid, not a frame profiler: it must never spam the normal log.
+-- Post-boss diagnostics: every sampled call is accumulated (n / max / avg) and one summary
+-- line is flushed per key at most every 20 s of Developer Mode. Periodic summaries are the
+-- point: a freeze at event end shows up as a key whose max/n keeps climbing, not as a single
+-- slow sample. Without Developer Mode or without a boss kill there is no output at all.
 function DCSP.hot_log(key, msg, cost_ms)
-	if not dev_mode() then return end
-	if cost_ms and cost_ms < 3.0 then return end
 	if not DCSP.run.boss_killed_at then
 		local killed = DCSP.run.boss_killed
 			or (DCSP.run.objectives and DCSP.run.objectives.DefeatBoss == true)
@@ -87,16 +88,32 @@ function DCSP.hot_log(key, msg, cost_ms)
 	local t0 = DCSP.run.boss_killed_at or DCSP.run.gate_open_at
 	if not t0 then return end
 	local since = DCSP.now() - t0
-	if since > 120 then return end
+	if since > 150 then return end
+
 	local key_id = tostring(key)
-	DCSP.run.hot_next = DCSP.run.hot_next or {}
-	DCSP.run.hot_count = DCSP.run.hot_count or {}
-	if (DCSP.run.hot_count[key_id] or 0) >= 2 then return end
+	local agg = DCSP.run.hot
+	if not agg or agg.t0 ~= t0 then
+		agg = {t0 = t0, keys = {}}
+		DCSP.run.hot = agg
+	end
+	local a = agg.keys[key_id]
+	if not a then
+		a = {n = 0, sum = 0, max = 0, hits = 0, shown = 0, at = 0, msg = ""}
+		agg.keys[key_id] = a
+	end
+	a.hits = a.hits + 1
+	a.msg = tostring(msg or "")
+	if cost_ms then
+		a.n = a.n + 1
+		a.sum = a.sum + cost_ms
+		if cost_ms > a.max then a.max = cost_ms end
+	end
+	if not dev_mode() then return end
 	local c = os.clock()
-	if c < (DCSP.run.hot_next[key_id] or 0) then return end
-	DCSP.run.hot_next[key_id] = c + 30.0
-	DCSP.run.hot_count[key_id] = (DCSP.run.hot_count[key_id] or 0) + 1
-	local line = string.format("[Hot +%.0fs] %s: %s", since, key_id, tostring(msg))
+	if c < a.at + 20 then return end
+	a.at = c
+	local line = string.format("[Hot +%.0fs] %s max=%.1f avg=%.1f n=%d hits=%d | %s",
+		since, key_id, a.max, a.n > 0 and (a.sum / a.n) or 0, a.n, a.hits, a.msg)
 	if Log and Log.Write then Log.Write(line) end
 	if DCSP.shared and DCSP.shared.push_log then DCSP.shared.push_log(line) end
 end

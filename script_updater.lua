@@ -388,9 +388,18 @@ local function default_validate(target, body)
 	return true
 end
 
+-- Updates write 30+ files (with backup copies) and then reload the whole script system. Doing
+-- that while a match is running — especially during the post-boss teardown — is a big stall and
+-- wipes per-match state, so both the reload and the automatic check are deferred to the menu.
+local function in_match()
+	local ok, v = pcall(Engine.IsInGame)
+	return ok and v == true
+end
+
 ---Call from OnUpdate/OnUpdateEx: reloads the script system after a successful update.
 function M.tick()
 	if M.reload_at and os.time() >= M.reload_at then
+		if in_match() then return end
 		M.reload_at = nil
 		pcall(Engine.ReloadScriptSystem)
 	end
@@ -461,6 +470,7 @@ function M.attach(opts)
 
 	function widget:tick()
 		M.tick()
+		if in_match() then return end
 		if ui.auto.Get and not ui.auto:Get() then return end
 		local t = os.time()
 		if t < next_check then return end

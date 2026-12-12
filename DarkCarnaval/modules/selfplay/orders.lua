@@ -67,46 +67,49 @@ local function order(kind, target, pos, ability, skip_clip)
 	local cb = mode ~= 2
 	local walk = kind == DCSP.ORDER.DOTA_UNIT_ORDER_MOVE_TO_POSITION or kind == DCSP.ORDER.DOTA_UNIT_ORDER_ATTACK_MOVE
 	local chase = kind == DCSP.ORDER.DOTA_UNIT_ORDER_ATTACK_TARGET and target
-	-- not with mobs on us: holding at a hazard's edge gets the hero boxed in
-	local from = Entity.GetAbsOrigin(hero)
-	local pressed = (walk or chase) and #DCSP.fight.enemies(hero, from, 450) >= 2
 	-- skip_clip: "interact right-click" (outpost capture / unicycle & globe mount / chest channel) MUST stay
 	-- an ATTACK_TARGET order — hazard_clip would otherwise rewrite it into a harmless MOVE_TO_POSITION!
-	if mode ~= 0 and ((walk and pos) or chase) and not pressed and not skip_clip then
-		local dest = walk and pos or Entity.GetAbsOrigin(target)
-		local clipped = hazard_clip(from, dest, chase and (NPC.GetAttackRange(hero) + 60) or nil)
-		if not clipped then
-			-- wait at the edge for it to land — but don't freeze tick after tick:
-			-- try to slide perpendicular around the hazard first (user report: stand-AFK / 1s-walk stutters).
-			if t >= (DCSP.run.hazard_slide or 0) then
-				local ddx, ddy = dest.x - from.x, dest.y - from.y
-				local dl = math.sqrt(ddx * ddx + ddy * ddy)
-				if dl > 1 then
-					local ux, uy = ddx / dl, ddy / dl
-					for _, s in ipairs({1, -1}) do
-						local px, py = from.x - uy * 170 * s, from.y + ux * 170 * s
-						local ok_g = (not GridNav.IsTraversable) or GridNav.IsTraversable(Vector(px, py, from.z))
-						if ok_g and (not DCSP.shared.danger_at or DCSP.shared.danger_at(px, py) <= 0) then
-							Player.PrepareUnitOrders(player, DCSP.ORDER.DOTA_UNIT_ORDER_MOVE_TO_POSITION, nil, Vector(px, py, from.z), nil, DCSP.ISSUER, hero, false, false, cb, true, DCSP.TAG)
-							DCSP.run.hazard_slide = t + 1.0
-							DCSP.run.next_order = t + 0.3
-							DCSP.log("hazard edge, sliding aside")
-							return
+	if mode ~= 0 and ((walk and pos) or chase) and not skip_clip then
+		-- Only the hazard-clip branch needs the hero position / nearby-enemy probe: computing it
+		-- for every order was a full enemy scan on each move order with ext.mode()==0.
+		local from = Entity.GetAbsOrigin(hero)
+		local pressed = #DCSP.fight.enemies(hero, from, 450) >= 2
+		if not pressed then
+			local dest = walk and pos or Entity.GetAbsOrigin(target)
+			local clipped = hazard_clip(from, dest, chase and (NPC.GetAttackRange(hero) + 60) or nil)
+			if not clipped then
+				-- wait at the edge for it to land — but don't freeze tick after tick:
+				-- try to slide perpendicular around the hazard first (user report: stand-AFK / 1s-walk stutters).
+				if t >= (DCSP.run.hazard_slide or 0) then
+					local ddx, ddy = dest.x - from.x, dest.y - from.y
+					local dl = math.sqrt(ddx * ddx + ddy * ddy)
+					if dl > 1 then
+						local ux, uy = ddx / dl, ddy / dl
+						for _, s in ipairs({1, -1}) do
+							local px, py = from.x - uy * 170 * s, from.y + ux * 170 * s
+							local ok_g = (not GridNav.IsTraversable) or GridNav.IsTraversable(Vector(px, py, from.z))
+							if ok_g and (not DCSP.shared.danger_at or DCSP.shared.danger_at(px, py) <= 0) then
+								Player.PrepareUnitOrders(player, DCSP.ORDER.DOTA_UNIT_ORDER_MOVE_TO_POSITION, nil, Vector(px, py, from.z), nil, DCSP.ISSUER, hero, false, false, cb, true, DCSP.TAG)
+								DCSP.run.hazard_slide = t + 1.0
+								DCSP.run.next_order = t + 0.3
+								DCSP.log("hazard edge, sliding aside")
+								return
+							end
 						end
 					end
 				end
+				if t >= (DCSP.run.hazard_hold or 0) then
+					DCSP.run.hazard_hold = t + 0.5
+					Player.PrepareUnitOrders(player, DCSP.ORDER.DOTA_UNIT_ORDER_HOLD_POSITION, nil, Vector(0, 0, 0), nil, DCSP.ISSUER, hero, false, false, cb, true, DCSP.TAG)
+					DCSP.log("hazard ahead, holding")
+				end
+				DCSP.run.next_order = t + 0.15
+				return
 			end
-			if t >= (DCSP.run.hazard_hold or 0) then
-				DCSP.run.hazard_hold = t + 0.5
-				Player.PrepareUnitOrders(player, DCSP.ORDER.DOTA_UNIT_ORDER_HOLD_POSITION, nil, Vector(0, 0, 0), nil, DCSP.ISSUER, hero, false, false, cb, true, DCSP.TAG)
-				DCSP.log("hazard ahead, holding")
-			end
-			DCSP.run.next_order = t + 0.15
-			return
+			if walk and clipped ~= dest then pos = clipped end
+			-- the target stands past a hazard: walk up to its edge instead of through
+			if chase and clipped ~= dest then kind, target, pos = DCSP.ORDER.DOTA_UNIT_ORDER_MOVE_TO_POSITION, nil, clipped end
 		end
-		if walk and clipped ~= dest then pos = clipped end
-		-- the target stands past a hazard: walk up to its edge instead of through
-		if chase and clipped ~= dest then kind, target, pos = DCSP.ORDER.DOTA_UNIT_ORDER_MOVE_TO_POSITION, nil, clipped end
 	end
 	if cb and DCSP.ext.block_orders[kind] then
 		DCSP.ext.sent_pending = true

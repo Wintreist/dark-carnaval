@@ -612,6 +612,13 @@ end
 -- Compute true interior center of a boss arena (used both right after entering a boss room to trigger
 -- boss spawn early, AND during invulnerable jump/curtain phases). Never sticks AFK at the entrance door!
 function spot.arena_center(hero, pos)
+	-- The 16-ray projection below costs hundreds of native GridNav calls. brain asks for the
+	-- arena centre several times per tick right after the boss dies, so return the computed
+	-- point (TTL 5 s, reset on room change) before doing any of the expensive work.
+	if DCSP.run.boss_center_pt and DCSP.now() < (DCSP.run.boss_center_until or 0)
+		and (DCSP.run.boss_center_pt - pos):Length2D() < 5000 then
+		return DCSP.run.boss_center_pt
+	end
 	local start_p = DCSP.run.stage_start_pos
 	-- 1) If we recently saw a live boss in this arena, prefer its arena location
 	if DCSP.run.last_boss_pos and (DCSP.now() - (DCSP.run.last_boss_seen or 0)) < 18
@@ -648,6 +655,7 @@ function spot.arena_center(hero, pos)
 	end
 	-- 4) Cached computed arena center for this room
 	if DCSP.run.boss_center_pt and (DCSP.run.boss_center_pt - pos):Length2D() < 5000 then
+		DCSP.run.boss_center_until = math.max(DCSP.run.boss_center_until or 0, DCSP.now() + 5)
 		return DCSP.run.boss_center_pt
 	end
 	-- 5) Midpoint between room entrance and room exit (in Dark Carnival boss rooms entrance & exit sit opposite!)
@@ -659,6 +667,7 @@ function spot.arena_center(hero, pos)
 			local snapped = spot.snap_walkable(mid, 384)
 			if snapped then
 				DCSP.run.boss_center_pt = snapped
+				DCSP.run.boss_center_until = DCSP.now() + 5
 				return snapped
 			end
 		end
@@ -700,6 +709,7 @@ function spot.arena_center(hero, pos)
 		local snapped = spot.snap_walkable(best_pt, 256)
 		if snapped then
 			DCSP.run.boss_center_pt = snapped
+			DCSP.run.boss_center_until = DCSP.now() + 5
 			return snapped
 		end
 	end
@@ -1308,9 +1318,11 @@ local function combat_step(hero, units, goal, pull, anchor, goal_final, exit_rus
 			end
 		end
 	end
-	-- Big Top Brawl FFA + boss arena: hold the pocket and pump damage while healthy (>=45% HP) — no orbiting
+	-- Big Top Brawl FFA + boss arena: hold the pocket and pump damage while healthy (>=45% HP) — no orbiting.
+	-- Ranged heroes are the exception: standing still at attack range keeps them inside boss AoE/melee,
+	-- so they use the standoff kiting block below instead.
 	local pump = (DCSP.fight.brawl and hp >= 0.55)
-		or (boss_fight_mode and hp >= 0.45)
+		or (boss_fight_mode and hp >= 0.45 and not (ranged and boss_tgt))
 	local pump_target = target
 	if pump_target and pump_target.decoy and boss_tgt then pump_target = boss_tgt end
 	if pump and pump_target and not evade and not pinched then
@@ -1320,6 +1332,60 @@ local function combat_step(hero, units, goal, pull, anchor, goal_final, exit_rus
 		DCSP.run.last_shot = t
 		DCSP.run.spot, DCSP.run.mv = nil, nil
 		return true
+	end
+
+	-- Ranged boss standoff: shoot from max range and back off when the boss closes in.
+	-- Without this a 450-600 range hero walks into the boss's melee/AoE and dies under its spells.
+	if boss_fight_mode and ranged and boss_tgt and not exit_rush and hp > 0.26 and not evade then
+		local ar = NPC.GetAttackRange(hero) or 600
+		local hull = boss_tgt.hull or 0
+		local boss_ranged = NPC.IsRanged and NPC.IsRanged(boss_tgt.npc)
+		local boss_melee = NPC.GetAttackRange(boss_tgt.npc) or 150
+		-- Prefer the far edge of our own range, but never stand inside the boss's reach.
+		local stand = math.min(ar - 20, math.max(boss_melee + (boss_ranged and 180 or 140), ar * 0.8))
+		local d = DCSP.fight.dist(hx, hy, boss_tgt.x, boss_tgt.y)
+		local edge = math.max(0, d - hull)
+		local can_shoot = edge <= ar - 10
+		local function boss_shot()
+			DCSP.set_task("boss")
+			DCSP.order(DCSP.ORDER.DOTA_UNIT_ORDER_ATTACK_TARGET, boss_tgt.npc)
+			DCSP.run.swing = {target = boss_tgt.npc, t = t, in_range = true,
+				release = t + 0.12 + face_time(hero, boss_tgt.npc) + point + 0.05}
+			DCSP.run.last_shot = t
+			DCSP.run.spot, DCSP.run.mv = nil, nil
+			return true
+		end
+		if edge < stand then
+			-- Too close: shoot only if the attack is ready and we are still outside its melee,
+			-- otherwise step straight away from the boss (kite).
+			if can_shoot and ready and edge >= boss_melee + 40 then return boss_shot() end
+			local ux, uy = hx - boss_tgt.x, hy - boss_tgt.y
+			local l = math.sqrt(ux * ux + uy * uy)
+			if l < 1 then ux, uy, l = 1, 0, 1 end
+			local step = math.min(340, stand - edge + 140)
+			local ax, ay = hx + ux / l * step, hy + uy / l * step
+			DCSP.set_task("kite")
+			DCSP.run.swing = nil
+			DCSP.run.spot = {x = ax, y = ay, until_t = t + 0.45}
+			DCSP.order(DCSP.ORDER.DOTA_UNIT_ORDER_MOVE_TO_POSITION, nil, Vector(ax, ay, pos.z))
+			return true
+		end
+		if can_shoot then
+			if ready then return boss_shot() end
+		else
+			-- Out of range: close the gap (attack-move so adds on the way still get hit).
+			local ux, uy = boss_tgt.x - hx, boss_tgt.y - hy
+			local l = math.sqrt(ux * ux + uy * uy)
+			if l > 1 then
+				local step = math.min(360, l - math.max(stand, ar - 40))
+				if step > 40 then
+					DCSP.set_task("approach")
+					DCSP.run.spot = nil
+					DCSP.move_to(Vector(hx + ux / l * step, hy + uy / l * step, pos.z), true)
+					return true
+				end
+			end
+		end
 	end
 	DCSP.run.dbg = string.format("n %d tgt %s near %.0f threat %.1f %s pack %d htk %.1f %s", #units,
 		target and NPC.GetUnitName(target.npc):gsub("^npc_dota_", "") or "-",
@@ -1802,11 +1868,18 @@ local function has_flag(flags, bit) return math.floor(flags / bit) % 2 == 1 end
 
 -- A spell switched off on the Combo page is off for autoplay as well (bug #8: Sniper's
 -- Assassinate kept auto-firing with the combo toggle and kill-stealer turned off).
+-- Cached: this runs for every ability on every tick (fight_step, dodge casts), and an
+-- uncached pcall(Config.ReadInt) per ability was a constant hidden cost.
+local spell_user_cache = {}
 local function spell_user_enabled(ab)
 	local name = Ability.GetName(ab)
 	if not name then return true end
+	local t = os.clock()
+	local c = spell_user_cache[name]
+	if c and t < c.until_t then return c.v end
 	local ok, v = pcall(Config.ReadInt, "dc_combo", "spell:" .. name, 1)
-	if not ok then return true end
+	v = ok and v or 1
+	spell_user_cache[name] = {v = v ~= 0, until_t = t + 1.5}
 	return v ~= 0
 end
 

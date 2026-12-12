@@ -1308,8 +1308,12 @@ end
 
 function sready.post_round_loot(hero, pos)
 	if DCSP.hp_frac(hero) <= 0.35 then return false end
-	if #DCSP.fight.enemies(hero, pos, 550) > 0 then return false end
+	-- Called from every sideshow branch on each 10 Hz tick while the exit opens. A* path
+	-- checks for coins are expensive, so run the loot pass at most ~2.5 times a second.
 	local t = DCSP.now()
+	if t < (side.post_loot_next or 0) then return false end
+	side.post_loot_next = t + 0.4
+	if #DCSP.fight.enemies(hero, pos, 550) > 0 then return false end
 	side.post_loot_since = side.post_loot_since or t
 	if t - side.post_loot_since > 5.5 then return false end
 	local drop, info = DCSP.nearest_pickup(hero, 1500, {fast = true, coins_only = true, safe_only = true, include_physical = true, check_path = true})
@@ -3843,7 +3847,7 @@ end
 
 -- Active sideshow auto-detector: catches Act 2 minigames even if the HUD class name omits `bonus_`
 -- (e.g. `sideshow_*`, `minigame_*`, or delayed HUD class update right after teleport).
-function side.detect_kind(hero)
+local function detect_kind_raw(hero)
 	-- Rolling Globe first: live RollingGlobeBall entities are present from the first
 	-- second even when the HUD encounter class is missing/renamed.
 	if #DCSP.plates.get_globe_balls() > 0 then return "globe" end
@@ -3884,6 +3888,25 @@ function side.detect_kind(hero)
 		return "other"
 	end
 	return nil
+end
+
+-- detect_kind runs on every 10 Hz think tick and probes abilities, modifiers and live globe
+-- balls. Cache the answer per (encounter, airlock, hero) for half a second: minigames last
+-- minutes, so a tiny detection delay is free, while the 5x fewer engine probes are not.
+local kind_cache = {t = -1, enc = "", hero = 0, in_airlock = false, kind = nil}
+function side.detect_kind(hero)
+	local t = DCSP.now()
+	local enc = DCSP.run.encounter or ""
+	local hidx = hero and Entity.GetIndex(hero) or 0
+	if kind_cache.t > t then kind_cache.t = -1 end
+	if t < kind_cache.t + 0.5 and kind_cache.enc == enc and kind_cache.hero == hidx
+		and kind_cache.in_airlock == (DCSP.run.in_airlock == true) then
+		return kind_cache.kind
+	end
+	local kind = detect_kind_raw(hero)
+	kind_cache.t, kind_cache.enc, kind_cache.hero = t, enc, hidx
+	kind_cache.in_airlock, kind_cache.kind = DCSP.run.in_airlock == true, kind
+	return kind
 end
 
 local function sideshow_step(hero, forced_kind)

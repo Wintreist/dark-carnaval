@@ -33,14 +33,28 @@ DarkCarnaval/
     autoplay.lua
     build.lua
     stats.lua
-    achievements.lua          -- ачивки/сувениры/реликвии
     tg_party.lua              -- Telegram и пати
     first_run.lua             -- стартовые настройки Umbrella
+    achievements/             -- ачивки/сувениры/реликвии
+      store.lua               -- состояние + кэш dc_ach_cache.json
+      tracker.lua             -- сувениры/реликвии/Diff 5+
+      dashboard.lua           -- сканы Dashboard и (i)-тултипов
+      data.lua                -- сборка assets.ach
+      ui.lua                  -- меню, статусы, очередь тултипов
+      main.lua                -- OnGCMessage/OnFrame/OnUpdate/OnGameEnd
     heroes/                   -- герой-специфичная логика
+      main.lua                -- реестр всех героев (подключается из main.lua)
+      base.lua                -- базовый класс поведения героя
+      tank_base.lua           -- базовый класс танков
       sniper.lua              -- Assassinate: шестерёнка у «Скилы в бою»
       arc_warden.lua          -- Flux/Magnetic Field/Spark Wraith/Runic Infusion + Tempest Double
       troll_warlord.lua       -- Battle Trance только при HP < 40%
       venomancer.lua          -- Gale/Snakekiss/Plague Ward/Noxious Plague
+      kunkka.lua              -- Torrent/Tidebringer/Ghost Ship; X Marks never
+      axe.lua                 -- танк: врыв в толпу, Berserker's Call, Culling Blade
+      legion_commander.lua    -- танк: Overwhelming Odds, Press the Attack, арена ульты
+      timbersaw.lua           -- наследует танковое поведение
+      mars.lua                -- наследует танковое поведение
 docs/
   MODULES.md                  -- устройство модулей и updater
   UPSTREAM.md                 -- процесс обновления upstream

@@ -112,7 +112,7 @@ __loaders["assets.fight"] = function() return require("DarkCarnaval.fight")(ENV)
 
 __loaders["assets.stats"] = function() return require("DarkCarnaval.stats")(ENV) end
 
-__loaders["assets.ach"] = function() return require("DarkCarnaval.ach")(ENV) end
+__loaders["assets.ach"] = function() return require("DarkCarnaval.achievements.data")(ENV) end
 
 __loaders["assets.hero_base"] = function() return require("DarkCarnaval.modules.heroes.base")(ENV) end
 
@@ -124,23 +124,9 @@ __modules[#__modules + 1] = {"selfplay", require("DarkCarnaval.modules.selfplay.
 
 __modules[#__modules + 1] = {"autoplay", require("DarkCarnaval.modules.autoplay")(ENV)}
 
-__modules[#__modules + 1] = {"sniper", require("DarkCarnaval.modules.heroes.sniper")(ENV)}
-
-__modules[#__modules + 1] = {"arc_warden", require("DarkCarnaval.modules.heroes.arc_warden")(ENV)}
-
-__modules[#__modules + 1] = {"troll_warlord", require("DarkCarnaval.modules.heroes.troll_warlord")(ENV)}
-
-__modules[#__modules + 1] = {"venomancer", require("DarkCarnaval.modules.heroes.venomancer")(ENV)}
-
-__modules[#__modules + 1] = {"kunkka", require("DarkCarnaval.modules.heroes.kunkka")(ENV)}
-
-__modules[#__modules + 1] = {"axe", require("DarkCarnaval.modules.heroes.axe")(ENV)}
-
-__modules[#__modules + 1] = {"legion_commander", require("DarkCarnaval.modules.heroes.legion_commander")(ENV)}
-
-__modules[#__modules + 1] = {"timbersaw", require("DarkCarnaval.modules.heroes.timbersaw")(ENV)}
-
-__modules[#__modules + 1] = {"mars", require("DarkCarnaval.modules.heroes.mars")(ENV)}
+for _, entry in ipairs(require("DarkCarnaval.modules.heroes.main")(ENV)) do
+	__modules[#__modules + 1] = {entry.name, entry.module}
+end
 
 __modules[#__modules + 1] = {"build", require("DarkCarnaval.modules.build")(ENV)}
 
@@ -148,7 +134,7 @@ __modules[#__modules + 1] = {"stats", require("DarkCarnaval.modules.stats")(ENV)
 
 __modules[#__modules + 1] = {"update", require("DarkCarnaval.update")(ENV)}
 
-__modules[#__modules + 1] = {"achievements", require("DarkCarnaval.modules.achievements")(ENV)}
+__modules[#__modules + 1] = {"achievements", require("DarkCarnaval.achievements.main")(ENV)}
 
 __modules[#__modules + 1] = {"tg_party", require("DarkCarnaval.modules.tg_party")(ENV)}
 

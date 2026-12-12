@@ -1346,10 +1346,14 @@ function fight.cast_spell(ability, ctx)
 			cast_target = function(ab, npc)
 				Ability.CastTarget(ab, npc, false, ctx.push == true, true, ctx.tag)
 				mark(ab)
+				-- Report success to the hook: a nil result means "not handled" and the combat
+				-- loop would immediately issue a move/attack order that cancels the cast.
+				return true
 			end,
 			cast_no_target = function(ab)
 				Ability.CastNoTarget(ab, false, ctx.push == true, true, ctx.tag)
 				mark(ab)
+				return true
 			end,
 			cast_self = function(ab)
 				local flags = Ability.GetBehavior(ab, false) or Ability.GetBehavior(ab) or 0

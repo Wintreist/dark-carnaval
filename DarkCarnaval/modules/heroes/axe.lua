@@ -38,12 +38,15 @@ return function(env)
 	local function cast_culling_blade(ability, ctx, info, api)
 		local hx, hy = fight.origin(ctx.hero)
 		local range = (info.range or 0) + NPC.GetCastRangeBonus(ctx.hero)
+		-- Big bosses have a large hull: the cast range is measured to the model edge, so a
+		-- plain range+40 check misses them from melee. Match the generic caster's +150 reach.
+		local function reach_of(u) return range + math.max(150, (u.hull or 0) + 60) end
 		-- Boss override: any ability is allowed on a final boss. Culling Blade is used for
 		-- damage even when it cannot kill (the normal kill-threshold rule otherwise blocks it).
 		local boss, boss_hp
 		for _, u in ipairs(ctx.units) do
 			local d = fight.dist(hx, hy, u.x, u.y)
-			if d <= range + 40 and fight.is_boss_target(u) then
+			if d <= reach_of(u) and fight.is_boss_target(u) then
 				local hp = Entity.GetHealth(u.npc) or math.huge
 				if not boss_hp or hp < boss_hp then boss, boss_hp = u, hp end
 			end
@@ -55,7 +58,7 @@ return function(env)
 		local best, best_hp
 		for _, u in ipairs(ctx.units) do
 			local d = fight.dist(hx, hy, u.x, u.y)
-			if d <= range + 40 then
+			if d <= reach_of(u) then
 				local hp = Entity.GetHealth(u.npc) or math.huge
 				local armor = NPC.GetArmorDamageMultiplier(u.npc) or 1
 				if hp <= threshold * armor * 0.95 and (not best_hp or hp < best_hp) then

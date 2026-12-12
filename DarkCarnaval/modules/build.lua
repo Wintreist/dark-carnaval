@@ -1762,23 +1762,21 @@ local function find(id, prefer_custom)
 end
 
 local diag_nodes = 0
+-- Callback errors are already caught by pcall(fn, child), so an extra pcall(IsValid) for every
+-- child was pure overhead: a card tree has hundreds of nodes and the shop reader runs at 1 Hz.
+-- An invalid child simply fails fn and its own GetChildCount below, so the walk stays safe.
 local function each_child(panel, fn, depth)
 	if not panel then return end
 	depth = depth or 0
 	if depth > 14 then return end
-	local ok_v, valid = pcall(B._pvalid, panel)
-	if not (ok_v and valid) then return end
 	local ok_n, count = pcall(B._pchild_cnt, panel)
 	if not (ok_n and type(count) == "number") then return end
 	for i = 0, count - 1 do
 		local ok_c, child = pcall(B._pchild_at, panel, i)
 		if ok_c and child then
-			local ok_cv, cvalid = pcall(B._pvalid, child)
-			if ok_cv and cvalid then
-				diag_nodes = diag_nodes + 1
-				local ok_f, res = pcall(fn, child)
-				if ok_f and res ~= false then each_child(child, fn, depth + 1) end
-			end
+			diag_nodes = diag_nodes + 1
+			local ok_f, res = pcall(fn, child)
+			if ok_f and res ~= false then each_child(child, fn, depth + 1) end
 		end
 	end
 end
@@ -5628,6 +5626,8 @@ local function plan_shop(options, money, state, prof)
 end
 
 local function read_shop()
+	local p0 = os.clock()
+	shop.last_read_at = p0
 	local container = find("BasicItemsContainer", true)
 	if not container then return end
 	local v = B.stats_view()
@@ -5638,6 +5638,7 @@ local function read_shop()
 	shop.state = state
 	shop.counts = {}
 	for name, n in pairs(state.counts) do shop.counts[name] = n end
+	local t_stats = os.clock() - p0
 
 	local autoplay = PAGES.find(PAGES.autoplay, "Self-Play", "Enable")
 	local is_bot = autoplay ~= nil and autoplay:Get()
@@ -5679,13 +5680,22 @@ local function read_shop()
 		end
 	end
 	local specials = read_specials(state.counts)
+	local t_cards = os.clock() - p0 - t_stats
 	for _, entry in ipairs(specials.crafts or {}) do options[#options + 1] = B.craft_option(entry, prof, v, state) end
 	for _, entry in ipairs(specials.scrolls) do options[#options + 1] = scroll_option(entry, prof, v, state) end
 	for _, entry in ipairs(specials.offers) do options[#options + 1] = lto_option(entry, prof, v, is_bot) end
 	if specials.life and is_bot then options[#options + 1] = life_option(specials.life) end
+	local t_specials = os.clock() - p0 - t_stats - t_cards
 
 	local picked, left, lam = plan_shop(options, shop.money, state, prof)
+	local t_plan = os.clock() - p0 - t_stats - t_cards - t_specials
 	shop.offers, shop.specials, shop.picked, shop.left, shop.lambda = offers, specials, picked, left, lam
+	shop.read_split = {
+		stats = t_stats * 1000,
+		cards = t_cards * 1000,
+		specials = t_specials * 1000,
+		plan = t_plan * 1000,
+	}
 end
 --#endregion
 
@@ -9250,6 +9260,10 @@ local function finish_shopping(reason)
 end
 
 local function force_read_shop(t)
+	-- Buying/rerolling/affix actions can fire several times in a row; each forced read is a full
+	-- DOM parse. Never run two of them back to back within 0.35s.
+	local c = os.clock()
+	if c - (shop.last_read_at or 0) < 0.35 then return end
 	shop.next = t + 1.0
 	local profile_started = shop.profile_start()
 	read_shop()
@@ -9869,9 +9883,11 @@ local function refresh_shop()
 	if opened and shop.profile_enabled and dev_mode() then
 		shop.opens = (shop.opens or 0) + 1
 		local mem = select(2, pcall(collectgarbage, "count"))
+		local rs = shop.read_split or {}
 		Log.Write(string.format(
-			"[ShopDiag] open#%d read=%.0fms nodes=%d offers=%d picked=%d crafts=%d scrolls=%d lto=%d cache=%d imgs=%d sizes=%d loose=%d seen=%d def=%d mem=%sKB",
-			shop.opens, (os.clock() - t0) * 1000, diag_nodes - nodes0,
+			"[ShopDiag] open#%d read=%.0fms [stats %.1f cards %.1f spec %.1f plan %.1f] nodes=%d offers=%d picked=%d crafts=%d scrolls=%d lto=%d cache=%d imgs=%d sizes=%d loose=%d seen=%d def=%d mem=%sKB",
+			shop.opens, (os.clock() - t0) * 1000,
+			rs.stats or 0, rs.cards or 0, rs.specials or 0, rs.plan or 0, diag_nodes - nodes0,
 			#(shop.offers or {}), #(shop.picked or {}),
 			#((shop.specials or {}).crafts or {}), #((shop.specials or {}).scrolls or {}),
 			#((shop.specials or {}).offers or {}),

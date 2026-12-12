@@ -21,9 +21,23 @@ local function engage_limit(hero, hp)
 		local is_caster = not (pe and pe.attacker)
 		limit = limit * (is_caster and 0.64 or 0.76)
 	end
+	local behavior = DCSP.fight and DCSP.fight.hero_behavior and DCSP.fight.hero_behavior(hero)
+	if behavior and behavior.engage_mult then limit = limit * behavior:engage_mult() end
 	limit = limit * 0.84
 	return limit * (0.4 + 0.6 * hp)
 end
+
+-- Movement/order bridge handed to hero behavior attack steps. Keeping it in one table avoids
+-- allocating an API object every combat tick.
+local HERO_STEP_API = {
+	move_to = function(pos, attack) DCSP.move_to(pos, attack) end,
+	walk_to = function(pos, attack) DCSP.walk_to(pos, attack) end,
+	attack = function(npc)
+		DCSP.run.focus = npc
+		DCSP.order(DCSP.ORDER.DOTA_UNIT_ORDER_ATTACK_TARGET, npc)
+	end,
+	now = function() return DCSP.now() end,
+}
 
 local function crowd_weight(hero, units, radius)
 	local pos = Entity.GetAbsOrigin(hero)
@@ -1126,7 +1140,10 @@ local function combat_step(hero, units, goal, pull, anchor, goal_final, exit_rus
 	for _, u in ipairs(units) do
 		if not u.ranged and DCSP.fight.dist(hx, hy, u.x, u.y) < u.reach + 95 then close_melee = close_melee + u.threat end
 	end
-	local kiting_now = exit_rush or hp < 0.64 or close_melee > engage_limit(hero, hp) * 0.78 or t < (DCSP.shared.kiting_until or 0)
+	local behavior = DCSP.fight and DCSP.fight.hero_behavior and DCSP.fight.hero_behavior(hero)
+	local kite_hp = (behavior and behavior:kite_hp()) or 0.64
+	local kite_close = (behavior and behavior:kite_close_mult()) or 0.78
+	local kiting_now = exit_rush or hp < kite_hp or close_melee > engage_limit(hero, hp) * kite_close or t < (DCSP.shared.kiting_until or 0)
 	local cast_max_cp = exit_rush and 0.22 or ((kiting_now and close_melee >= 2.5 and hp < 0.50) and 0.28 or nil)
 	if DCSP.fight_step(hero, units, kiting_now, true, {kiting = kiting_now, max_cp = cast_max_cp}) then return true end
 
@@ -1135,6 +1152,12 @@ local function combat_step(hero, units, goal, pull, anchor, goal_final, exit_rus
 		for _, hs in ipairs(DCSP.shared.hero_attack_steps) do
 			if hs.match(hero) and hs.step(hero, units, target or nearest) then return true end
 		end
+	end
+	-- Base-class override: a hero behavior may replace the generic attack positioning
+	-- (Axe dives into the densest pack while healthy, then yields to the shared cautious logic).
+	if not exit_rush and behavior and behavior.attack_step
+		and behavior:attack_step(hero, units, target or nearest, HERO_STEP_API) then
+		return true
 	end
 
 	-- the swing, read from the hero's own attack animations (+ Umbrella's ZHelpers wind-up tracker when present)
@@ -2008,6 +2031,12 @@ function DCSP.sustain(hero)
 			DCSP.run.next_order = DCSP.now() + 0.15
 			return true
 		end
+	end
+	-- Base-class override for proactive out-of-combat casts.
+	local behavior = DCSP.fight.hero_behavior and DCSP.fight.hero_behavior(hero)
+	if behavior and behavior.idle_step and behavior:idle_step(hero, DCSP.now()) then
+		DCSP.run.next_order = DCSP.now() + 0.15
+		return true
 	end
 	local hkl = DCSP.hero_key(hero):lower()
 	if hkl:find("largo", 1, true) ~= nil and DCSP.fight.largo_idle then

@@ -114,6 +114,8 @@ __loaders["assets.stats"] = function() return require("DarkCarnaval.stats")(ENV)
 
 __loaders["assets.ach"] = function() return require("DarkCarnaval.ach")(ENV) end
 
+__loaders["assets.hero_base"] = function() return require("DarkCarnaval.modules.heroes.base")(ENV) end
+
 local __modules = {}
 
 __modules[#__modules + 1] = {"selfplay", require("DarkCarnaval.modules.selfplay.main")(ENV)}
@@ -129,6 +131,8 @@ __modules[#__modules + 1] = {"troll_warlord", require("DarkCarnaval.modules.hero
 __modules[#__modules + 1] = {"venomancer", require("DarkCarnaval.modules.heroes.venomancer")(ENV)}
 
 __modules[#__modules + 1] = {"kunkka", require("DarkCarnaval.modules.heroes.kunkka")(ENV)}
+
+__modules[#__modules + 1] = {"axe", require("DarkCarnaval.modules.heroes.axe")(ENV)}
 
 __modules[#__modules + 1] = {"build", require("DarkCarnaval.modules.build")(ENV)}
 

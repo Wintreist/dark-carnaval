@@ -38,12 +38,23 @@
       tg_party.lua            -- Telegram и пати
       first_run.lua           -- стартовые настройки Umbrella
       heroes/                 -- герой-специфичная логика
+        base.lua              -- базовый класс поведения героя (общие методы + переопределения)
         sniper.lua            -- Assassinate: шестерёнка у «Скилы в бою»
         arc_warden.lua        -- Flux/Magnetic Field/Spark Wraith/Runic Infusion + Tempest Double
         troll_warlord.lua     -- Battle Trance только при HP < 40%
         venomancer.lua        -- Gale/Snakekiss/Plague Ward/Noxious Plague
         kunkka.lua            -- Torrent/Tidebringer positioning/Ghost Ship; X Marks never
+        axe.lua               -- танк: врывается в толпу, Berserker's Call, Culling Blade; <40% HP отходит
 ```
+
+`modules/heroes/base.lua` — базовый класс поведения. Общий бой, автокаст, движение и
+удержание позиции остаются в `combat.lua`; герой создаёт экземпляр
+`Base.new({...})`, переопределяет только нужные методы (`kite_hp`, `engage_mult`,
+`kite_close_mult`, `attack_step`, `idle_step`) и регистрирует его через
+`fight.register_hero_behavior()`. `fight.hero_behavior(hero)` возвращает активное
+поведение; `combat.lua` применяет его пороги и отдаёт `attack_step` управление
+позиционированием в бою. Старые герой-модули с `fight.register_ability_hook(...)`
+продолжают работать без миграции.
 
 `scripts/DarkCarnaval.lua` — единственный файл, который чит загружает сам.
 Подпапки `scripts/` он **не** сканирует (проверено), поэтому entry обязателен,

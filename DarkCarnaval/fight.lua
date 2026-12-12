@@ -551,6 +551,27 @@ function fight.register_ability_hook(pattern, cast, phase)
 	fight.hero_ability_hooks[#fight.hero_ability_hooks + 1] = {pattern = pattern:lower(), cast = cast, phase = phase}
 end
 
+-- Hero behavior registry ("base class" instances). A behavior overrides general combat
+-- decisions (kiting threshold, crowd aggression, attack positioning) for one hero.
+fight.hero_behaviors = fight.hero_behaviors or {}
+
+---@param behavior table
+function fight.register_hero_behavior(behavior)
+	if type(behavior) ~= "table" then return end
+	fight.hero_behaviors[#fight.hero_behaviors + 1] = behavior
+end
+
+---@param hero userdata
+---@return table|nil
+function fight.hero_behavior(hero)
+	if not hero then return nil end
+	for i = 1, #fight.hero_behaviors do
+		local b = fight.hero_behaviors[i]
+		if b.match and b:match(hero) then return b end
+	end
+	return nil
+end
+
 local function ability_hook(name)
 	local list = fight.hero_ability_hooks
 	for i = 1, #list do

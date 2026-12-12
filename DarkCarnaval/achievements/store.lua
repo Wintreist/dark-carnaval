@@ -15,7 +15,7 @@ return function(env)
 		mode_souvenirs = false,
 		mode_relics = false,
 		mode_diff5 = false,
-		mode_diff5_autobuy = true,
+		mode_diff5_pick = true,
 		last_dump_at = 0,
 		first_boss_cleared = false,
 		gc_meta = {},

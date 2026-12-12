@@ -13,8 +13,8 @@ return function(env, ACH)
 			relics_tip = "Pins and crafts uncollected Dark Carnival relics in the shop while keeping your core build viable.",
 			diff5 = "Diff 5+ Hero Rotation",
 			diff5_tip = "Auto-Pick prioritizes unlocked heroes that haven't beaten Difficulty 5 (Puppet King) yet.",
-			diff5_buy = "Auto-Buy Diff 5+ Heroes",
-			diff5_buy_tip = "Automatically spends 100 Cogs to unlock the next missing hero for Diff 5+ when no unlocked un-cleared heroes remain.",
+			diff5_pick = "Pick Diff 5+ Heroes",
+			diff5_pick_tip = "Auto-Pick uses the full hero roster, skipping heroes that already beat Difficulty 5+.\nFalls back to the normal list when every available hero is done.",
 			diff5_warn = "[!] Select Difficulty 5 in game",
 			dump = "Scan Achievements",
 			dump_tip = "Open the Achievements tab in Dota's main menu and click.\nAuto-scans all (i) tooltips and updates your Souvenirs / Relics / 5+ counters.",
@@ -30,8 +30,8 @@ return function(env, ACH)
 			relics_tip = "Закрепляет и собирает недостающие реликвии без поломки основного билда.",
 			diff5 = "Герои для 5+ сложности",
 			diff5_tip = "Авто-пик в первую очередь берёт открытых героев, ещё не выигрывавших 5-ю сложность.",
-			diff5_buy = "Покупать героев для 5+",
-			diff5_buy_tip = "Автоматически покупает следующего недостающего героя за 100 шестерёнок, если открытые герои без победы на 5+ закончились.",
+			diff5_pick = "Пикать героев для 5+",
+			diff5_pick_tip = "Авто-пик берёт героя из полного списка, исключая уже пройденных на 5+.\nКогда подходящих не осталось — обычный автопик (фарм билетов или выбранные герои).",
 			diff5_warn = "[!] Выберите 5-ю сложность в игре",
 			dump = "Сканировать ачивки",
 			dump_tip = "Откройте вкладку достижений в меню Доты и нажмите.\nАвтоматически обойдёт все (i)-подсказки и обновит счётчики сувениров, реликвий и побед 5+.",
@@ -69,9 +69,11 @@ return function(env, ACH)
 	ui.diff5:ToolTip(S.diff5_tip)
 
 	local diff5_gear = ui.diff5:Gear("Diff 5 Settings")
-	ui.diff5_buy = diff5_gear:Find("Auto-Buy Diff5 Heroes") or diff5_gear:Switch("Auto-Buy Diff5 Heroes", true, "\u{f09c}")
-	ui.diff5_buy:ForceLocalization(S.diff5_buy)
-	ui.diff5_buy:ToolTip(S.diff5_buy_tip)
+	-- Keep the old internal key so saved menu state survives; the visible label is now
+	-- "Pick Diff 5+ Heroes" (the toggle only affects auto-pick, never purchases).
+	ui.diff5_pick = diff5_gear:Find("Auto-Buy Diff5 Heroes") or diff5_gear:Switch("Auto-Buy Diff5 Heroes", true, "\u{f09c}")
+	ui.diff5_pick:ForceLocalization(S.diff5_pick)
+	ui.diff5_pick:ToolTip(S.diff5_pick_tip)
 
 	ui.status = ach_group:Find("Achievement Progress") or ach_group:Label("Achievement Progress")
 	pcall(function() ui.status:ForceLocalization(string.format(S.status_sr, 0, 0)) end)
@@ -93,7 +95,7 @@ return function(env, ACH)
 		ACH.mode_souvenirs = ui.souvenirs:Get() == true
 		ACH.mode_relics = ui.relics:Get() == true
 		ACH.mode_diff5 = ui.diff5:Get() == true
-		ACH.mode_diff5_autobuy = ui.diff5_buy and (ui.diff5_buy:Get() == true) or false
+		ACH.mode_diff5_pick = ui.diff5_pick and (ui.diff5_pick:Get() == true) or false
 		if ui.diff5_warn and ui.diff5_warn.Visible then
 			pcall(ui.diff5_warn.Visible, ui.diff5_warn, ACH.mode_diff5)
 		end
@@ -126,7 +128,7 @@ return function(env, ACH)
 	ui.souvenirs:SetCallback(function() U.sync_modes() end)
 	ui.relics:SetCallback(function() U.sync_modes() end)
 	ui.diff5:SetCallback(function() U.sync_modes() end)
-	ui.diff5_buy:SetCallback(function() U.sync_modes() end)
+	ui.diff5_pick:SetCallback(function() U.sync_modes() end)
 
 	U.probe = {queue = {}, idx = 1, phase = nil, next_t = 0}
 	local JS_MOUSE_OVER = "(function(){try{var p=$.GetContextPanel();if(p)$.DispatchEvent('MouseOver',p);}catch(e){}})();"

@@ -51,41 +51,52 @@ return function(env)
 		return false
 	end
 
-	-- Tidebringer geometry from the ability itself (cleave_distance / cleave_angle are
-	-- real Dota specials). Cached per hero+level.
-	local geo = {idx = nil, lvl = -1, dist = 600, half = math.rad(60)}
-	local function cleave_geometry(hero)
-		local idx = Entity.GetIndex(hero)
+	local function find_tidebringer(hero)
 		local ab = NPC.GetAbility(hero, "kunkka_tidebringer")
-		local lvl = ab and Ability.GetLevel(ab) or 0
-		if geo.idx == idx and geo.lvl == lvl then return geo.dist, geo.half end
-		local dist, ang = 600, 120
-		if ab and lvl > 0 then
-			local d = Ability.GetLevelSpecialValueFor(ab, "cleave_distance", lvl)
-			local a = Ability.GetLevelSpecialValueFor(ab, "cleave_angle", lvl)
-			if type(d) == "number" and d > 0 then dist = d end
-			if type(a) == "number" and a > 0 then
-				-- KV angles are usually degrees; also tolerate radians.
-				ang = a <= 6.283 and math.deg(a) or math.min(a, 360)
-			end
+		if ab then return ab end
+		for i = 0, 23 do
+			local a = NPC.GetAbilityByIndex(hero, i)
+			if a and (Ability.GetName(a) or ""):lower():find("tidebringer", 1, true) then return a end
 		end
-		geo.idx, geo.lvl, geo.dist, geo.half = idx, lvl, dist, math.rad(ang * 0.5)
-		return geo.dist, geo.half
 	end
 
-	local function cone_count(hx, hy, units, target, dist, half)
+	-- Tidebringer is a trapezoid: starting radius 150, ending radius 500..650,
+	-- distance 650..1100 (read from the ability's own specials when available).
+	local geo = {idx = nil, lvl = -1, dist = 650, start_w = 150, end_w = 500}
+	local function cleave_geometry(hero)
+		local idx = Entity.GetIndex(hero)
+		local ab = find_tidebringer(hero)
+		local lvl = ab and Ability.GetLevel(ab) or 0
+		if geo.idx == idx and geo.lvl == lvl then return geo.dist, geo.start_w, geo.end_w end
+		local dist, start_w, end_w = 650, 150, 500
+		if ab and lvl > 0 then
+			local d = Ability.GetLevelSpecialValueFor(ab, "cleave_distance", lvl)
+			local s = Ability.GetLevelSpecialValueFor(ab, "cleave_starting_width", lvl)
+			local e = Ability.GetLevelSpecialValueFor(ab, "cleave_ending_width", lvl)
+			if type(d) == "number" and d > 0 then dist = d end
+			if type(s) == "number" and s > 0 then start_w = s end
+			if type(e) == "number" and e > 0 then end_w = e end
+		end
+		geo.idx, geo.lvl, geo.dist, geo.start_w, geo.end_w = idx, lvl, dist, start_w, end_w
+		return geo.dist, geo.start_w, geo.end_w
+	end
+
+	local function cleave_count(hx, hy, units, target, dist, start_w, end_w)
 		local dx, dy = target.x - hx, target.y - hy
 		local len = math.sqrt(dx * dx + dy * dy)
-		if len < 1 then return 0 end
-		local cos_half = math.cos(half)
+		if len < 1 or dist <= 1 then return 0 end
+		local dirx, diry = dx / len, dy / len
 		local n = 0
 		for _, u in ipairs(units) do
 			if fight.is_monster_plus(u) then
 				local ux, uy = u.x - hx, u.y - hy
-				local d = math.sqrt(ux * ux + uy * uy)
-				if d <= dist + (u.hull or 24) * 0.5 then
-					local dot = (ux * dx + uy * dy) / (d * len)
-					if dot >= cos_half then n = n + 1 end
+				local hull = (u.hull or 24) * 0.5
+				local proj = ux * dirx + uy * diry
+				if proj >= -hull and proj <= dist + hull then
+					local lat = math.abs(ux * diry - uy * dirx)
+					local t = math.max(0, math.min(1, proj / dist))
+					local half_w = start_w + (end_w - start_w) * t
+					if lat <= half_w + hull then n = n + 1 end
 				end
 			end
 		end
@@ -184,7 +195,7 @@ return function(env)
 	end
 
 	local function kunkka_attack_step(hero, units, current)
-		local ab = NPC.GetAbility(hero, "kunkka_tidebringer")
+		local ab = find_tidebringer(hero)
 		if not ab or Ability.GetLevel(ab) <= 0 then return false end
 		if NPC.IsStunned(hero) or NPC.IsChannellingAbility(hero) then return false end
 		local t = os.clock()
@@ -199,13 +210,13 @@ return function(env)
 		end
 		local pos = Entity.GetAbsOrigin(hero)
 		local hx, hy = pos.x, pos.y
-		local dist, half = cleave_geometry(hero)
+		local dist, start_w, end_w = cleave_geometry(hero)
 		local best, best_n, best_d
 		for _, u in ipairs(units) do
 			if fight.is_monster_plus(u) and u.visible ~= false then
 				local d = fight.dist(hx, hy, u.x, u.y)
 				if d <= 1200 then
-					local n = cone_count(hx, hy, units, u, dist, half)
+					local n = cleave_count(hx, hy, units, u, dist, start_w, end_w)
 					if n >= 5 and (not best_n or n > best_n or (n == best_n and d < best_d)) then
 						best, best_n, best_d = u, n, d
 					end
@@ -214,7 +225,7 @@ return function(env)
 		end
 		-- Keep the current target if it is already good enough (less jitter).
 		if current and fight.is_monster_plus(current) then
-			local n = cone_count(hx, hy, units, current, dist, half)
+			local n = cleave_count(hx, hy, units, current, dist, start_w, end_w)
 			if n >= 5 and (not best_n or n >= best_n - 1) then
 				best, best_n = current, n
 			end

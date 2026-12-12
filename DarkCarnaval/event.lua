@@ -282,11 +282,12 @@ return function(env)
 		local snap = M.points()
 		for _, fn in ipairs(points_subs) do pcall(fn, snap, changed) end
 
-		-- Chain the ticket inventory for the act we just learned (only once per act).
+		-- Chain the ticket inventory for the act we just learned. Never send a GC message
+		-- from inside its own callback (network layer re-entrancy): let OnFrame flush it.
 		if state.want_tickets then
 			local ow = M.overworld_id()
 			if ow and (state.tickets.ow ~= ow) then
-				M.request_tickets("points_reply")
+				state.need_tickets = true
 			end
 		end
 	end
@@ -350,6 +351,10 @@ return function(env)
 				state.points_retries = state.points_retries + 1
 				M.request_points("retry")
 			end
+		end
+		if state.need_tickets then
+			state.need_tickets = false
+			if state.want_tickets then M.request_tickets("points_reply") end
 		end
 		if state.want_tickets and state.tickets.ow ~= M.overworld_id()
 			and state.ow_retry_at > 0 and t >= state.ow_retry_at then

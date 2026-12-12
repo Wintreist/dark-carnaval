@@ -128,6 +128,8 @@ __modules[#__modules + 1] = {"troll_warlord", require("DarkCarnaval.modules.hero
 
 __modules[#__modules + 1] = {"venomancer", require("DarkCarnaval.modules.heroes.venomancer")(ENV)}
 
+__modules[#__modules + 1] = {"kunkka", require("DarkCarnaval.modules.heroes.kunkka")(ENV)}
+
 __modules[#__modules + 1] = {"build", require("DarkCarnaval.modules.build")(ENV)}
 
 __modules[#__modules + 1] = {"stats", require("DarkCarnaval.modules.stats")(ENV)}

@@ -10,5 +10,6 @@ local blackboard = {}
 -- Tempest Double) and proactive out-of-combat casts.
 blackboard.hero_unit_steps = {}
 blackboard.hero_idle_steps = {}
+blackboard.hero_attack_steps = {}
 return blackboard
 end

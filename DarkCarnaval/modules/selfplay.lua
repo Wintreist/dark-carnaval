@@ -6999,6 +6999,13 @@ local function combat_step(hero, units, goal, pull, anchor, goal_final, exit_rus
 	local cast_max_cp = exit_rush and 0.22 or ((kiting_now and close_melee >= 2.5 and hp < 0.50) and 0.28 or nil)
 	if fight_step(hero, units, kiting_now, true, {kiting = kiting_now, max_cp = cast_max_cp}) then return true end
 
+	-- Hero-specific attack positioning (e.g. Kunkka's Tidebringer cleave cone).
+	if not exit_rush and shared.hero_attack_steps then
+		for _, hs in ipairs(shared.hero_attack_steps) do
+			if hs.match(hero) and hs.step(hero, units, target or nearest) then return true end
+		end
+	end
+
 	-- the swing, read from the hero's own attack animations (+ Umbrella's ZHelpers wind-up tracker when present)
 	local spa, point = attack_interval(hero), attack_point(hero)
 	local anim, swing = run.anim, run.swing

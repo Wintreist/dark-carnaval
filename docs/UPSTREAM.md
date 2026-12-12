@@ -9,7 +9,7 @@ scripts/DarkCarnaval/
   main.lua                     -- bootstrap
   menu.lua, shared.lua, net.lua, item_ids.lua, hero_plan.lua, fight.lua, stats.lua, ach.lua, update.lua
   modules/selfplay.lua, autoplay.lua, build.lua, stats.lua, achievements.lua, tg_party.lua, first_run.lua
-  modules/heroes/sniper.lua, arc_warden.lua, troll_warlord.lua, venomancer.lua
+  modules/heroes/sniper.lua, arc_warden.lua, troll_warlord.lua, venomancer.lua, kunkka.lua
 ```
 
 Когда выходит новая версия автора, мы **сравниваем два тега upstream** и переносим
@@ -62,6 +62,7 @@ tools\update-upstream.cmd dark-carnival-v2.5.6
    | Arc Warden | `DarkCarnaval/modules/heroes/arc_warden.lua` |
    | Troll Warlord | `DarkCarnaval/modules/heroes/troll_warlord.lua` |
    | Venomancer | `DarkCarnaval/modules/heroes/venomancer.lua` |
+   | Kunkka | `DarkCarnaval/modules/heroes/kunkka.lua` |
    | Build Helper, магазин | `DarkCarnaval/modules/build.lua` |
    | панель статистики | `DarkCarnaval/modules/stats.lua` |
    | панель обновлений | `DarkCarnaval/update.lua` |

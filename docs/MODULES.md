@@ -31,6 +31,7 @@
         arc_warden.lua        -- Flux/Magnetic Field/Spark Wraith/Runic Infusion + Tempest Double
         troll_warlord.lua     -- Battle Trance только при HP < 40%
         venomancer.lua        -- Gale/Snakekiss/Plague Ward/Noxious Plague
+        kunkka.lua            -- Torrent/Tidebringer positioning/Ghost Ship; X Marks never
 ```
 
 `scripts/DarkCarnaval.lua` — единственный файл, который чит загружает сам.

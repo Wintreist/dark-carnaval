@@ -24,7 +24,7 @@ local TEXT = {
 		ready_tip = "Clicks Ready once your hero is locked and upgrades are applied.",
 		heroes = "Hero Priority", heroes_tip = "Checked heroes are picked strictly from top to bottom.",
 		farm_tickets = "Farm Scarce Tickets",
-		farm_tickets_tip = "Picks the checked hero whose event tickets you have the fewest of. Uses ticket counts from the GC.",
+		farm_tickets_tip = "Picks the checked hero whose event tickets you have the fewest of. Uses ticket counts from the GC.\nIf that hero is locked and you have Cogs, it buys the unlock before auto-pick.",
 		tokens = {
 			[1] = {"The Fool", "The Magician", "The High Priestess", "The Devil", "The Emperor", "The Lovers", "Strength", "The Hermit", "The Star", "Wheel of Fortune", "Death"},
 			[2] = {"The Empress", "The Hierophant", "The Chariot", "Justice", "The Hanged Man", "Temperance", "The Tower", "The Moon", "The Sun", "Judgement", "The World"},
@@ -32,7 +32,7 @@ local TEXT = {
 		upgrades = "Upgrades", apply = "Auto-Spend Points",
 		apply_tip = "Applies the best upgrade path for the picked hero.",
 		buy_points = "Buy Points (Cogs)", buy_tip = "Spends Cogs on extra points. Cannot be refunded.",
-		unlock = "Unlock Heroes (Cogs)", unlock_tip = "Unlocks the next locked hero in your list (100 Cogs).",
+		unlock = "Unlock Heroes (Cogs)", unlock_tip = "Unlocks the next locked hero in the full event roster (100 Cogs).",
 		build = "Preset", build_modes = {"Auto", "Caster", "Right-Click"},
 		apply_now = "Apply Now",
 		status_points = "points: %d · cogs: %d",
@@ -43,7 +43,7 @@ local TEXT = {
 		ready_tip = "Нажимает «Готов» после выбора героя и прокачки дерева.",
 		heroes = "Список героев", heroes_tip = "Выбирает отмеченных героев строго сверху вниз.",
 		farm_tickets = "Фармить дефицитные билеты",
-		farm_tickets_tip = "Из отмеченных героев выбирает того, кто даёт самые дефицитные билеты события. Данные берутся из GC.",
+		farm_tickets_tip = "Из отмеченных героев выбирает того, кто даёт самые дефицитные билеты события. Данные берутся из GC.\nЕсли лучший герой закрыт и хватает шестерёнок, сначала покупает его.",
 		tokens = {
 			[1] = {"Шут", "Маг", "Верховная жрица", "Дьявол", "Император", "Влюблённые", "Сила", "Отшельник", "Звезда", "Колесо фортуны", "Смерть"},
 			[2] = {"Императрица", "Верховный жрец", "Колесница", "Правосудие", "Повешенный", "Умеренность", "Башня", "Луна", "Солнце", "Суд", "Мир"},
@@ -51,7 +51,7 @@ local TEXT = {
 		upgrades = "Дерево улучшений", apply = "Тратить очки",
 		apply_tip = "Автоматически распределяет очки улучшений под выбранного героя.",
 		buy_points = "Покупать очки", buy_tip = "Тратит шестерёнки на очки улучшений. Не возвращаются.",
-		unlock = "Открывать героев", unlock_tip = "Открывает следующего закрытого героя из списка (100 шестерёнок).",
+		unlock = "Открывать героев", unlock_tip = "Открывает следующего закрытого героя из полного списка ивента (100 шестерёнок).",
 		build = "Стиль", build_modes = {"Авто", "Маг", "Физ. урон"},
 		apply_now = "Применить сейчас",
 		status_points = "очки: %d · шестерёнки: %d",
@@ -811,17 +811,12 @@ local function next_unlock()
 	end
 	local ft = ticket_unlock_target()
 	if ft then return ft end
-	local ord = hero_order()
+	-- Auto-purchase uses the FULL event roster, not the autopick checklist: the first hero in
+	-- the canonical ORDER that is still locked (and has an unlock action) is bought next.
+	local ord = ORDER
 	-- When Diff 5+ rotation is active, prioritize unlocking locked heroes that haven't beaten Diff 5+ yet!
 	if ACH and ACH.diff5_mode and ACH.diff5_mode() then
 		for _, name in ipairs(ord) do
-			local hero = HEROES[name]
-			if hero and hero.unlock and gc.unlocked[hero.unlock] ~= true and not ACH.has_diff5(name) then
-				return name
-			end
-		end
-		-- Also check remaining heroes in full roster if user's ticked list only had completed ones
-		for _, name in ipairs(ORDER) do
 			local hero = HEROES[name]
 			if hero and hero.unlock and gc.unlocked[hero.unlock] ~= true and not ACH.has_diff5(name) then
 				return name

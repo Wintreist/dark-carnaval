@@ -3452,6 +3452,32 @@ function B.owned_pair_upgrade(name, counts, v)
 	return p, auto_comb, sib, miss
 end
 
+-- A standalone recipe may be bought only when every non-recipe component of its parent is
+-- already owned; otherwise the bot would hoard recipes and never finish the item.
+function B.recipe_ready(recipe_item, counts)
+	if not (recipe_item and counts) then return false end
+	if B.same_count(counts, recipe_item) > 0 then return false end
+	for _, d in pairs(ITEM_DATA) do
+		if d and type(d.parts) == "table" then
+			local uses_recipe = false
+			for _, p in ipairs(d.parts) do
+				if B.same_item(p, recipe_item) then uses_recipe = true; break end
+			end
+			if uses_recipe then
+				local ready = true
+				for _, p in ipairs(d.parts) do
+					if not p:find("^item_recipe_") and B.same_count(counts, p) == 0 then
+						ready = false
+						break
+					end
+				end
+				if ready then return true end
+			end
+		end
+	end
+	return false
+end
+
 -- Replay-driven multiplier aligning auto-buy with dc-build-brain advice + HERO_PLAN + survivability
 function B.build_mult(name, v, counts, free_slots, surv_owned, prof, fallback_cost, is_upgrade, consumed_max_c, base_worth)
 	if not name or B.NEVER_BUY[name] then return 0, "banned", false end
@@ -4597,6 +4623,38 @@ local function slot_change(item, consumed, state, prof, v, fallback_cost, is_pin
 	-- parent with at most ONE missing piece (e.g. Dragon Lance -> Hydra's Breath: Specialists Array owned,
 	-- only Orb of Venom + recipe missing). These are bought to PROGRESS the build, not for raw stats.
 	local guided_tight = (c_parent ~= nil and c_depth == 1) or (c_pair ~= nil and (pair_miss or 99) <= 1)
+	-- Multi-piece plan guard: if this purchase starts a recipe that still needs N more pieces,
+	-- the backpack must have room for all of them. Otherwise the later pieces do not fit, the
+	-- engine dumps them/stash-swaps, and the bot keeps re-buying the same components forever.
+	-- Recipe items are only allowed once every non-recipe component is already owned.
+	if used_n == 0 and not moon_eat then
+		local is_recipe_item = item:find("^item_recipe_") ~= nil
+		local slots_needed = 0
+		if is_recipe_item then
+			if not B.recipe_ready(item, state.counts) then
+				return -9999, 0, nil, {}, {}, nil, 0, "recipe_wait", false, 0
+			end
+		elseif not is_instant_combine then
+			local parent = c_pair or (c_depth == 1 and c_parent or nil)
+			if parent then
+				local pd = ITEM_DATA[parent]
+				local missing, matched_self = 0, false
+				for _, p in ipairs((pd and pd.parts) or {}) do
+					if p:find("^item_recipe_") then
+						if B.same_count(state.counts, p) == 0 then missing = missing + 1 end
+					elseif not matched_self and B.same_item(p, item) then
+						matched_self = true
+					elseif B.same_count(state.counts, p) == 0 then
+						missing = missing + 1
+					end
+				end
+				slots_needed = 1 + missing
+			end
+		end
+		if slots_needed > 0 and (state.bp_free or 0) < slots_needed then
+			return -9999, 0, nil, {}, {}, nil, 0, (tag or "") .. "+slots", false, 0
+		end
+	end
 	-- A one-piece-away recipe sibling is build progress, not a random 7th item. Keep its
 	-- multiplier at the stage-sibling floor even when replay stats/HERO_PLAN do not list the
 	-- parent (e.g. Dragon Lance + Specialists Array -> Hydra's Breath).
@@ -4778,8 +4836,9 @@ local function apply_purchase(item, consumed, state, prof, v, fallback_cost)
 	local moon_eat = item == "item_moon_shard" and prof and prof.attacker == true
 		and (state.free + state.bp_free) > 0 and B.build_phase(state, v) == "affixes"
 	if not moon_eat then
+		local into_bp = #kept_eq >= 6
 		local entry = {
-			slot = #kept_eq,
+			slot = into_bp and (6 + #kept_bp) or #kept_eq,
 			name = item,
 			cost = c,
 			base = worth / math.max(mult or 1, 0.35),
@@ -4789,7 +4848,12 @@ local function apply_purchase(item, consumed, state, prof, v, fallback_cost)
 			survival = B.SURVIVAL[item] == true,
 			raw = B.is_semi_component(item),
 		}
-		kept_eq[#kept_eq + 1] = entry
+		if into_bp then
+			-- 6/6 active: the engine puts a staged sibling into the backpack (inactive).
+			kept_bp[#kept_bp + 1] = entry
+		else
+			kept_eq[#kept_eq + 1] = entry
+		end
 		state.counts[item] = (state.counts[item] or 0) + 1
 	else
 		state.moon_bought = true
@@ -5384,24 +5448,42 @@ local function plan_shop(options, money, state, prof)
 					for _, p in ipairs(o.parts) do
 						if not p.owned and not p.recipe then unowned_non_recipe = unowned_non_recipe + 1 end
 					end
-					local base_w = item_worth(part.item, prof or {}, 0, part.price or 0)
-						if not base_w then base_w = (part.price or 0) * 0.94 end
-					local pw = base_w * 0.92 + ((unowned_non_recipe <= 1) and 650 or 0)
-					pw = pw + (o.pinned and 140 or 0) + (o.is_ach_relic and 1400 or (o.is_ach_relic_part and 750 or 0))
-					local pin = part.item or ("row:" .. tostring(part.index))
-					local ptag = string.format("шаг->%s:%s",
-						tostring(o.item):gsub("^item_", ""), tostring(pin):gsub("^item_", ""))
-					local popt = { kind = "part", item = o.item, slot = o.slot, parts = o.parts,
-						cost = part.price, tag = ptag, mult = o.mult, is_core = o.is_core,
-						is_ach_relic = o.is_ach_relic, is_ach_relic_part = o.is_ach_relic_part,
-						is_upgrade = true, is_save_step = true, pinned = o.pinned,
-						parent_cost = o.cost, parent_item = o.item, part_item = part.item }
-					popt.worth = function() return pw end
-					popt.apply = function(st)
-						st.counts = st.counts or {}
-						st.counts[pin] = (st.counts[pin] or 0) + 1
+					local recipe_missing = 0
+					for _, p in ipairs(o.parts) do
+						if p.recipe and not p.owned then recipe_missing = 1; break end
 					end
-					synth[#synth + 1] = popt
+					-- Do not start a staged recipe unless the backpack can hold EVERY remaining piece.
+					-- Otherwise the later rows cannot be bought and the bot re-buys the same part.
+					local need_slots = part.recipe and 0 or (unowned_non_recipe + recipe_missing)
+					if need_slots == 0 or ((state and state.bp_free) or 0) >= need_slots then
+						local base_w = item_worth(part.item, prof or {}, 0, part.price or 0)
+							if not base_w then base_w = (part.price or 0) * 0.94 end
+						local pw = base_w * 0.92 + ((unowned_non_recipe <= 1) and 650 or 0)
+						pw = pw + (o.pinned and 140 or 0) + (o.is_ach_relic and 1400 or (o.is_ach_relic_part and 750 or 0))
+						local pin = part.item or ("row:" .. tostring(part.index))
+						local ptag = string.format("шаг->%s:%s",
+							tostring(o.item):gsub("^item_", ""), tostring(pin):gsub("^item_", ""))
+						local popt = { kind = "part", item = o.item, slot = o.slot, parts = o.parts,
+							cost = part.price, tag = ptag, mult = o.mult, is_core = o.is_core,
+							is_ach_relic = o.is_ach_relic, is_ach_relic_part = o.is_ach_relic_part,
+							is_upgrade = true, is_save_step = true, pinned = o.pinned,
+							parent_cost = o.cost, parent_item = o.item, part_item = part.item }
+						popt.worth = function() return pw end
+						popt.apply = function(st)
+							st.counts = st.counts or {}
+							st.counts[pin] = (st.counts[pin] or 0) + 1
+							-- Keep the simulated backpack in sync: the next staged part must still
+							-- see enough free slots (prevents buying a 3-piece plan into 1 slot).
+							if not part.recipe then
+								if (st.free or 0) > 0 then
+									st.free = st.free - 1
+								elseif (st.bp_free or 0) > 0 then
+									st.bp_free = st.bp_free - 1
+								end
+							end
+						end
+						synth[#synth + 1] = popt
+					end
 				end
 			end
 		end

@@ -967,7 +967,7 @@ local function stage_step(hero)
 		local g0 = os.clock()
 		local guard_units = DCSP.fight.enemies(hero, pos, 1800)
 		local gms = (os.clock() - g0) * 1000
-		DCSP.hot_log("hold", string.format("near=%d close=%d guard=%d ms=%.1f", near_foes, close_foes, #guard_units, gms), gms)
+		DCSP.perf_add("hold", gms)
 		local roshan_danger = roshan_live and roshan_dist <= 1100
 		local rs_by_name = false
 		if not roshan_danger then
@@ -1638,7 +1638,7 @@ local function stage_step(hero)
 				local cs0 = os.clock()
 				local cs_ok = DCSP.combat_step(hero, units, DCSP.waypoint(pos, push_goal), p_pull, nil, push_goal)
 				local csms = (os.clock() - cs0) * 1000
-				DCSP.hot_log("combat_step", string.format("units=%d mode=push ms=%.1f", #units, csms), csms)
+				DCSP.perf_add("combat_step_push", csms)
 				if cs_ok then return true end
 			else
 				-- On killable boss stages, NEVER drift toward the exit — keep full aggression on the boss!
@@ -1656,7 +1656,7 @@ local function stage_step(hero)
 				local cs0 = os.clock()
 				local cs_ok = DCSP.combat_step(hero, units, nil, eff_pull, eff_hold)
 				local csms = (os.clock() - cs0) * 1000
-				DCSP.hot_log("combat_step", string.format("units=%d mode=normal ms=%.1f", #units, csms), csms)
+				DCSP.perf_add("combat_step", csms)
 				if cs_ok then return true end
 			end
 		else
@@ -2561,7 +2561,6 @@ local function selfplay_on_update_body()
 	DCSP.read_hud()
 	local hms = (os.clock() - h0) * 1000
 	DCSP.perf_add("hud", hms)
-	DCSP.hot_log("hud", string.format("ms=%.1f", hms), hms)
 	-- Expired sideshow reward/hazard records must be pruned even when no sideshow step runs:
 	-- the particle/destroy handlers pay for these tables on every single event, and they are
 	-- left behind after a minigame ends (huge bursts around the boss death and match teardown).
@@ -2587,7 +2586,6 @@ local function selfplay_on_update_body()
 		DCSP.spot.scan(hero, t)
 		local sms = (os.clock() - s0) * 1000
 		DCSP.perf_add("spot_scan", sms)
-		DCSP.hot_log("spot_scan", string.format("ms=%.1f", sms), sms)
 	else
 		DCSP.spot.active, DCSP.spot.aim, DCSP.spot.best = false, nil, nil
 	end
@@ -2945,9 +2943,9 @@ function DCSP.selfplay.OnGameEnd()
 	DCSP.run.exit_cache, DCSP.run.exit_last, DCSP.run.wall_reset_at, DCSP.run.bad_targets, DCSP.run.wd = nil, nil, nil, nil, nil
 	DCSP.run.plate_avoid, DCSP.run.plate_entered_at, DCSP.run.plate_overlap_since, DCSP.run.plate_peer_t = nil, nil, nil, nil
 	-- Time-based diagnostics/caches must die with the match: GameRules.GetGameTime() restarts
-	-- from 0, so a stale boss_killed_at/hot aggregate or Roshan cache would stay "fresh" for
-	-- minutes of the next game (hot_log would then run on every tick of the whole match).
-	DCSP.run.boss_killed_at, DCSP.run.hot, DCSP.run.hot_next, DCSP.run.hot_count = nil, nil, nil, nil
+	-- from 0, so a stale boss_killed_at or Roshan cache would stay "fresh" for minutes of the
+	-- next game.
+	DCSP.run.boss_killed_at = nil
 	DCSP.run.err_seen, DCSP.run.roshan_cache, DCSP.run.roshan_any_cache = {}, nil, nil
 	DCSP.run.obj_done, DCSP.run.pickup_skip, DCSP.run.pickups = {}, {}, nil
 	DCSP.run.next_think, DCSP.run.next_ground, DCSP.run.next_dodge_cast = 0, nil, nil

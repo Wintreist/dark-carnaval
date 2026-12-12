@@ -75,48 +75,6 @@ local function dev_mode()
 	return ok and on == true
 end
 
--- Post-boss diagnostics: every sampled call is accumulated (n / max / avg) and one summary
--- line is flushed per key at most every 20 s of Developer Mode. Periodic summaries are the
--- point: a freeze at event end shows up as a key whose max/n keeps climbing, not as a single
--- slow sample. Without Developer Mode or without a boss kill there is no output at all.
-function DCSP.hot_log(key, msg, cost_ms)
-	if not DCSP.run.boss_killed_at then
-		local killed = DCSP.run.boss_killed
-			or (DCSP.run.objectives and DCSP.run.objectives.DefeatBoss == true)
-		if killed then DCSP.run.boss_killed_at = DCSP.now() end
-	end
-	local t0 = DCSP.run.boss_killed_at or DCSP.run.gate_open_at
-	if not t0 then return end
-	local since = DCSP.now() - t0
-	if since > 150 then return end
-
-	local key_id = tostring(key)
-	local agg = DCSP.run.hot
-	if not agg or agg.t0 ~= t0 then
-		agg = {t0 = t0, keys = {}}
-		DCSP.run.hot = agg
-	end
-	local a = agg.keys[key_id]
-	if not a then
-		a = {n = 0, sum = 0, max = 0, hits = 0, shown = 0, at = 0, msg = ""}
-		agg.keys[key_id] = a
-	end
-	a.hits = a.hits + 1
-	a.msg = tostring(msg or "")
-	if cost_ms then
-		a.n = a.n + 1
-		a.sum = a.sum + cost_ms
-		if cost_ms > a.max then a.max = cost_ms end
-	end
-	if not dev_mode() then return end
-	local c = os.clock()
-	if c < a.at + 20 then return end
-	a.at = c
-	local line = string.format("[Hot +%.0fs] %s max=%.1f avg=%.1f n=%d hits=%d | %s",
-		since, key_id, a.max, a.n > 0 and (a.sum / a.n) or 0, a.n, a.hits, a.msg)
-	if Log and Log.Write then Log.Write(line) end
-	if DCSP.shared and DCSP.shared.push_log then DCSP.shared.push_log(line) end
-end
 local function perf_add(key, ms)
 	local p = perf[key]
 	if not p then p = {sum = 0, max = 0, n = 0}; perf[key] = p end

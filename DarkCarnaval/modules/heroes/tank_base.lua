@@ -82,7 +82,13 @@ return function(env)
 			or DCSP.run.boss_room == true)
 		local function is_boss(u)
 			if fight.is_boss_target(u) then return true end
-			return boss_mode and u.hero == true
+			if not boss_mode then return false end
+			if u.hero == true then return true end
+			-- Finale bosses may be plain units with a hero name (Morphling/Tidehunter/Pudge
+			-- automatons): no hero/big flags and no "boss" in the name.
+			local ln = type(u.name) == "string" and u.name:lower() or ""
+			return ln:find("morphling", 1, true) ~= nil or ln:find("tidehunter", 1, true) ~= nil
+				or ln:find("pudge", 1, true) ~= nil or ln:find("automaton", 1, true) ~= nil
 		end
 		local kind = {}
 		for i = 1, #units do

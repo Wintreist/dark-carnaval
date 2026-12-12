@@ -458,6 +458,15 @@ end
 
 -- Boss detection, shared with the generic spell caster and the spotlight/boss logic.
 -- (Declared here because cast_spell is defined before the `spot` table.)
+-- True while a finale boss can be present: DefeatBoss objective pending, boss room, or a boss
+-- objective already seen this stage.
+local function boss_context()
+	local obj = shared and shared.cur_objectives
+	if obj and obj.DefeatBoss == false then return true end
+	local run = DCSP and DCSP.run
+	return run ~= nil and (run.had_boss_obj == true or run.boss_room == true)
+end
+
 ---@param name string|nil
 ---@param npc userdata|nil
 ---@return boolean
@@ -476,6 +485,14 @@ function fight.is_boss_unit(name, npc)
 			or ln:find("dark_carnival_boss", 1, true)
 			or ln:find("puppet_king", 1, true)
 			or ln:find("showstopper", 1, true) then
+			return true
+		end
+		-- Finale bosses can be plain units with a hero name (Morphling/Tidehunter/Pudge
+		-- automatons) and neither hero nor "boss" flags. Only treat them as bosses while a
+		-- boss objective is active, and never in the player-vs-player brawl.
+		if not fight.brawl and boss_context()
+			and (ln:find("morphling", 1, true) or ln:find("tidehunter", 1, true)
+				or ln:find("pudge", 1, true)) then
 			return true
 		end
 	end
@@ -533,8 +550,19 @@ function fight.is_boss_target(u)
 	-- Pending "DefeatBoss" objective: an actual hero unit in the room is the boss.
 	-- Captains are NPC.IsConsideredHero, not NPC.IsHero, so they are not caught here.
 	local objectives = shared and shared.cur_objectives
-	if objectives and objectives.DefeatBoss == false and u.hero == true then
+	local boss_pending = objectives ~= nil and objectives.DefeatBoss == false
+	if boss_pending and u.hero == true then
 		return true
+	end
+	-- Some finale bosses are plain units wearing a hero name (Morphling/Tidehunter/Pudge
+	-- automatons): no hero flag, no "boss" in the name and no NPC.IsBoss. While the
+	-- DefeatBoss objective is pending they are the boss.
+	if boss_pending and not fight.brawl and type(u.name) == "string" then
+		local ln = u.name:lower()
+		if ln:find("morphling", 1, true) or ln:find("tidehunter", 1, true)
+			or ln:find("pudge", 1, true) or ln:find("automaton", 1, true) then
+			return true
+		end
 	end
 	return false
 end

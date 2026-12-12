@@ -120,6 +120,7 @@ local last_tip_times = {}
 local seen_inactive_tips = {}
 local scanned_inactive_panels = setmetatable({}, {__mode = "k"})
 local last_fb_probe_t = 0
+local last_root_scan_t = 0
 local tip_bridge_lbl = nil
 
 local JS_READ_ACH_TOOLTIP = [[
@@ -229,32 +230,43 @@ function M.capture_live_tooltip(force_all)
 	local tip_root = p_call(Panorama.GetPanelByName, "Tooltips", false)
 	if not tip_root or not p_call(tip_root.IsValid, tip_root) then return false end
 
-	-- Collect Dark Carnival achievement tooltip panels under Tooltips
+	-- Collect Dark Carnival achievement tooltip panels under Tooltips.
+	-- The known panel id is checked first; walking the Tooltips root every 0.65 s in the
+	-- menu is wasted work when no DC tooltip is open.
 	local candidates = {}
 	local root_children_info = force_all and {} or nil
 	local bridge_found = nil
-	local rc = p_call(tip_root.GetChildCount, tip_root) or 0
-	for i = 0, rc - 1 do
-		local ch = p_call(tip_root.GetChild, tip_root, i)
-		if ch and p_call(ch.IsValid, ch) then
-			local pt = p_call(ch.GetPanelType, ch) or ""
-			local pid = p_call(ch.GetID, ch) or ""
-			local vis = p_call(ch.IsVisible, ch) == true
-			local cls = p_call(ch.GetClassList, ch) or {}
-			local cls_str = type(cls) == "table" and table.concat(cls, " ") or ""
-			if root_children_info then
-				root_children_info[#root_children_info + 1] = string.format("  [%d] %s id=%s vis=%s cls=[%s]", i, pt, pid, tostring(vis), cls_str)
-			end
-			if pid == "__dc_ach_bridge" then
-				if not bridge_found then
-					bridge_found = ch
-				else
-					-- Remove duplicate bridge labels left by older hot-reloads
-					p_call(ch.DeleteAsync, ch, 0)
+	local direct_tip = p_call(tip_root.FindChildTraverse, tip_root, "DarkCarnivalAchievementTooltip")
+	if direct_tip and p_call(direct_tip.IsValid, direct_tip) then
+		local cls = p_call(direct_tip.GetClassList, direct_tip) or {}
+		local cls_str = type(cls) == "table" and table.concat(cls, " ") or ""
+		candidates[1] = {panel = direct_tip, active = cls_str:find("TooltipVisible", 1, true) ~= nil,
+			vis = p_call(direct_tip.IsVisible, direct_tip) == true}
+	elseif force_all or (now - last_root_scan_t) >= 5.0 then
+		last_root_scan_t = now
+		local rc = p_call(tip_root.GetChildCount, tip_root) or 0
+		for i = 0, rc - 1 do
+			local ch = p_call(tip_root.GetChild, tip_root, i)
+			if ch and p_call(ch.IsValid, ch) then
+				local pt = p_call(ch.GetPanelType, ch) or ""
+				local pid = p_call(ch.GetID, ch) or ""
+				local vis = p_call(ch.IsVisible, ch) == true
+				local cls = p_call(ch.GetClassList, ch) or {}
+				local cls_str = type(cls) == "table" and table.concat(cls, " ") or ""
+				if root_children_info then
+					root_children_info[#root_children_info + 1] = string.format("  [%d] %s id=%s vis=%s cls=[%s]", i, pt, pid, tostring(vis), cls_str)
 				end
-			elseif pt:find("DarkCarnivalAchievement", 1, true) or pid:find("DarkCarnivalAchievement", 1, true) or cls_str:find("AchievementTooltip", 1, true) then
-				local active = cls_str:find("TooltipVisible", 1, true) ~= nil
-				candidates[#candidates + 1] = {panel = ch, active = active, vis = vis}
+				if pid == "__dc_ach_bridge" then
+					if not bridge_found then
+						bridge_found = ch
+					else
+						-- Remove duplicate bridge labels left by older hot-reloads
+						p_call(ch.DeleteAsync, ch, 0)
+					end
+				elseif pt:find("DarkCarnivalAchievement", 1, true) or pid:find("DarkCarnivalAchievement", 1, true) or cls_str:find("AchievementTooltip", 1, true) then
+					local active = cls_str:find("TooltipVisible", 1, true) ~= nil
+					candidates[#candidates + 1] = {panel = ch, active = active, vis = vis}
+				end
 			end
 		end
 	end

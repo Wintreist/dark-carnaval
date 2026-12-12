@@ -289,26 +289,47 @@ end
 -- HUD badge takes priority (always exact); Lobby JSON custom_difficulty is 1-based in Act 2 (0 maps to 1).
 function M.read_difficulty(force_hud)
 	if M.difficulty and M._diff_from_hud and not force_hud then return M.difficulty end
-	-- The HUD badge is not always present (pick screen, post-game, menu) and searching for it
-	-- walks the whole Panorama tree. Negatively cache the attempt too: without this, every
-	-- DATA.tiers() call on the pick screen re-scanned the entire UI tree several times per frame.
+	-- Both sources cost something, so keep the 1 Hz throttle. Try the lobby object first:
+	-- it is up to date and avoids walking the whole Panorama tree for the badge. The HUD
+	-- badge is the fallback (and is exact when present).
 	local t = os.clock()
 	if not force_hud and t < (M._diff_next or 0) then return M.difficulty end
 	M._diff_next = t + 1.0
+	local ok, raw = pcall(GameRules.GetLobbyObjectJson)
+	local level = ok and type(raw) == "string" and tonumber(raw:match('"custom_difficulty"%s*:%s*(%d+)'))
+	if level then
+		M.difficulty = tostring(level == 0 and 1 or level)
+		M._diff_from_hud = false
+		return M.difficulty
+	end
 	local hud_d = read_hud_difficulty()
 	if hud_d then
 		M.difficulty = tostring(hud_d)
 		M._diff_from_hud = true
 		return M.difficulty
 	end
-	if M.difficulty then return M.difficulty end
+	return M.difficulty
+end
+
+-- Fresh difficulty for the hero-select screen. The lobby JSON describes the CURRENT
+-- lobby, so unlike the HUD cache it cannot be left over from a previous match. A HUD
+-- scan is only the fallback when the lobby object is unreadable.
+function M.read_difficulty_fresh()
+	local t = os.clock()
+	if M._fresh_at and t - M._fresh_at < 1.0 then return M._fresh_val end
+	M._fresh_at = t
+	local val
 	local ok, raw = pcall(GameRules.GetLobbyObjectJson)
 	local level = ok and type(raw) == "string" and tonumber(raw:match('"custom_difficulty"%s*:%s*(%d+)'))
 	if level then
-		local d = (level == 0) and 1 or level
-		M.difficulty = tostring(d)
+		val = tostring(level == 0 and 1 or level)
+		M.difficulty = val
+		M._diff_from_hud = false
+	else
+		val = M.read_difficulty(true)
 	end
-	return M.difficulty
+	M._fresh_val = val
+	return val
 end
 
 ---@param key string? difficulty key from the data, "all" or a number as text
@@ -533,6 +554,7 @@ function M.reset()
 	M.difficulty = nil
 	M._diff_from_hud = nil
 	M._diff_next = 0
+	M._fresh_at, M._fresh_val = nil, nil
 	M.views = {}
 end
 return M

@@ -312,7 +312,10 @@ return function(env)
 	end
 
 	function M.OnGCMessage(msg)
-		if not (msg and msg.binary_buffer_recv and (msg.size or 0) > 0) then return false end
+		-- Every GC message is also processed by the game itself. Never report "not handled"
+		-- from a script callback: a falsey result made GC replies (StartFindingMatchResponse,
+		-- profile card, showcase) look like timeouts and restarted the GC connection.
+		if not (msg and msg.binary_buffer_recv and (msg.size or 0) > 0) then return true end
 		local t = msg.msg_type
 		if t == M.MSG.points_reply then
 			local r = decode("CMsgDOTAGetEventPointsResponse", msg)
@@ -327,7 +330,7 @@ return function(env)
 				return true
 			end
 		end
-		return false
+		return true
 	end
 
 	--#endregion
@@ -338,9 +341,10 @@ return function(env)
 	function M.OnFrame()
 		local t = now()
 		if not started then
+			-- Do not send anything just because the suite loaded: autoplay asks for a
+			-- refresh when the event menu is actually available, and hero select/match
+			-- end request the same data. A startup GC message used to race matchmaking.
 			started = true
-			M.invalidate("script_start")
-			M.request_points("script_start")
 			return
 		end
 		-- Bounded retry for a lost reply: at most two attempts per request, never a

@@ -1425,25 +1425,9 @@ function tg.OnGCMessage(msg)
 	if not msg then return true end
 	local mt = msg.msg_type
 	if mt then gc_party.msg_counts[mt] = (gc_party.msg_counts[mt] or 0) + 1 end
-	-- Passively sniff live client_version from outgoing Dota GC messages
-	if msg.binary_buffer_send and protobuf and protobuf.decodeToJSON then
-		local send_proto = (mt == 7033 and "CMsgStartFindingMatch")
-			or (mt == 4501 and "CMsgInviteToParty")
-			or (mt == 4503 and "CMsgPartyInviteResponse")
-			or (mt == 4006 and "CMsgClientHello")
-		if send_proto then
-			local ok_s, js_s = pcall(protobuf.decodeToJSON, send_proto, msg.binary_buffer_send, msg.size)
-			if ok_s and type(js_s) == "string" then
-				local cv = tonumber(js_s:match('"client_version"%s*:%s*(%d+)'))
-				if cv and cv >= MIN_CLIENT_VERSION and cv <= 99999 then
-					if gc_party.client_version ~= cv then
-						gc_party.client_version = cv
-						pcall(Config.WriteInt, CFG, "client_version", cv)
-					end
-				end
-			end
-		end
-	end
+	-- Never decode outgoing GC buffers here: the StartFindingMatch send happens through this
+	-- callback path, and touching its buffer is not worth the risk. The client version has
+	-- Engine.GetBuildVersion / config / queue-profile fallbacks in get_client_version().
 	if msg.binary_buffer_recv and protobuf and protobuf.decodeToJSON then
 		if mt == 21 or mt == 22 or mt == 23 or mt == 24 or mt == 25 or mt == 26 then
 			local proto_name = (mt == 24 and "CMsgSOCacheSubscribed")

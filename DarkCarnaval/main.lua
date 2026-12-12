@@ -176,10 +176,13 @@ for name in pairs(__names) do
 					__err_at[key] = t + 5
 					Log.Write("[DarkCarnival] Error in " .. key .. ": " .. tostring(r))
 				end
-			elseif r == false then
+			elseif r == false and name ~= "OnGCMessage" then
 				result = false
 			end
 		end
+		-- GC messages are processed by the game itself; always report them as handled so a
+		-- falsey return can never suppress the reply (this broke matchmaking responses).
+		if name == "OnGCMessage" then return true end
 		return result
 	end
 end

@@ -323,7 +323,7 @@ local gc = {
 	asked_at = -100,
 	season = nil,
 	need_points = false, -- unlock reply arrived: refresh cogs/unlocks before auto-pick
-	need_unlock = false, -- fresh points reply: decide whether to buy a hero unlock
+	need_spend = false, -- fresh points reply: decide whether to buy points or a hero unlock
 	unlock_info_at = 0,
 	need_unlock_refresh = true, -- request fresh cogs/unlocks when the event menu is available
 	last_unlock_name = nil,
@@ -445,10 +445,14 @@ local function ask_tickets(force)
 	end
 end
 
--- Ticket counts are only fetched while the gear switch is on.
+-- Ticket counts are only fetched while the gear switch is on. The initial callback
+-- (fired by the widget during load) only records the state: the startup GC request is
+-- left to the event menu / hero select so it cannot race matchmaking.
 INFO.set_want_tickets(ui.farm_tickets:Get() == true)
+local farm_toggle_init = true
 ui.farm_tickets:SetCallback(function()
 	INFO.set_want_tickets(ui.farm_tickets:Get() == true)
+	if farm_toggle_init then farm_toggle_init = false return end
 	if ui.farm_tickets:Get() then ask_tickets(true) end
 end, true)
 
@@ -470,6 +474,18 @@ local function is_unlocked(name)
 	return gc.unlocked[hero.unlock] == true
 end
 
+-- "Diff 5+ Hero Order" has an effect only at Difficulty 5+ and with auto-pick enabled.
+local function diff5_pick_active()
+	if not (ACH and ACH.mode_diff5 == true) then return false end
+	if not (ui.auto_pick and ui.auto_pick:Get()) then return false end
+	-- Prefer the fresh lobby read: at hero select the HUD cache may still hold the
+	-- difficulty of the previous lobby. Falls back to the cached/HUD value.
+	local fn = STATS and (STATS.read_difficulty_fresh or STATS.read_difficulty)
+	if not fn then return false end
+	local ok, d = pcall(fn)
+	return ok and (tonumber(d) or 0) >= 5
+end
+
 local function hero_order()
 	-- Respect exact order of enabled heroes in the MultiSelect widget (incl. drag-reordering if supported)
 	local out = {}
@@ -488,7 +504,7 @@ local function hero_order()
 			end
 		end
 	end
-	if ACH.diff5_mode() and #out > 1 then
+	if diff5_pick_active() and #out > 1 then
 		local need, done = {}, {}
 		for _, name in ipairs(out) do
 			if ACH.has_diff5(name) then done[#done + 1] = name else need[#need + 1] = name end
@@ -514,12 +530,9 @@ local function ticket_score(name)
 	return total
 end
 
--- Same as hero_order, but when farming scarce tickets the checked heroes are
--- re-sorted: the hero whose ticket set is the least-owned goes first.
-local function pick_order()
-	local out = hero_order()
-	if not (ui.farm_tickets and ui.farm_tickets:Get()) then return out end
-	if not next(tickets.counts) then return out end
+-- Stable sort by ticket deficit: the hero whose ticket set we own less of goes first.
+-- Pure helper: callers decide when ticket farming applies.
+local function sort_by_tickets(out)
 	local scored = {}
 	for i, name in ipairs(out) do
 		scored[#scored + 1] = {name = name, score = ticket_score(name) or 1e9, idx = i}
@@ -530,6 +543,50 @@ local function pick_order()
 	end)
 	local sorted = {}
 	for _, e in ipairs(scored) do sorted[#sorted + 1] = e.name end
+	return sorted
+end
+
+-- Take a list of heroes and return the one with the least-owned ticket set.
+-- The sorted list is returned too, so auto-pick can keep the same order when the
+-- first hero is taken by a teammate.
+local function pick_scarce_ticket(list)
+	local sorted = sort_by_tickets(list or {})
+	return sorted[1], sorted
+end
+
+-- Candidate list for auto-pick:
+--   1) full event roster, locked heroes removed;
+--   2) "Diff 5+ Hero Order" + current difficulty >= 5: remove heroes that already beat 5+;
+--      if nothing is left, fall back to the normal order;
+--   3) otherwise: only checked heroes, in the checked-list order (old auto-pick).
+local function autopick_candidates()
+	local unlocked = {}
+	for _, name in ipairs(ORDER) do
+		if HEROES[name] and is_unlocked(name) then unlocked[#unlocked + 1] = name end
+	end
+	if diff5_pick_active() then
+		local out = {}
+		for _, name in ipairs(unlocked) do
+			if not ACH.has_diff5(name) then out[#out + 1] = name end
+		end
+		if #out > 0 then return out end
+	end
+	local out, seen = {}, {}
+	for _, name in ipairs(hero_order()) do
+		if not seen[name] and HEROES[name] and is_unlocked(name) then
+			out[#out + 1] = name
+			seen[name] = true
+		end
+	end
+	return out
+end
+
+-- Unified auto-pick order: candidate list, then (with ticket farming on) the
+-- least-owned-ticket hero first.
+local function pick_order()
+	local list = autopick_candidates()
+	if not (ui.farm_tickets and ui.farm_tickets:Get()) then return list end
+	local _, sorted = pick_scarce_ticket(list)
 	return sorted
 end
 
@@ -558,35 +615,32 @@ end
 -- Main-menu preview (Developer Mode only): which checked hero auto-pick would take.
 local preview_hero, preview_at = nil, 0
 local function log_pick_preview()
-	if not (ui.farm_tickets and ui.farm_tickets:Get()) then return end
-	if not next(tickets.counts) then return end
+	local farm = ui.farm_tickets and ui.farm_tickets:Get()
+	local d5 = diff5_pick_active()
+	if not farm and not d5 then return end
+	if farm and not next(tickets.counts) then return end
 	local t = os.time()
 	if t == preview_at then return end
 	preview_at = t
 	local hero = first_pickable(pick_order())
 	if not hero or hero == preview_hero then return end
 	preview_hero = hero
-	local summary, total = ticket_summary(hero)
-	dev_log(string.format("[DCAutoplay] Потенциальный пик: %s (%s; сумма %d)",
-		hero, summary, total))
+	if farm then
+		local summary, total = ticket_summary(hero)
+		dev_log(string.format("[DCAutoplay] Потенциальный пик: %s (%s; сумма %d)",
+			hero, summary, total))
+	else
+		dev_log("[DCAutoplay] Потенциальный пик (5+): " .. tostring(hero))
+	end
 end
 
 local function level_cost(level)
 	return LEVEL_BASE + LEVEL_STEP * level
 end
 
-local function affordable_levels(level, cogs)
-	local n, spent = 0, 0
-	while level + n < LEVEL_MAX and spent + level_cost(level + n) <= cogs do
-		spent = spent + level_cost(level + n)
-		n = n + 1
-	end
-	return n
-end
-
 local function chosen_hero()
 	if pick.current then return pick.current end
-	local o = (ui.farm_tickets and ui.farm_tickets:Get()) and pick_order() or hero_order()
+	local o = pick_order()
 	for _, name in ipairs(o) do
 		if is_unlocked(name) then return name end
 	end
@@ -740,7 +794,7 @@ local function ticket_unlock_target()
 		if os.time() - (tickets.wait_since or os.time()) < 5 then return nil end
 		return nil
 	end
-	local top = pick_order()[1]
+	local top = pick_scarce_ticket(hero_order())
 	local hero = top and HEROES[top]
 	if hero and hero.unlock and gc.unlocked[hero.unlock] ~= true then
 		return top
@@ -771,6 +825,60 @@ local function next_unlock()
 	end
 end
 
+-- Spend cogs after fresh points info: blessing levels or a hero unlock, whichever is
+-- cheaper; if only one switch is on, use it on its own. `allow_heroes` is false during
+-- hero select, so hero purchases stay in the menu (never mid-pick).
+-- Returns true when the decision is final for this reply (the caller may clear its flag).
+local function maybe_spent_gears(allow_heroes)
+	if not protobuf then return true end
+	if gc.pending then
+		if now() - gc.pending_since > 6 then gc.pending = nil else return false end
+	end
+	if not gc.known then return false end
+	local want_points = (ui.buy_points and ui.buy_points:Get()) == true
+	local want_hero = allow_heroes and (ui.unlock and ui.unlock:Get()) == true
+	if not want_points and not want_hero then return true end
+
+	local point_cost = (gc.level < LEVEL_MAX) and level_cost(gc.level) or nil
+	local points_ok = want_points and point_cost ~= nil and gc.cogs >= point_cost
+
+	local hero_name = want_hero and next_unlock() or nil
+	local hero_ok = hero_name ~= nil and HEROES[hero_name] ~= nil
+		and (HEROES[hero_name].id or 0) > 0 and gc.cogs >= UNLOCK_COST
+	local hero_wait = false
+	if hero_ok then
+		if hero_name == gc.last_unlock_name and now() - (gc.last_unlock_at or 0) < 5 then
+			-- Do not re-send the same unlock before the fresh points reply proves it landed.
+			hero_ok, hero_wait = false, true
+		elseif ui.farm_tickets and ui.farm_tickets:Get() and not next(tickets.counts)
+			and (os.time() - (gc.unlock_info_at or os.time())) < 10 then
+			-- Give the chained ticket-inventory reply time so the ticket hero is bought first.
+			hero_ok, hero_wait = false, true
+		end
+	end
+
+	-- Both switches on: the cheaper purchase wins (a tie goes to points).
+	if hero_ok and points_ok then
+		if point_cost <= UNLOCK_COST then hero_ok = false else points_ok = false end
+	end
+
+	if points_ok then
+		send_gc("CMsgClientToGCDarkCarnivalPurchaseBlessingLevel",
+			{current_level = gc.level, num_levels = 1}, MSG.buy_level, MSG.buy_level_reply)
+		return true
+	end
+	if hero_ok then
+		local best_ticket = ticket_unlock_target()
+		dev_log("[DCAutoplay] Покупка героя по очкам: " .. tostring(hero_name)
+			.. (best_ticket and " (лучший по билетам)" or ""))
+		gc.last_unlock_name, gc.last_unlock_at = hero_name, now()
+		send_gc("CMsgClientToGCDarkCarnivalPurchaseHeroUnlock", {hero_id = HEROES[hero_name].id}, MSG.unlock, MSG.unlock_reply)
+		return true
+	end
+	-- A hero purchase is temporarily blocked (ticket data / same-hero cooldown): retry later.
+	return not hero_wait
+end
+
 local function upgrade_step()
 	if not protobuf then return end
 	if gc.pending then
@@ -778,14 +886,9 @@ local function upgrade_step()
 		return
 	end
 	if not gc.known then return end
-	if ui.buy_points:Get() then
-		local n = affordable_levels(gc.level, gc.cogs)
-		if n > 0 then
-			send_gc("CMsgClientToGCDarkCarnivalPurchaseBlessingLevel", {current_level = gc.level, num_levels = n},
-				MSG.buy_level, MSG.buy_level_reply)
-			return
-		end
-	end
+	-- During hero select the menu purchase logic is not running: buy points here, but
+	-- never unlock heroes mid-pick (same rule as before).
+	if maybe_spent_gears(false) and gc.pending then return end
 	if ui.apply:Get() and not gc.saved and gc.level > 0 then
 		local ids = plan_for(chosen_hero(), gc.level)
 		if #ids > 0 then
@@ -794,25 +897,6 @@ local function upgrade_step()
 			gc.saved = true
 		end
 	end
-end
-
--- After a fresh points reply (cogs/unlocks just refreshed) buy ONE hero if the gear switch is on:
--- the best ticket-farm target when it is still locked, otherwise the next unowned hero from the
--- full event roster. Returns true when the decision is final (no retry needed).
-local function maybe_buy_hero()
-	if not (ui.unlock and ui.unlock:Get()) then return true end
-	if not gc.known or gc.pending then return false end
-	if gc.cogs < UNLOCK_COST then return true end
-	local name = next_unlock()
-	if not (name and HEROES[name] and (HEROES[name].id or 0) > 0) then return true end
-	-- Do not re-send the same unlock before the fresh points reply proves whether it landed.
-	if name == gc.last_unlock_name and now() - (gc.last_unlock_at or 0) < 5 then return false end
-	local best_ticket = ticket_unlock_target()
-	dev_log("[DCAutoplay] Покупка героя по очкам: " .. tostring(name)
-		.. (best_ticket and " (лучший по билетам)" or ""))
-	gc.last_unlock_name, gc.last_unlock_at = name, now()
-	send_gc("CMsgClientToGCDarkCarnivalPurchaseHeroUnlock", {hero_id = HEROES[name].id}, MSG.unlock, MSG.unlock_reply)
-	return true
 end
 
 -- GC points/tickets are decoded and cached by the shared event-data module; the
@@ -904,7 +988,7 @@ local function try_pick()
 	pick.current = nil
 	local order = pick_order()
 	-- Diff 5+ rotation: if the checked heroes are already cleared, append remaining unlocked un-cleared ones.
-	if ACH and ACH.diff5_mode and ACH.diff5_mode() then
+	if diff5_pick_active() then
 		local in_ord = {}
 		for _, n in ipairs(order) do in_ord[n] = true end
 		for _, n in ipairs(ORDER) do
@@ -1078,13 +1162,8 @@ function autoplay.OnFrame()
 			gc.need_unlock_refresh = false
 			ask_event_points()
 		end
-		if gc.need_unlock then
-			-- Fresh points info just arrived. If ticket farming is on, give the chained
-			-- overworld reply up to 10s so "best by tickets" ranks against current counts.
-			local need_tickets = (ui.farm_tickets and ui.farm_tickets:Get()) and not next(tickets.counts)
-			if not need_tickets or (os.time() - (gc.unlock_info_at or os.time())) >= 10 then
-				if maybe_buy_hero() then gc.need_unlock = false end
-			end
+		if gc.need_spend then
+			if maybe_spent_gears(true) then gc.need_spend = false end
 		end
 		return
 	end
@@ -1221,7 +1300,7 @@ function autoplay.OnGameEnd()
 	gc.known, gc.saved = false, false
 	INFO.invalidate("match_end")
 	INFO.invalidate_tickets()
-	gc.need_unlock, gc.unlock_info_at, gc.need_unlock_refresh = false, 0, true
+	gc.need_spend, gc.unlock_info_at, gc.need_unlock_refresh = false, 0, true
 	tickets.counts, tickets.ow = {}, nil
 	tickets.wait_since = os.time()
 	-- Tickets were just earned, but the engine is disconnecting right now:
@@ -1252,7 +1331,7 @@ INFO.on_points(function(snap, changed)
 			#((snap.raw and snap.raw.completed_actions) or {})))
 	end
 	-- A reply never carries the unlock list for a purchase; decide on the next frame.
-	gc.need_unlock = true
+	gc.need_spend = true
 	gc.unlock_info_at = now()
 end)
 

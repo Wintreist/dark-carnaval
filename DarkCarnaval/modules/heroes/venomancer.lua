@@ -8,11 +8,27 @@ return function(env)
 	local venom = {}
 	local TAG = "dc_venomancer"
 
+	local B_NO_TARGET, B_UNIT, B_POINT = 4, 8, 16
+
+	local function has(flags, bit)
+		return math.floor(flags / bit) % 2 == 1
+	end
+
 	local function is_monster_plus(u)
 		return u ~= nil and not u.decoy and (fight.is_monster(u) or fight.is_captain_or_above(u))
 	end
 
-	local function cast_ground(ability, x, y, api)
+	-- Most of these are point/directional spells, but keep a unit/no-target fallback so a
+	-- reworked engine behavior never turns into a silent "spell never fires".
+	local function cast_ground(ability, x, y, api, unit)
+		local flags = Ability.GetBehavior(ability, false) or Ability.GetBehavior(ability) or 0
+		if has(flags, B_UNIT) and not has(flags, B_POINT) then
+			if unit then return api.cast_target(ability, unit.npc or unit) end
+			return false
+		end
+		if has(flags, B_NO_TARGET) and not has(flags, B_POINT) then
+			return api.cast_no_target(ability)
+		end
 		return api.cast_point(ability, x, y)
 	end
 
@@ -119,13 +135,15 @@ return function(env)
 			x = api.hx + (target.x - api.hx) / best_d * range
 			y = api.hy + (target.y - api.hy) / best_d * range
 		end
-		return cast_ground(ability, x, y, api)
+		return cast_ground(ability, x, y, api, target)
 	end
 
 	fight.register_ability_hook("venomancer_venomous_gale", cast_venomous_gale)
 	fight.register_ability_hook("venomancer_snakekiss", cast_snakekiss)
 	fight.register_ability_hook("venomancer_plague_ward", cast_plague_ward)
-	fight.register_ability_hook("venomancer_noxious_plague", cast_noxious_plague)
+	-- Check the ultimate first; if its (strict) condition is not met it returns false and
+	-- the lower-priority spells still get their turn in the same tick.
+	fight.register_ability_hook("venomancer_noxious_plague", cast_noxious_plague, 2)
 
 	-- Snakekiss must also work between fights: cast_spell only runs with enemies nearby.
 	local next_idle = 0

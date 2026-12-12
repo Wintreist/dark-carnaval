@@ -493,13 +493,23 @@ local is_boss_unit = fight.is_boss_unit
 ---@return boolean
 function fight.is_captain_or_above(u)
 	if not u then return false end
-	return u.hero == true or u.big == true or is_boss_unit(u.name, u.npc)
+	if u.hero == true or u.big == true then return true end
+	-- Captains are often flagged as "considered hero" rather than NPC.IsHero.
+	if u.npc and Entity.IsEntity(u.npc) and NPC.IsConsideredHero and NPC.IsConsideredHero(u.npc) then
+		return true
+	end
+	return is_boss_unit(u.name, u.npc)
 end
 
 ---@param u table unit entry built by fight.enemies
 ---@return boolean
 function fight.is_monster(u)
-	return u ~= nil and not u.hero and not u.big and not is_boss_unit(u.name, u.npc)
+	if not u then return false end
+	if u.hero == true or u.big == true then return false end
+	if u.npc and Entity.IsEntity(u.npc) and NPC.IsConsideredHero and NPC.IsConsideredHero(u.npc) then
+		return false
+	end
+	return not is_boss_unit(u.name, u.npc)
 end
 
 -- Hero modules (DarkCarnaval/modules/heroes/*) register exact per-ability casting rules here.
@@ -508,9 +518,10 @@ fight.hero_ability_hooks = fight.hero_ability_hooks or {}
 
 ---@param pattern string lower-case fragment of the ability name
 ---@param cast fun(ability: userdata, ctx: FightCtx, info: table, api: table): boolean|nil
-function fight.register_ability_hook(pattern, cast)
+---@param phase number|nil optional combo phase override (lower = tried earlier)
+function fight.register_ability_hook(pattern, cast, phase)
 	if type(pattern) ~= "string" or pattern == "" or type(cast) ~= "function" then return end
-	fight.hero_ability_hooks[#fight.hero_ability_hooks + 1] = {pattern = pattern:lower(), cast = cast}
+	fight.hero_ability_hooks[#fight.hero_ability_hooks + 1] = {pattern = pattern:lower(), cast = cast, phase = phase}
 end
 
 local function ability_hook(name)
@@ -4302,6 +4313,8 @@ function fight.combo_order(hero)
 		local ab_nm = (Ability.GetName(ab) or ""):lower()
 		-- Transformation/buff ults (KotL Spirit Form, Ursa Enrage, Bex Howling Mass) go BEFORE basic AoE spells!
 		if Ability.IsUltimate(ab) and not summon and kind ~= "buff" then phase = phase + 2 end
+		local hook = ability_hook(ab_nm)
+		if hook and hook.phase then phase = hook.phase end
 		if ab_nm:find("radiant_bind", 1, true) or ab_nm:find("cosmic_horrors", 1, true) then phase = 4 end
 		scored[#scored + 1] = {ab = ab, phase = phase, i = i}
 	end

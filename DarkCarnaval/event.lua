@@ -338,9 +338,10 @@ return function(env)
 	function M.OnFrame()
 		local t = now()
 		if not started then
+			-- Do not send anything just because the suite loaded: autoplay asks for a
+			-- refresh when the event menu is actually available, and hero select/match
+			-- end request the same data. A startup GC message used to race matchmaking.
 			started = true
-			M.invalidate("script_start")
-			M.request_points("script_start")
 			return
 		end
 		-- Bounded retry for a lost reply: at most two attempts per request, never a

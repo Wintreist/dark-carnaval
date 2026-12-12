@@ -445,10 +445,14 @@ local function ask_tickets(force)
 	end
 end
 
--- Ticket counts are only fetched while the gear switch is on.
+-- Ticket counts are only fetched while the gear switch is on. The initial callback
+-- (fired by the widget during load) only records the state: the startup GC request is
+-- left to the event menu / hero select so it cannot race matchmaking.
 INFO.set_want_tickets(ui.farm_tickets:Get() == true)
+local farm_toggle_init = true
 ui.farm_tickets:SetCallback(function()
 	INFO.set_want_tickets(ui.farm_tickets:Get() == true)
+	if farm_toggle_init then farm_toggle_init = false return end
 	if ui.farm_tickets:Get() then ask_tickets(true) end
 end, true)
 

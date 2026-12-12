@@ -53,10 +53,24 @@ return function(env)
 		end
 		if boss then return api.cast_target(ability, boss.npc) end
 
+		-- Captains (like bosses above) are top-tier: press the ultimate on them whenever it is
+		-- ready. The event's kill threshold is unreliable, so waiting for a "guaranteed kill"
+		-- meant the ult was almost never used; damage now is better than no cast at all.
+		local cap, cap_hp
+		for _, u in ipairs(ctx.units) do
+			if fight.is_captain_or_above(u) and not fight.is_boss_target(u) then
+				local d = fight.dist(hx, hy, u.x, u.y)
+				if d <= reach_of(u) then
+					local hp = Entity.GetHealth(u.npc) or math.huge
+					if not cap_hp or hp < cap_hp then cap, cap_hp = u, hp end
+				end
+			end
+		end
+		if cap then return api.cast_target(ability, cap.npc) end
+
 		local threshold = special(ability, {"kill_threshold", "threshold", "kill_damage"})
 		-- Standard Culling Blade kill thresholds; some custom/renamed variants do not expose
-		-- the special value, and without a fallback the hook silently never fired (which is
-		-- exactly why captains were never finished with the ult).
+		-- the special value, and without a fallback the hook silently never fired.
 		if not threshold then
 			local lvl = math.max(1, Ability.GetLevel(ability) or 1)
 			threshold = lvl >= 3 and 400 or (lvl == 2 and 325 or 250)
@@ -73,24 +87,6 @@ return function(env)
 			end
 		end
 		if best then return api.cast_target(ability, best.npc) end
-
-		-- Captains share the boss priority: once a captain is meaningfully hurt, use Culling
-		-- Blade as damage even if it cannot kill (a full-HP captain is not worth the ult).
-		local cap, cap_frac
-		for _, u in ipairs(ctx.units) do
-			if fight.is_captain_or_above(u) and not fight.is_boss_target(u) then
-				local d = fight.dist(hx, hy, u.x, u.y)
-				local mx = Entity.GetMaxHealth(u.npc) or 0
-				if d <= reach_of(u) and mx > 0 then
-					local hp = Entity.GetHealth(u.npc) or math.huge
-					local frac = hp / mx
-					if frac <= 0.60 and (not cap_frac or frac < cap_frac) then
-						cap, cap_frac = u, frac
-					end
-				end
-			end
-		end
-		if cap then return api.cast_target(ability, cap.npc) end
 		return nil
 	end
 

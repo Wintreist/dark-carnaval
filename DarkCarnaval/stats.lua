@@ -289,6 +289,12 @@ end
 -- HUD badge takes priority (always exact); Lobby JSON custom_difficulty is 1-based in Act 2 (0 maps to 1).
 function M.read_difficulty(force_hud)
 	if M.difficulty and M._diff_from_hud and not force_hud then return M.difficulty end
+	-- The HUD badge is not always present (pick screen, post-game, menu) and searching for it
+	-- walks the whole Panorama tree. Negatively cache the attempt too: without this, every
+	-- DATA.tiers() call on the pick screen re-scanned the entire UI tree several times per frame.
+	local t = os.clock()
+	if not force_hud and t < (M._diff_next or 0) then return M.difficulty end
+	M._diff_next = t + 1.0
 	local hud_d = read_hud_difficulty()
 	if hud_d then
 		M.difficulty = tostring(hud_d)
@@ -526,6 +532,7 @@ end
 function M.reset()
 	M.difficulty = nil
 	M._diff_from_hud = nil
+	M._diff_next = 0
 	M.views = {}
 end
 return M

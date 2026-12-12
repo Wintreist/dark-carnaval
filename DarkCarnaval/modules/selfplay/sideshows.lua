@@ -1308,8 +1308,12 @@ end
 
 function sready.post_round_loot(hero, pos)
 	if DCSP.hp_frac(hero) <= 0.35 then return false end
-	if #DCSP.fight.enemies(hero, pos, 550) > 0 then return false end
+	-- Called from every sideshow branch on each 10 Hz tick while the exit opens. A* path
+	-- checks for coins are expensive, so run the loot pass at most ~2.5 times a second.
 	local t = DCSP.now()
+	if t < (side.post_loot_next or 0) then return false end
+	side.post_loot_next = t + 0.4
+	if #DCSP.fight.enemies(hero, pos, 550) > 0 then return false end
 	side.post_loot_since = side.post_loot_since or t
 	if t - side.post_loot_since > 5.5 then return false end
 	local drop, info = DCSP.nearest_pickup(hero, 1500, {fast = true, coins_only = true, safe_only = true, include_physical = true, check_path = true})

@@ -612,6 +612,13 @@ end
 -- Compute true interior center of a boss arena (used both right after entering a boss room to trigger
 -- boss spawn early, AND during invulnerable jump/curtain phases). Never sticks AFK at the entrance door!
 function spot.arena_center(hero, pos)
+	-- The 16-ray projection below costs hundreds of native GridNav calls. brain asks for the
+	-- arena centre several times per tick right after the boss dies, so return the computed
+	-- point (TTL 5 s, reset on room change) before doing any of the expensive work.
+	if DCSP.run.boss_center_pt and DCSP.now() < (DCSP.run.boss_center_until or 0)
+		and (DCSP.run.boss_center_pt - pos):Length2D() < 5000 then
+		return DCSP.run.boss_center_pt
+	end
 	local start_p = DCSP.run.stage_start_pos
 	-- 1) If we recently saw a live boss in this arena, prefer its arena location
 	if DCSP.run.last_boss_pos and (DCSP.now() - (DCSP.run.last_boss_seen or 0)) < 18
@@ -648,6 +655,7 @@ function spot.arena_center(hero, pos)
 	end
 	-- 4) Cached computed arena center for this room
 	if DCSP.run.boss_center_pt and (DCSP.run.boss_center_pt - pos):Length2D() < 5000 then
+		DCSP.run.boss_center_until = math.max(DCSP.run.boss_center_until or 0, DCSP.now() + 5)
 		return DCSP.run.boss_center_pt
 	end
 	-- 5) Midpoint between room entrance and room exit (in Dark Carnival boss rooms entrance & exit sit opposite!)
@@ -659,6 +667,7 @@ function spot.arena_center(hero, pos)
 			local snapped = spot.snap_walkable(mid, 384)
 			if snapped then
 				DCSP.run.boss_center_pt = snapped
+				DCSP.run.boss_center_until = DCSP.now() + 5
 				return snapped
 			end
 		end
@@ -700,6 +709,7 @@ function spot.arena_center(hero, pos)
 		local snapped = spot.snap_walkable(best_pt, 256)
 		if snapped then
 			DCSP.run.boss_center_pt = snapped
+			DCSP.run.boss_center_until = DCSP.now() + 5
 			return snapped
 		end
 	end
@@ -1802,11 +1812,18 @@ local function has_flag(flags, bit) return math.floor(flags / bit) % 2 == 1 end
 
 -- A spell switched off on the Combo page is off for autoplay as well (bug #8: Sniper's
 -- Assassinate kept auto-firing with the combo toggle and kill-stealer turned off).
+-- Cached: this runs for every ability on every tick (fight_step, dodge casts), and an
+-- uncached pcall(Config.ReadInt) per ability was a constant hidden cost.
+local spell_user_cache = {}
 local function spell_user_enabled(ab)
 	local name = Ability.GetName(ab)
 	if not name then return true end
+	local t = os.clock()
+	local c = spell_user_cache[name]
+	if c and t < c.until_t then return c.v end
 	local ok, v = pcall(Config.ReadInt, "dc_combo", "spell:" .. name, 1)
-	if not ok then return true end
+	v = ok and v or 1
+	spell_user_cache[name] = {v = v ~= 0, until_t = t + 1.5}
 	return v ~= 0
 end
 

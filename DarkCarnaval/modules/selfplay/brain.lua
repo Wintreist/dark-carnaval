@@ -939,22 +939,25 @@ local function stage_step(hero)
 				DCSP.run.boss_coin_scan_at = DCSP.run.boss_killed_at
 				DCSP.run.next_pickup_scan = 0
 			end
-			local b_coin, b_info = DCSP.nearest_pickup(hero, 2200, {fast = true, coins_only = true, safe_only = true, include_physical = true})
-			-- A coin sitting safely inside the Puppet King's ring is fair game; nothing else is worth it while spotlighting
-			local in_spot_ok = (not DCSP.spot.active) or (b_info and DCSP.spot.point_inside(b_info.pos.x, b_info.pos.y, 44))
-			if b_coin and b_info and in_spot_ok then
-				local near_threat = DCSP.fight.enemies(hero, pos, 420)
-				if #near_threat == 0 or DCSP.hp_frac(hero) > 0.50 then
-					if DCSP.plates.approach_pickup(hero, b_coin, b_info, 3.2) then
-						return true
+			if t_now >= (DCSP.run.boss_coin_at or 0) then
+				DCSP.run.boss_coin_at = t_now + 0.4
+				local b_coin, b_info = DCSP.nearest_pickup(hero, 2200, {fast = true, coins_only = true, safe_only = true, include_physical = true})
+				-- A coin sitting safely inside the Puppet King's ring is fair game; nothing else is worth it while spotlighting
+				local in_spot_ok = (not DCSP.spot.active) or (b_info and DCSP.spot.point_inside(b_info.pos.x, b_info.pos.y, 44))
+				if b_coin and b_info and in_spot_ok then
+					local near_threat = DCSP.fight.enemies(hero, pos, 420)
+					if #near_threat == 0 or DCSP.hp_frac(hero) > 0.50 then
+						if DCSP.plates.approach_pickup(hero, b_coin, b_info, 3.2) then
+							return true
+						end
 					end
+				elseif (t_now - (DCSP.run.boss_killed_at or t_now)) < 0.85 and DCSP.run.last_boss_pos
+					and (DCSP.run.last_boss_pos - pos):Length2D() < 850 and #DCSP.fight.enemies(hero, pos, 500) == 0 then
+					-- Short moment for boss death coin fountain to finish landing
+					DCSP.run.next_pickup_scan = 0
+					DCSP.set_task("pickup")
+					return true
 				end
-			elseif (t_now - (DCSP.run.boss_killed_at or t_now)) < 0.85 and DCSP.run.last_boss_pos
-				and (DCSP.run.last_boss_pos - pos):Length2D() < 850 and #DCSP.fight.enemies(hero, pos, 500) == 0 then
-				-- Short moment for boss death coin fountain to finish landing
-				DCSP.run.next_pickup_scan = 0
-				DCSP.set_task("pickup")
-				return true
 			end
 		end
 		-- Gate hold: stand at the open door and defend. While holding we never step
@@ -970,16 +973,23 @@ local function stage_step(hero)
 		if not roshan_danger then
 			-- R'shan is npc_dota_cosmic_roshan. find_roshan skips dormant units, so scan by exact
 			-- name as well: during the approach he can be dormant/invulnerable yet already lethal.
-			for _, n in ipairs(NPCs.GetAll()) do
-				if (NPC.GetUnitName(n) or "") == "npc_dota_cosmic_roshan" and Entity.IsAlive(n) then
-					local np = Entity.GetAbsOrigin(n)
-					if np and (np - pos):Length2D() <= 1100 then
-						roshan_danger = true
-						rs_by_name = true
-						break
+			-- NPCs.GetAll()+GetUnitName on every NPC is far too heavy for a 10 Hz tick: scan at
+			-- 2.5 Hz and reuse the answer in between (Roshan does not teleport).
+			if t_now >= (DCSP.run.rs_name_scan_at or 0) then
+				DCSP.run.rs_name_scan_at = t_now + 0.4
+				DCSP.run.rs_by_name = false
+				for _, n in ipairs(NPCs.GetAll()) do
+					if (NPC.GetUnitName(n) or "") == "npc_dota_cosmic_roshan" and Entity.IsAlive(n) then
+						local np = Entity.GetAbsOrigin(n)
+						if np and (np - pos):Length2D() <= 1100 then
+							DCSP.run.rs_by_name = true
+							break
+						end
 					end
 				end
 			end
+			roshan_danger = DCSP.run.rs_by_name == true
+			rs_by_name = roshan_danger
 		end
 		if DCSP.ui.debug:Get() and rs_by_name and (not DCSP.run.rs_name_log_at or t_now - DCSP.run.rs_name_log_at >= 2) then
 			DCSP.run.rs_name_log_at = t_now
@@ -2928,6 +2938,13 @@ function DCSP.selfplay.OnGameEnd()
 	DCSP.run.wall_cells, DCSP.run.walls, DCSP.run.path, DCSP.run.progress, DCSP.run.hold_override, DCSP.run.goal_stuck, DCSP.run.safe, DCSP.run.hold = nil, nil, nil, nil, nil, nil, nil, nil
 	DCSP.run.exit_cache, DCSP.run.exit_last, DCSP.run.wall_reset_at, DCSP.run.bad_targets, DCSP.run.wd = nil, nil, nil, nil, nil
 	DCSP.run.plate_avoid, DCSP.run.plate_entered_at, DCSP.run.plate_overlap_since, DCSP.run.plate_peer_t = nil, nil, nil, nil
+	-- Time-based diagnostics/caches must die with the match: GameRules.GetGameTime() restarts
+	-- from 0, so a stale boss_killed_at/hot aggregate or Roshan cache would stay "fresh" for
+	-- minutes of the next game (hot_log would then run on every tick of the whole match).
+	DCSP.run.boss_killed_at, DCSP.run.hot, DCSP.run.hot_next, DCSP.run.hot_count = nil, nil, nil, nil
+	DCSP.run.err_seen, DCSP.run.roshan_cache, DCSP.run.roshan_any_cache = {}, nil, nil
+	DCSP.run.obj_done, DCSP.run.pickup_skip, DCSP.run.pickups = {}, {}, nil
+	DCSP.run.next_think, DCSP.run.next_ground, DCSP.run.next_dodge_cast = 0, nil, nil
 	DCSP.ext.last_ds_all, DCSP.ext.cb_dodger_next, DCSP.ext.sess_reconn_tries, DCSP.ext._cam_next = 0, 0, 0, nil
 	DCSP.shared.in_airlock = nil
 	if DCSP.STATS and DCSP.STATS.check_version then DCSP.STATS.check_version(false) end

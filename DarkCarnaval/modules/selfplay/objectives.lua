@@ -6,12 +6,32 @@ return function(env, DCSP)
 -- the stage clock is nearly out.
 local OPT = "npc_dota_dark_carnival_"
 
-local function alive_named(name)
-	local out = {}
+-- Optional objectives ask "who of name X is alive" 15-22 times per call, up to 3 calls a tick.
+-- Walking fight.world() with GetUnitName for every unit every time made that O(calls * units)
+-- and it grew all run long as the final stage filled with units. Build a name index once per
+-- 0.25 s and serve every alive_named() from it.
+local named_cache = {at = -1, until_t = -1, map = {}}
+local EMPTY_LIST = {}
+local function world_named()
+	local t = DCSP.now()
+	local c = named_cache
+	if t < c.until_t and c.at <= t then return c.map end
+	local map = c.map
+	for k in pairs(map) do map[k] = nil end
 	for _, npc in ipairs(DCSP.fight.world()) do
-		if Entity.IsAlive(npc) and not Entity.IsDormant(npc) and NPC.GetUnitName(npc) == name then out[#out + 1] = npc end
+		if Entity.IsAlive(npc) and not Entity.IsDormant(npc) then
+			local nm = NPC.GetUnitName(npc)
+			local arr = map[nm]
+			if not arr then arr = {}; map[nm] = arr end
+			arr[#arr + 1] = npc
+		end
 	end
-	return out
+	c.at, c.until_t, c.map = t, t + 0.25, map
+	return map
+end
+
+local function alive_named(name)
+	return world_named()[name] or EMPTY_LIST
 end
 
 local function closest(hero, list, skip)
@@ -266,7 +286,7 @@ local function ally_crystal_carriers(hero)
 	return out
 end
 
-local function optional_safe(hero)
+local function optional_safe_raw(hero)
 	local hp = DCSP.hp_frac(hero)
 	local pos = Entity.GetAbsOrigin(hero)
 	-- Already carrying a crystal: prioritize delivering it to the VIP even late in the round
@@ -336,6 +356,18 @@ local function optional_safe(hero)
 		if cb and (Entity.GetAbsOrigin(cb) - pos):Length2D() <= 320 then near_active = true end
 	end
 	return left > travel + (near_active and 16 or 26)
+end
+
+-- brain asks optional_safe() up to three times in one think tick. Cache the answer for that
+-- tick: the inputs (objective list, enemies, phase clock) do not change inside one update.
+local safe_memo = {at = -1, hero = 0, v = false}
+local function optional_safe(hero)
+	local t = DCSP.now()
+	local hidx = Entity.GetIndex(hero)
+	if safe_memo.at == t and safe_memo.hero == hidx then return safe_memo.v end
+	local v = optional_safe_raw(hero)
+	safe_memo.at, safe_memo.hero, safe_memo.v = t, hidx, v
+	return v
 end
 
 -- Deterministic party role helpers for 4-bot stacks & mixed parties (zero networking/chat needed):

@@ -1,5 +1,5 @@
 -- Venomancer: cone Gale into the biggest pile (or a boss), Snakekiss only on hurt
--- allies, Plague Ward on the densest group, Noxious Plague only into 15+ enemies or a boss.
+-- allies, Plague Ward on the densest group, Noxious Plague only at a captain+ with 10+ around it.
 return function(env)
 	local __require = env.require
 	local shared = __require("assets.shared")

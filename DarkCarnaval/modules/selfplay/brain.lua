@@ -725,10 +725,11 @@ local function stage_step(hero)
 	-- R'shan's grab one-shots anything within ~400, and he is often dormant while approaching.
 	-- Open exit: go THROUGH the door (never kite at the threshold). Arena: sprint straight away
 	-- from him until he is out of reach.
-	local gate_open_now = DCSP.backstage_open()
 	local rs_npc, rs_pos, rs_dist = DCSP.plates.find_roshan_any(hero)
-	if rs_npc and rs_dist <= (gate_open_now and 1400 or 1200) then
-		local door = gate_open_now and (DCSP.run.arrow or DCSP.exit_spot(hero, true) or DCSP.hint_spot(hero)) or nil
+	if rs_npc and rs_dist <= 1400 then
+		-- R'shan appears exactly when the exit opens and the exit cannot close while he is
+		-- alive. Always use that open exit instead of holding/fighting in the arena.
+		local door = DCSP.run.arrow or DCSP.exit_spot(hero, true) or DCSP.hint_spot(hero) or DCSP.run.exit_last
 		if door then
 			-- Direction from the arena side through the arch: stage start -> door.
 			local base = DCSP.run.safe or DCSP.run.stage_start_pos or pos

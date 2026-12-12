@@ -284,7 +284,9 @@ local function on_event(name, data)
 			if DCSP.run.had_boss_obj or DCSP.run.objectives.DefeatBoss ~= nil or DCSP.run.objectives.Survive ~= false then
 				DCSP.run.backstage_open = true
 				DCSP.run.backstage_event = true
-				if DCSP.run.had_boss_obj or DCSP.run.objectives.DefeatBoss ~= nil then DCSP.run.boss_killed = true end
+				-- The arrow proves the EXIT is open, not that the boss died: a timed Survive
+				-- finale opens it while a boss can still be alive. boss_killed is set by
+				-- read_hud on DefeatBoss completion / the objective row disappearing instead.
 				if DCSP.plates.clear_nav_cache then DCSP.plates.clear_nav_cache() end
 			end
 		end

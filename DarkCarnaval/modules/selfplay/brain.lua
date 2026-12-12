@@ -886,6 +886,9 @@ local function stage_step(hero)
 	if open and not DCSP.run.gate_open_at then
 		DCSP.run.gate_open_at = DCSP.now()
 		DCSP.run.hold, DCSP.run.hold_override = nil, nil
+		-- A stale vestibule flag from a pre-open HUD flicker must not skip the hold and send
+		-- the bot straight through the newly opened curtain.
+		DCSP.run.in_vestibule = nil
 	end
 	local gate_open = open or DCSP.run.gate_open_at ~= nil
 	local want_exit = DCSP.ui.objectives:Get() and gate_open
@@ -997,14 +1000,19 @@ local function stage_step(hero)
 				DCSP.run.gate_leave = t_now
 				DCSP.log("gate hold: R'shan close, leaving")
 			elseif DCSP.run.boss_room then
-				-- Boss room: leave immediately after the kill, but give the freshly dropped
-				-- boss coins one short extra beat to become targetable instead of rushing out.
-				local coin_grace = boss_just_died and (t_now - (DCSP.run.boss_killed_at or t_now)) < 2.0
-					and not DCSP.captain_or_boss_alive(hero, 2400)
-				if not coin_grace then
-					DCSP.run.gate_leave = t_now
-					DCSP.log((DCSP.run.boss_killed or DCSP.run.objectives.DefeatBoss == true)
-						and "gate hold: boss defeated, leaving" or "gate hold: boss alive, going out")
+				-- Boss room: leave immediately after the KILL, not merely because a timed exit
+				-- opened while the boss was still alive or the stage once had a boss objective.
+				local boss_dead = DCSP.run.boss_killed or DCSP.run.boss_killed_at
+					or (DCSP.run.objectives and DCSP.run.objectives.DefeatBoss == true)
+				if boss_dead then
+					-- Give the freshly dropped boss coins one short extra beat to become
+					-- targetable instead of rushing out.
+					local coin_grace = boss_just_died and (t_now - (DCSP.run.boss_killed_at or t_now)) < 2.0
+						and not DCSP.captain_or_boss_alive(hero, 2400)
+					if not coin_grace then
+						DCSP.run.gate_leave = t_now
+						DCSP.log("gate hold: boss defeated, leaving")
+					end
 				end
 			end
 		end
@@ -1071,6 +1079,11 @@ local function stage_step(hero)
 				if hold_d > 90 then
 					DCSP.walk_to(hold_pt, false)
 				else
+					-- Never coast through the open curtain: stop on the line first, then poke.
+					if NPC.IsRunning(hero) and t_now >= (DCSP.run.hold_stop_at or 0) then
+						DCSP.run.hold_stop_at = t_now + 0.8
+						DCSP.order(DCSP.ORDER.DOTA_UNIT_ORDER_HOLD_POSITION)
+					end
 					local poke = DCSP.ui.fight:Get() and DCSP.fight.enemies(hero, hold_pt, 900) or {}
 					if #poke > 0 then DCSP.fight_step(hero, poke, true, true, {kiting = true, max_cp = 0.20}) end
 				end

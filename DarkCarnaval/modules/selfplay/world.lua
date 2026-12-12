@@ -2998,7 +2998,9 @@ local function hold_spot(exit, hero_pos, arch)
 	local base_a = len > 1 and math.atan(dy, dx) or 0
 	local spot = nil
 	-- Arch mode tries the closest valid point to the 145u "inside the exit" boundary first.
-	local dists = arch and {150, 170, 190, 210, 240, 270, 300, 340, 380, 430, 500} or {420, 280, 160, 540}
+	-- Keep a 30-40u margin: a 150u point plus the hero hull/stop overshoot was crossing the
+	-- boundary and marking the vestibule, which made the bot run through the open door.
+	local dists = arch and {180, 200, 220, 240, 270, 300, 340, 380, 430, 500} or {420, 280, 160, 540}
 	-- First try direct straight-line offsets toward our side
 	if len > 1 then
 		for _, d in ipairs(dists) do
@@ -3012,7 +3014,7 @@ local function hold_spot(exit, hero_pos, arch)
 	-- Fallback radial search (for island bridges / angled entrances where straight line hits water)
 	if not spot then
 		local best_p, best_sc = nil, math.huge
-		local radial = arch and {160, 210, 260, 320, 380, 460, 620} or {300, 460, 620}
+		local radial = arch and {180, 220, 260, 320, 380, 460, 620} or {300, 460, 620}
 		for _, d in ipairs(radial) do
 			for k = 0, 7 do
 				local ang = base_a + (k == 0 and 0 or ((k % 2 == 1 and 1 or -1) * math.ceil(k / 2) * 0.78539816))

@@ -41,10 +41,12 @@ local function push_shared_log(line)
 	if not buf then buf = {}; DCSP.shared.recent_logs = buf end
 	local t_now = os.clock()
 	buf[#buf + 1] = {t = t_now, s = line}
-	-- Keep full last 60 seconds of activity (up to 180 lines) for F8 bug reports
-	while #buf > 180 or (#buf > 0 and (t_now - (buf[1].t or 0)) > 62) do
-		table.remove(buf, 1)
-	end
+	-- Keep the last ~60 seconds (up to 180 lines) for F8 bug reports. Trim in one batch:
+	-- a per-line table.remove(1) shifted the whole array on every log during bursts.
+	local drop = #buf - 180
+	if drop < 0 then drop = 0 end
+	while drop < #buf and (t_now - (buf[drop + 1].t or 0)) > 62 do drop = drop + 1 end
+	if drop > 0 then table.remove(buf, 1, drop) end
 end
 DCSP.shared.push_log = push_shared_log
 

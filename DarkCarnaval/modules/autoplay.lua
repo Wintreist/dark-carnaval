@@ -24,7 +24,7 @@ local TEXT = {
 		ready_tip = "Clicks Ready once your hero is locked and upgrades are applied.",
 		heroes = "Hero Priority", heroes_tip = "Checked heroes are picked strictly from top to bottom.",
 		farm_tickets = "Farm Scarce Tickets",
-		farm_tickets_tip = "Picks the checked hero whose event tickets you have the fewest of. Uses ticket counts from the GC.\nIf that hero is locked and you have Cogs, it buys the unlock before auto-pick.",
+		farm_tickets_tip = "Picks the checked hero whose event tickets you have the fewest of. Uses ticket counts from the GC.\nWhen fresh Cogs info arrives, buys this hero's unlock first (if it is locked).",
 		tokens = {
 			[1] = {"The Fool", "The Magician", "The High Priestess", "The Devil", "The Emperor", "The Lovers", "Strength", "The Hermit", "The Star", "Wheel of Fortune", "Death"},
 			[2] = {"The Empress", "The Hierophant", "The Chariot", "Justice", "The Hanged Man", "Temperance", "The Tower", "The Moon", "The Sun", "Judgement", "The World"},
@@ -32,7 +32,7 @@ local TEXT = {
 		upgrades = "Upgrades", apply = "Auto-Spend Points",
 		apply_tip = "Applies the best upgrade path for the picked hero.",
 		buy_points = "Buy Points (Cogs)", buy_tip = "Spends Cogs on extra points. Cannot be refunded.",
-		unlock = "Unlock Heroes (Cogs)", unlock_tip = "Unlocks the next locked hero in the full event roster (100 Cogs).",
+		unlock = "Unlock Heroes (Cogs)", unlock_tip = "On fresh Cogs info, unlocks the best locked hero: the Farm Scarce Tickets target first, otherwise the next locked hero in the event roster (100 Cogs).",
 		build = "Preset", build_modes = {"Auto", "Caster", "Right-Click"},
 		apply_now = "Apply Now",
 		status_points = "points: %d · cogs: %d",
@@ -43,7 +43,7 @@ local TEXT = {
 		ready_tip = "Нажимает «Готов» после выбора героя и прокачки дерева.",
 		heroes = "Список героев", heroes_tip = "Выбирает отмеченных героев строго сверху вниз.",
 		farm_tickets = "Фармить дефицитные билеты",
-		farm_tickets_tip = "Из отмеченных героев выбирает того, кто даёт самые дефицитные билеты события. Данные берутся из GC.\nЕсли лучший герой закрыт и хватает шестерёнок, сначала покупает его.",
+		farm_tickets_tip = "Из отмеченных героев выбирает того, кто даёт самые дефицитные билеты события. Данные берутся из GC.\nПри обновлении шестерёнок сначала покупает открытие этого героя (если он закрыт).",
 		tokens = {
 			[1] = {"Шут", "Маг", "Верховная жрица", "Дьявол", "Император", "Влюблённые", "Сила", "Отшельник", "Звезда", "Колесо фортуны", "Смерть"},
 			[2] = {"Императрица", "Верховный жрец", "Колесница", "Правосудие", "Повешенный", "Умеренность", "Башня", "Луна", "Солнце", "Суд", "Мир"},
@@ -51,7 +51,7 @@ local TEXT = {
 		upgrades = "Дерево улучшений", apply = "Тратить очки",
 		apply_tip = "Автоматически распределяет очки улучшений под выбранного героя.",
 		buy_points = "Покупать очки", buy_tip = "Тратит шестерёнки на очки улучшений. Не возвращаются.",
-		unlock = "Открывать героев", unlock_tip = "Открывает следующего закрытого героя из полного списка ивента (100 шестерёнок).",
+		unlock = "Открывать героев", unlock_tip = "При обновлении шестерёнок открывает лучшего закрытого героя: сначала цель фарма билетов, иначе следующего закрытого из списка ивента (100 шестерёнок).",
 		build = "Стиль", build_modes = {"Авто", "Маг", "Физ. урон"},
 		apply_now = "Применить сейчас",
 		status_points = "очки: %d · шестерёнки: %d",
@@ -328,6 +328,11 @@ local gc = {
 	asked_at = -100,
 	season = nil,
 	need_points = false, -- unlock reply arrived: refresh cogs/unlocks before auto-pick
+	need_unlock = false, -- fresh points reply: decide whether to buy a hero unlock
+	unlock_info_at = 0,
+	need_unlock_refresh = true, -- request fresh cogs/unlocks when the event menu is available
+	last_unlock_name = nil,
+	last_unlock_at = 0,
 }
 
 -- Ticket farming state (populated from the GC when the gear switch is on).
@@ -349,7 +354,7 @@ local tickets = {
 }
 
 local pick = {tried = {}, current = nil, since = 0, done = false, ready_sent = false, ready_at = 0,
-	selection_since = 0, unlock_sent_at = nil, unlock_wait_at = 0}
+	selection_since = 0}
 local post = {in_match_since = nil, saw_in_progress = false, end_seen_at = nil, next_dc = 0, tries = 0, next_ui_scan = 0}
 
 local function now() return os.clock() end
@@ -505,6 +510,16 @@ end
 ui.farm_tickets:SetCallback(function()
 	if ui.farm_tickets:Get() then ask_tickets(true) end
 end, true)
+
+-- Turning hero purchase on immediately refreshes cogs/unlocks; the resulting points reply
+-- triggers the deferred hero-unlock decision in OnFrame.
+ui.unlock:SetCallback(function()
+	if ui.unlock:Get() then
+		gc.known = false
+		gc.need_unlock_refresh = true
+		if not match_teardown() and not level_is_camp() then ask_event_points() end
+	end
+end)
 
 local function is_unlocked(name)
 	local hero = HEROES[name]
@@ -774,18 +789,8 @@ local function plan_for(hero_name, points)
 	return ids, used
 end
 
-local function has_unlocked_diff5_target()
-	if not (ACH and ACH.diff5_mode and ACH.diff5_mode()) then return true end
-	for _, name in ipairs(hero_order()) do
-		if not ACH.has_diff5(name) and is_unlocked(name) then
-			return true
-		end
-	end
-	return false
-end
-
 -- Farm Scarce Tickets: the top ticket hero must actually be pickable. If it is locked and we
--- can afford the cog unlock, buy exactly that hero before auto-pick picks a worse unlocked one.
+-- can afford the cog unlock, the points-reply purchase buys exactly that hero first.
 local function ticket_unlock_target()
 	if not (ui.farm_tickets and ui.farm_tickets:Get()) then return nil end
 	if not gc.known then return nil end
@@ -804,11 +809,7 @@ end
 
 local function next_unlock()
 	-- Ticket farming has priority: unlocking a random checked hero while the best ticket hero
-	-- stays locked would not improve the farm. Wait for the ticket inventory first (max 5s).
-	if ui.farm_tickets and ui.farm_tickets:Get() and not next(tickets.counts)
-		and os.time() - (tickets.wait_since or os.time()) < 5 then
-		return nil
-	end
+	-- stays locked would not improve the farm. The caller waits for fresh ticket data first.
 	local ft = ticket_unlock_target()
 	if ft then return ft end
 	-- Auto-purchase uses the FULL event roster, not the autopick checklist: the first hero in
@@ -839,18 +840,6 @@ local function upgrade_step()
 		if now() - gc.asked_at > 8 then ask_event_points() end
 		return
 	end
-	local want_diff5_buy = ACH and ACH.diff5_mode and ACH.diff5_mode() and ACH.mode_diff5_autobuy and not has_unlocked_diff5_target()
-	local farm_buy = ticket_unlock_target() ~= nil
-	if (ui.unlock:Get() or want_diff5_buy or farm_buy) and gc.cogs >= UNLOCK_COST then
-		local name = next_unlock()
-		if name and HEROES[name] and (HEROES[name].id or 0) > 0 then
-			dev_log("[DCAutoplay] Покупаем героя " .. name
-				.. (farm_buy and " (лучший по билетам)" or (want_diff5_buy and " (для 5+ сложности)" or "")))
-			pick.unlock_sent_at = now()
-			send_gc("CMsgClientToGCDarkCarnivalPurchaseHeroUnlock", {hero_id = HEROES[name].id}, MSG.unlock, MSG.unlock_reply)
-			return
-		end
-	end
 	if ui.buy_points:Get() then
 		local n = affordable_levels(gc.level, gc.cogs)
 		if n > 0 then
@@ -867,6 +856,25 @@ local function upgrade_step()
 			gc.saved = true
 		end
 	end
+end
+
+-- After a fresh points reply (cogs/unlocks just refreshed) buy ONE hero if the gear switch is on:
+-- the best ticket-farm target when it is still locked, otherwise the next unowned hero from the
+-- full event roster. Returns true when the decision is final (no retry needed).
+local function maybe_buy_hero()
+	if not (ui.unlock and ui.unlock:Get()) then return true end
+	if not gc.known or gc.pending then return false end
+	if gc.cogs < UNLOCK_COST then return true end
+	local name = next_unlock()
+	if not (name and HEROES[name] and (HEROES[name].id or 0) > 0) then return true end
+	-- Do not re-send the same unlock before the fresh points reply proves whether it landed.
+	if name == gc.last_unlock_name and now() - (gc.last_unlock_at or 0) < 5 then return false end
+	local best_ticket = ticket_unlock_target()
+	dev_log("[DCAutoplay] Покупка героя по очкам: " .. tostring(name)
+		.. (best_ticket and " (лучший по билетам)" or ""))
+	gc.last_unlock_name, gc.last_unlock_at = name, now()
+	send_gc("CMsgClientToGCDarkCarnivalPurchaseHeroUnlock", {hero_id = HEROES[name].id}, MSG.unlock, MSG.unlock_reply)
+	return true
 end
 
 local function read_points(response)
@@ -902,6 +910,10 @@ local function read_points(response)
 	-- Do it from OnFrame, never from inside OnGCMessage: sending a GC message
 	-- re-entrantly from its own callback can crash the network layer.
 	tickets.need_ow = true
+	-- Defer the hero-unlock decision to OnFrame (same reason: never send GC from OnGCMessage).
+	-- If ticket farming is on, wait for the overworld reply so "best by tickets" is fresh.
+	gc.need_unlock = true
+	gc.unlock_info_at = now()
 end
 
 local function decode(name, msg)
@@ -1209,6 +1221,21 @@ function autoplay.OnFrame()
 		reset_post()
 		post.match_id = nil
 		post.frame_next = t + 0.5
+		-- Post-game / startup: refresh cogs/unlocks in the menu (never during the match teardown).
+		if gc.need_unlock_refresh and not match_teardown() then
+			gc.need_unlock_refresh = false
+			if (ui.unlock and ui.unlock:Get()) or (ui.farm_tickets and ui.farm_tickets:Get()) then
+				ask_event_points()
+			end
+		end
+		if gc.need_unlock then
+			-- Fresh points info just arrived. If ticket farming is on, give the chained
+			-- overworld reply up to 10s so "best by tickets" ranks against current counts.
+			local need_tickets = (ui.farm_tickets and ui.farm_tickets:Get()) and not next(tickets.counts)
+			if not need_tickets or (os.time() - (gc.unlock_info_at or os.time())) >= 10 then
+				if maybe_buy_hero() then gc.need_unlock = false end
+			end
+		end
 		return
 	end
 	local ok_ig, in_game = pcall(Engine.IsInGame)
@@ -1278,14 +1305,19 @@ function autoplay.OnFrame()
 	local selecting = state == STATE_HERO_SELECTION or state == STATE_STRATEGY
 	if selecting and not was_selecting then
 		gc.known, gc.saved, gc.pending, gc.need_points = false, false, nil, false
-		gc.asked_at = -100 -- force a fresh points/cogs/unlocks reply for the purchase decision
+		gc.asked_at = -100 -- force a fresh points/unlock reply for the pick decision
 		pick.tried, pick.current, pick.done, pick.ready_sent, pick.ready_at, pick.ready_tries = {}, nil, false, false, 0, 0
-		pick.selection_since, pick.unlock_sent_at, pick.unlock_wait_at = now(), nil, 0
+		pick.selection_since = now()
 		pick.last_state = state
 		-- Force a fresh act + ticket poll at hero select (the act may have been switched in the menu).
 		tickets.season_asked_at, tickets.ow_asked_at = -100, -100
 		tickets.wait_since = os.time()
 		ask_tickets(true)
+		-- Unlock data is needed for auto-pick even when ticket farming is off; hero purchases
+		-- themselves now happen only from a fresh points reply in the menu.
+		if not (ui.farm_tickets and ui.farm_tickets:Get()) and ui.auto_pick:Get() then
+			ask_event_points()
+		end
 	elseif selecting and pick.last_state ~= state then
 		-- Transition HERO_SELECTION -> STRATEGY: allow immediate Ready Up click again on the Strategy screen!
 		pick.last_state = state
@@ -1294,7 +1326,7 @@ function autoplay.OnFrame()
 	was_selecting = selecting
 	if not selecting then return end
 
-	if ui.apply:Get() or ui.buy_points:Get() or ui.unlock:Get() or (ui.farm_tickets and ui.farm_tickets:Get()) or (ACH and ACH.diff5_mode and ACH.diff5_mode() and ACH.mode_diff5_autobuy) then
+	if ui.apply:Get() or ui.buy_points:Get() then
 		upgrade_step()
 	end
 	-- When farming scarce tickets, wait briefly for the ticket inventory before
@@ -1305,35 +1337,12 @@ function autoplay.OnFrame()
 		local waited = os.time() - (tickets.wait_since or os.time())
 		farm_ready = have or waited >= 5
 	end
-	-- Unlock purchases must finish BEFORE auto-pick: wait for cogs/unlocks, send the
-	-- purchase, then wait for the fresh points reply that lists the new hero.
-	local farm_unlock_pending = (ui.farm_tickets and ui.farm_tickets:Get())
-		and (not gc.known or ticket_unlock_target() ~= nil)
-	local want_unlock = ui.unlock:Get()
-		or (ACH and ACH.diff5_mode and ACH.diff5_mode() and ACH.mode_diff5_autobuy)
-		or farm_unlock_pending
-	local unlock_busy = false
-	if pick.unlock_sent_at then
-		if gc.pending == MSG.unlock or not gc.known then
-			unlock_busy = true
-			-- The unlock reply has no unlock list: poll points until it is refreshed.
-			if not gc.pending and not gc.need_points and now() - pick.unlock_wait_at > 1.5 then
-				pick.unlock_wait_at = now()
-				ask_event_points()
-			end
-		else
-			pick.unlock_sent_at = nil
-		end
-	end
-	-- First pick also waits briefly for the initial points reply, so an affordable
-	-- unlock is bought before any hero is chosen.
-	local initial_wait = want_unlock and not gc.known and not pick.unlock_sent_at
+	-- No hero purchases during pick any more: just wait briefly for the unlock list so the
+	-- pick never grabs a still-locked hero. After 4s fall back to the existing heuristics.
 	local waited = now() - (pick.selection_since or now())
-	if waited >= 7 then
-		unlock_busy, initial_wait = false, false
-	end
+	local initial_wait = not gc.known and waited < 4
 	if state == STATE_HERO_SELECTION and ui.auto_pick:Get() and farm_ready
-		and not unlock_busy and not initial_wait
+		and not initial_wait
 		and (gc.known or t - gc.asked_at > 4) then
 		ask_tickets(false) -- before auto-pick: refresh if the act changed
 		try_pick()
@@ -1362,6 +1371,11 @@ function autoplay.OnGameEnd()
 	post.match_id = nil
 	post.frame_next = nil
 	was_selecting = false
+	-- The just-finished match changed cogs/tickets: never re-use the pre-game snapshot.
+	gc.known, gc.saved = false, false
+	gc.need_unlock, gc.unlock_info_at, gc.need_unlock_refresh = false, 0, true
+	tickets.counts, tickets.ow = {}, nil
+	tickets.wait_since = os.time()
 	-- Tickets were just earned, but the engine is disconnecting right now:
 	-- postpone the GC refresh until the menu so it cannot race the teardown.
 	tickets.deferred = true

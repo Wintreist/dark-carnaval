@@ -1610,6 +1610,7 @@ local function read_hud()
 			end
 		end
 		run.objectives = out
+		shared.cur_objectives = out
 	end
 	local out = run.objectives or {}
 	-- Last pre-round start pad just completed (arena or airlock ready plate): remember it so

@@ -149,8 +149,8 @@ return function(env)
 		return cast_ground(ability, x, y, api)
 	end
 
-	-- 4) Noxious Plague is directional: aim it at a captain/boss only when that
-	-- captain+ is standing in a real pack (7+ monsters+ around it).
+	-- 4) Noxious Plague is directional: a captain+ with 7+ monsters+ around it,
+	-- or a boss (the boss is a valid target even without a big pack).
 	local function cast_noxious_plague(ability, ctx, info, api)
 		local pool = {}
 		for _, u in ipairs(api.units) do
@@ -159,16 +159,37 @@ return function(env)
 		if #pool == 0 then return false end
 		local radius = math.max(info.radius or 0, 700)
 		local target, best_n, best_d
+		local boss_t, boss_d
 		for _, u in ipairs(pool) do
+			local d = fight.dist(api.hx, api.hy, u.x, u.y)
 			if fight.is_captain_or_above(u) then
 				local n = 0
 				for _, o in ipairs(pool) do
 					local dx, dy = o.x - u.x, o.y - u.y
 					if dx * dx + dy * dy <= radius * radius then n = n + 1 end
 				end
-				local d = fight.dist(api.hx, api.hy, u.x, u.y)
 				if n >= 7 and (not best_n or n > best_n or (n == best_n and d < best_d)) then
 					target, best_n, best_d = u, n, d
+				end
+			end
+			-- Bosses can also carry the hero/considered-hero flag in this mode,
+			-- so identify them by their actual boss name/state instead of `not hero`.
+			if fight.is_boss_unit(u.name, u.npc) and (not boss_t or d < boss_d) then
+				boss_t, boss_d = u, d
+			end
+		end
+		if not target and boss_t then target, best_d = boss_t, boss_d end
+		-- Hero-form bosses (Tide/Morph/Pudge finales) can carry the hero flag and are not
+		-- matched by name as bosses. On a pending DefeatBoss stage treat the biggest
+		-- captain+ health bar as the boss target.
+		if not target and shared.cur_objectives and shared.cur_objectives.DefeatBoss == false then
+			local best_mh
+			for _, u in ipairs(pool) do
+				if fight.is_captain_or_above(u) then
+					local mh = Entity.GetMaxHealth(u.npc) or 0
+					if mh >= 6000 and (not best_mh or mh > best_mh) then
+						target, best_d, best_mh = u, fight.dist(api.hx, api.hy, u.x, u.y), mh
+					end
 				end
 			end
 		end

@@ -8059,6 +8059,15 @@ end
 function B.can_reroll(money, life, want_max_life)
 	if not (ui.auto_reroll and ui.auto_reroll:Get()) then return false, nil end
 	if buyer.reroll_blocked then return false, nil end
+	-- A reroll replaces the current cards: never roll away a card we actually want to
+	-- build (on-build core, strong build fit, achievement relic/part). Rerolling is for
+	-- shops where there is nothing worth buying.
+	for _, o in ipairs(shop.offers or {}) do
+		if o.item and not B.NEVER_BUY[o.item]
+			and (o.is_core or (o.mult or 0) >= 0.93 or o.is_ach_relic or o.is_ach_relic_part) then
+			return false, nil
+		end
+	end
 	local final_s = B.is_final_shop()
 	local counts = shop.counts or {}
 	-- NEVER reroll past an affordable, buyable pinned card (prevents rolling around the 6th pinned item!)

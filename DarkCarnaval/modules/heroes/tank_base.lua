@@ -57,10 +57,20 @@ return function(env)
 		-- code already tracks from OnUnitAnimation.
 		local run = DCSP and DCSP.run
 		local anim = run and run.anim
-		if type(anim) == "table" and type(anim.t) == "number"
-			and t < anim.t + (anim.point or 0.3) + 0.03 then
-			return true
+		local swinging = type(anim) == "table" and type(anim.t) == "number"
+			and t < anim.t + (anim.point or 0.3) + 0.03
+		-- The animation event can be missed (no OnUnitAnimation for that swing): Umbrella's
+		-- wind-up tracker is an independent second opinion.
+		if not swinging and type(ZHelpers) == "table"
+			and type(ZHelpers.get_attack_phase_left_time) == "function" then
+			local ok_zh, left = pcall(ZHelpers.get_attack_phase_left_time, hero)
+			swinging = ok_zh and type(left) == "number" and left > 0 and left < 1.5
 		end
+		if swinging then return true end
+		-- Order lock: even without a detected animation, a just-issued attack must not be
+		-- re-issued mid-wind-up. Repeating ATTACK_TARGET restarts the swing (the hero turns
+		-- and cancels over and over), so keep the current order for its wind-up window.
+		if self._swing_until and t < self._swing_until then return true end
 
 		-- 1) Find the pack to dive into. A captain counts as 3 bodies, a boss wins outright.
 		--    Packs smaller than min_pack() with no captain/boss are ignored (the hero does not
@@ -141,13 +151,15 @@ return function(env)
 		local function pick_in(list)
 			local keep, mon, mon_hp
 			for _, v in ipairs(list) do
+				local is_cur = (v.npc == self._target)
+				local d = fight.dist(hx, hy, v.x, v.y)
 				if Entity.IsAlive(v.npc) and not Entity.IsDormant(v.npc)
-					and fight.dist(hx, hy, v.x, v.y) <= reach then
+					and (d <= reach or (is_cur and d <= reach + 260)) then
 					local ehp = Entity.GetHealth(v.npc) or math.huge
 					if not fight.is_captain_or_above(v) then
 						if not mon_hp or ehp < mon_hp then mon, mon_hp = v, ehp end
 					end
-					if v.npc == self._target then keep = v end
+					if is_cur then keep = v end
 				end
 			end
 			return keep or mon
@@ -164,6 +176,21 @@ return function(env)
 					and Entity.IsAlive(v.npc) and not Entity.IsDormant(v.npc) then
 					local d = fight.dist(hx, hy, v.x, v.y)
 					if d <= reach and (not td or d < td) then top, td = v, d end
+				end
+			end
+			-- Stick to the current target while it is still a valid top-tier unit in reach:
+			-- two equally close bosses/captains would otherwise swap every swing and reset
+			-- the wind-up on each swap. The extra window lets an already-issued attack
+			-- order finish its chase instead of being replaced by a move order.
+			if not top and self._target then
+				for i = 1, #units do
+					local v, kv = units[i], kind[i]
+					if v.npc == self._target and kv and (kv.boss or kv.cap)
+						and Entity.IsAlive(v.npc) and not Entity.IsDormant(v.npc)
+						and fight.dist(hx, hy, v.x, v.y) <= reach + 260 then
+						top = v
+						break
+					end
 				end
 			end
 			pick = top
@@ -187,8 +214,12 @@ return function(env)
 			local same = (self._target == pick.npc)
 			local idle = not NPC.IsAttacking(hero) and not NPC.IsRunning(hero)
 			self._last_pos, self._last_move_at = hpos, t
-			if not same or (idle and t - (self._last_order or 0) > 0.12) then
+			-- Re-order only when the target actually changed, or after a real idle pause.
+			-- A short 0.12 s retry used to restart the wind-up when IsAttacking flickered
+			-- false while the hero was still turning toward the target.
+			if not same or (idle and t - (self._last_order or 0) > 0.5) then
 				self._target, self._last_order = pick.npc, t
+				self._swing_until = t + 0.42
 				if api and api.attack then api.attack(pick.npc) end
 			end
 			return true

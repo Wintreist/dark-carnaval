@@ -941,7 +941,7 @@ local function stage_step(hero)
 		-- melee heroes hold the exit zone/arch line to body-block monsters.
 		local hero_ranged = NPC.IsRanged(hero) == true
 		local hold_arch = not hero_ranged
-		local hold_pt0 = DCSP.hold_spot(exit_goal, nil, hold_arch)
+		local hold_pt0 = DCSP.hold_spot(exit_goal, pos, hold_arch)
 		local near_foes = #DCSP.fight.enemies(hero, pos, 1800)
 		local close_foes = #DCSP.fight.enemies(hero, pos, 700)
 		local hold_guard = (not DCSP.run.gate_leave) and DCSP.hp_frac(hero) > 0.40 and not roshan_live
@@ -1084,7 +1084,7 @@ local function stage_step(hero)
 			DCSP.run.gate_hold_since = DCSP.run.gate_hold_since or t_now
 			-- Open gate: stand on the arch line (just before the zone that already counts as
 			-- "behind the exit"), not on the staging point picked while the door was closed.
-			local hold_pt = DCSP.hold_spot(exit_goal, nil, hold_arch)
+			local hold_pt = DCSP.hold_spot(exit_goal, pos, hold_arch)
 			if DCSP.run.hold_log_sig ~= (hero_ranged and "ranged" or "melee") then
 				DCSP.run.hold_log_sig = hero_ranged and "ranged" or "melee"
 				DCSP.dev_log("exit: holding at gate", hero_ranged and "ranged" or "melee",
@@ -2350,7 +2350,7 @@ end
 -- Orders our own controllable units (summons, dominated creeps, clones, illusions):
 -- attack the hero's current target, otherwise pick a nearby enemy, otherwise follow the hero.
 local function pets_step(hero)
-	if not DCSP.ui.pets:Get() or not DCSP.run.on or not Entity.IsAlive(hero) then return end
+	if not DCSP.ui.pets:Get() or not DCSP.run.on then return end
 	local lp = Players.GetLocal()
 	if not lp then return end
 	local t = DCSP.now()
@@ -2358,7 +2358,9 @@ local function pets_step(hero)
 	pets.next = t + 0.30
 	local pid = pets_player_id(hero, t)
 	if not pid then return end
-	local hpos = Entity.GetAbsOrigin(hero)
+	-- The owner may be dead: keep commanding summons/clones/illusions. Fall back to the
+	-- last known hero position when the corpse has no usable origin.
+	local hpos = Entity.GetAbsOrigin(hero) or DCSP.run.last_hero_pos
 	local focus = DCSP.run.focus
 	if focus and not (Entity.IsAlive(focus) and not Entity.IsDormant(focus)) then focus = nil end
 	local n = 0
@@ -2381,13 +2383,13 @@ local function pets_step(hero)
 				local rec = pets.last[idx]
 				local target
 				if focus and (Entity.GetAbsOrigin(focus) - upos):Length2D() <= 1400
-					and (Entity.GetAbsOrigin(focus) - hpos):Length2D() <= 1500 then
+					and (not hpos or (Entity.GetAbsOrigin(focus) - hpos):Length2D() <= 1500) then
 					target = focus
 				end
 				if not target then
 					local best, best_d
 					for _, e in ipairs(DCSP.fight.enemies(hero, upos, 900)) do
-						if DCSP.fight.dist(hpos.x, hpos.y, e.x, e.y) <= 1600 then
+						if not hpos or DCSP.fight.dist(hpos.x, hpos.y, e.x, e.y) <= 1600 then
 							local d = DCSP.fight.dist(upos.x, upos.y, e.x, e.y)
 							if not best_d or d < best_d then best, best_d = e.npc, d end
 						end
@@ -2399,7 +2401,7 @@ local function pets_step(hero)
 						pets_order(u, DCSP.ORDER.DOTA_UNIT_ORDER_ATTACK_TARGET, target, nil)
 						pets.last[idx] = {mode = "attack", target = target, until_t = t + 0.8}
 					end
-				elseif (upos - hpos):Length2D() > 380 then
+				elseif hpos and (upos - hpos):Length2D() > 380 then
 					local ang = n * 2.399963
 					local goal = Vector(hpos.x + math.cos(ang) * 170, hpos.y + math.sin(ang) * 170, hpos.z)
 					if not (rec and rec.mode == "move" and rec.pos and (rec.pos - goal):Length2D() < 70

@@ -60,7 +60,9 @@ end
 
 -- Targeted post-boss diagnostics: log only the suspected heavy calls, throttled per key.
 -- Active for 2 minutes after the boss dies (or the exit opens); silent in normal play.
-function DCSP.hot_log(key, msg)
+-- `cost_ms` (optional) filters out fast calls: only genuinely slow ticks are written.
+function DCSP.hot_log(key, msg, cost_ms)
+	if cost_ms and cost_ms < 2.0 then return end
 	if not DCSP.run.boss_killed_at then
 		local killed = DCSP.run.boss_killed
 			or (DCSP.run.objectives and DCSP.run.objectives.DefeatBoss == true)

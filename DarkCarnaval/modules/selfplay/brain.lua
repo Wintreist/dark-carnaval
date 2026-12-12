@@ -961,8 +961,10 @@ local function stage_step(hero)
 		-- into / through the exit. Low HP or R'shan at the gate must trigger a real,
 		-- latched retreat through the exit (survival first), not a hover in place.
 		local hp_gate = DCSP.hp_frac(hero)
+		local g0 = os.clock()
 		local guard_units = DCSP.fight.enemies(hero, pos, 1800)
-		DCSP.hot_log("hold", string.format("near=%d close=%d guard=%d", near_foes, close_foes, #guard_units))
+		local gms = (os.clock() - g0) * 1000
+		DCSP.hot_log("hold", string.format("near=%d close=%d guard=%d ms=%.1f", near_foes, close_foes, #guard_units, gms), gms)
 		local roshan_danger = roshan_live and roshan_dist <= 1100
 		local rs_by_name = false
 		if not roshan_danger then
@@ -1618,7 +1620,8 @@ local function stage_step(hero)
 				local p_pull = corridor_goal and 1.15 or 1.45
 				local cs0 = os.clock()
 				local cs_ok = DCSP.combat_step(hero, units, DCSP.waypoint(pos, push_goal), p_pull, nil, push_goal)
-				DCSP.hot_log("combat_step", string.format("units=%d mode=push ms=%.1f", #units, (os.clock() - cs0) * 1000))
+				local csms = (os.clock() - cs0) * 1000
+				DCSP.hot_log("combat_step", string.format("units=%d mode=push ms=%.1f", #units, csms), csms)
 				if cs_ok then return true end
 			else
 				-- On killable boss stages, NEVER drift toward the exit — keep full aggression on the boss!
@@ -1635,7 +1638,8 @@ local function stage_step(hero)
 				end
 				local cs0 = os.clock()
 				local cs_ok = DCSP.combat_step(hero, units, nil, eff_pull, eff_hold)
-				DCSP.hot_log("combat_step", string.format("units=%d mode=normal ms=%.1f", #units, (os.clock() - cs0) * 1000))
+				local csms = (os.clock() - cs0) * 1000
+				DCSP.hot_log("combat_step", string.format("units=%d mode=normal ms=%.1f", #units, csms), csms)
 				if cs_ok then return true end
 			end
 		else
@@ -2540,7 +2544,7 @@ local function selfplay_on_update_body()
 	DCSP.read_hud()
 	local hms = (os.clock() - h0) * 1000
 	DCSP.perf_add("hud", hms)
-	DCSP.hot_log("hud", string.format("ms=%.1f", hms))
+	DCSP.hot_log("hud", string.format("ms=%.1f", hms), hms)
 	-- State heartbeat: makes a stuck state visible in the log (task names from the status bar).
 	if DCSP.ui.debug:Get() and (not DCSP.run.dbg_state_at or t - DCSP.run.dbg_state_at >= 5) then
 		DCSP.run.dbg_state_at = t
@@ -2561,7 +2565,7 @@ local function selfplay_on_update_body()
 		DCSP.perf_add("spot_scan", sms)
 		local pn = 0
 		if DCSP.spot.particles then for _ in pairs(DCSP.spot.particles) do pn = pn + 1 end end
-		DCSP.hot_log("spot_scan", string.format("ms=%.1f particles=%d", sms, pn))
+		DCSP.hot_log("spot_scan", string.format("ms=%.1f particles=%d", sms, pn), sms)
 	else
 		DCSP.spot.active, DCSP.spot.aim, DCSP.spot.best = false, nil, nil
 	end

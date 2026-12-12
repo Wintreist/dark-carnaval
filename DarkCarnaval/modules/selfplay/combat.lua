@@ -1148,8 +1148,9 @@ local function combat_step(hero, units, goal, pull, anchor, goal_final, exit_rus
 	local cast_max_cp = exit_rush and 0.22 or ((kiting_now and close_melee >= 2.5 and hp < 0.50) and 0.28 or nil)
 	local fs0 = os.clock()
 	local fs_ok = DCSP.fight_step(hero, units, kiting_now, true, {kiting = kiting_now, max_cp = cast_max_cp})
+	local fsms = (os.clock() - fs0) * 1000
 	DCSP.hot_log("fight_step", string.format("units=%d kiting=%s ms=%.1f",
-		#units, tostring(kiting_now), (os.clock() - fs0) * 1000))
+		#units, tostring(kiting_now), fsms), fsms)
 	if fs_ok then return true end
 
 	-- Hero-specific attack positioning (e.g. Kunkka's Tidebringer cleave cone).

@@ -904,7 +904,7 @@ local function nearest_pickup_body(hero, radius, opts)
 		DCSP.run.pickups = list
 		local scan_ms = (os.clock() - ps0) * 1000
 		DCSP.perf_add("pickup_scan", scan_ms)
-		DCSP.hot_log("pickup_scan", string.format("ents=%d list=%d ms=%.1f", type(all_e) == "table" and #all_e or 0, #list, scan_ms))
+		DCSP.hot_log("pickup_scan", string.format("ents=%d list=%d ms=%.1f", type(all_e) == "table" and #all_e or 0, #list, scan_ms), scan_ms)
 	end
 	DCSP.run.pickup_skip = DCSP.run.pickup_skip or {}
 	DCSP.run.pickup_skip_temp = DCSP.run.pickup_skip_temp or {}

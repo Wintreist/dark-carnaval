@@ -514,29 +514,10 @@ local function ticket_score(name)
 	return total
 end
 
--- "Pick Diff 5+ Heroes": the FULL event roster minus heroes that already beat
--- Difficulty 5+. Not the user's checked list. Returns the next hero to pick
--- (nil when every available hero is done) plus the full list for retries when a
--- teammate takes the first one.
-local function diff5_pick_hero()
-	if not (ACH and ACH.mode_diff5_pick == true) then return nil end
-	-- This is an auto-pick mode: manual play keeps the normal order/planning.
-	if not (ui.auto_pick and ui.auto_pick:Get()) then return nil end
-	local out = {}
-	for _, name in ipairs(ORDER) do
-		if HEROES[name] and not ACH.has_diff5(name) and is_unlocked(name) then
-			out[#out + 1] = name
-		end
-	end
-	return out[1], out
-end
-
--- Same as hero_order, but when farming scarce tickets the checked heroes are
--- re-sorted: the hero whose ticket set is the least-owned goes first.
-local function ticket_pick_order()
-	local out = hero_order()
-	if not (ui.farm_tickets and ui.farm_tickets:Get()) then return out end
-	if not next(tickets.counts) then return out end
+-- Stable sort: when ticket farming is on, heroes whose ticket set we own less of go
+-- first. Used both by the normal ticket order and inside the "Pick Diff 5+" roster.
+local function sort_by_tickets(out)
+	if not (ui.farm_tickets and ui.farm_tickets:Get()) or not next(tickets.counts) then return out end
 	local scored = {}
 	for i, name in ipairs(out) do
 		scored[#scored + 1] = {name = name, score = ticket_score(name) or 1e9, idx = i}
@@ -548,6 +529,30 @@ local function ticket_pick_order()
 	local sorted = {}
 	for _, e in ipairs(scored) do sorted[#sorted + 1] = e.name end
 	return sorted
+end
+
+-- "Pick Diff 5+ Heroes": the FULL event roster minus heroes that already beat
+-- Difficulty 5+. Not the user's checked list. Returns the next hero to pick
+-- (nil when every available hero is done) plus the full list for retries when a
+-- teammate takes the first one. Ticket farming still ranks these candidates.
+local function diff5_pick_hero()
+	if not (ACH and ACH.mode_diff5_pick == true) then return nil end
+	-- This is an auto-pick mode: manual play keeps the normal order/planning.
+	if not (ui.auto_pick and ui.auto_pick:Get()) then return nil end
+	local out = {}
+	for _, name in ipairs(ORDER) do
+		if HEROES[name] and not ACH.has_diff5(name) and is_unlocked(name) then
+			out[#out + 1] = name
+		end
+	end
+	out = sort_by_tickets(out)
+	return out[1], out
+end
+
+-- Same as hero_order, but when farming scarce tickets the checked heroes are
+-- re-sorted: the hero whose ticket set is the least-owned goes first.
+local function ticket_pick_order()
+	return sort_by_tickets(hero_order())
 end
 
 -- Unified auto-pick order:

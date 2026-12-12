@@ -6,6 +6,7 @@ return function(env)
 	local DC_VERSION = env.version
 -- shared Act 2 fight logic: who to hit, where to aim, which item to press
 local fight = {}
+local shared = __require("assets.shared")
 
 local function log(...) end
 
@@ -492,7 +493,7 @@ local is_boss_unit = fight.is_boss_unit
 ---@param u table unit entry built by fight.enemies
 ---@return boolean
 function fight.is_captain_or_above(u)
-	if not u then return false end
+	if not u or u.decoy then return false end
 	if u.hero == true or u.big == true then return true end
 	-- Captains are often flagged as "considered hero" rather than NPC.IsHero.
 	if u.npc and Entity.IsEntity(u.npc) and NPC.IsConsideredHero and NPC.IsConsideredHero(u.npc) then
@@ -504,12 +505,36 @@ end
 ---@param u table unit entry built by fight.enemies
 ---@return boolean
 function fight.is_monster(u)
-	if not u then return false end
+	if not u or u.decoy then return false end
 	if u.hero == true or u.big == true then return false end
 	if u.npc and Entity.IsEntity(u.npc) and NPC.IsConsideredHero and NPC.IsConsideredHero(u.npc) then
 		return false
 	end
 	return not is_boss_unit(u.name, u.npc)
+end
+
+-- "Монстры+": any real enemy that is a monster, captain or boss. One shared
+-- definition for hero modules so the classification never drifts.
+---@param u table unit entry built by fight.enemies
+---@return boolean
+function fight.is_monster_plus(u)
+	return u ~= nil and not u.decoy and (fight.is_monster(u) or fight.is_captain_or_above(u))
+end
+
+-- Boss target, including hero-form finale bosses (Tide/Morph/Pudge), which are flagged as
+-- heroes and therefore missed by the name-based `is_boss_unit` alone.
+---@param u table unit entry built by fight.enemies
+---@return boolean
+function fight.is_boss_target(u)
+	if not u then return false end
+	if fight.is_boss_unit(u.name, u.npc) then return true end
+	if u.big and not u.hero then return true end
+	local objectives = shared and shared.cur_objectives
+	if objectives and objectives.DefeatBoss == false and fight.is_captain_or_above(u) then
+		local mh = (u.npc and Entity.IsEntity(u.npc) and Entity.GetMaxHealth(u.npc)) or 0
+		if mh >= 6000 then return true end
+	end
+	return false
 end
 
 -- Hero modules (DarkCarnaval/modules/heroes/*) register exact per-ability casting rules here.

@@ -14,10 +14,6 @@ return function(env)
 		return math.floor(flags / bit) % 2 == 1
 	end
 
-	local function is_monster_plus(u)
-		return u ~= nil and not u.decoy and (fight.is_monster(u) or fight.is_captain_or_above(u))
-	end
-
 	-- Most of these are point/directional spells, but keep a unit/no-target fallback so a
 	-- reworked engine behavior never turns into a silent "spell never fires".
 	local function cast_ground(ability, x, y, api, unit)
@@ -36,7 +32,7 @@ return function(env)
 	local function cast_venomous_gale(ability, ctx, info, api)
 		local pool, bosses = {}, {}
 		for _, u in ipairs(api.units) do
-			if is_monster_plus(u) then
+			if fight.is_monster_plus(u) then
 				pool[#pool + 1] = u
 				if u.big and fight.is_boss_unit(u.name, u.npc) then bosses[#bosses + 1] = u end
 			end
@@ -139,7 +135,7 @@ return function(env)
 	local function cast_plague_ward(ability, ctx, info, api)
 		local pool = {}
 		for _, u in ipairs(api.units) do
-			if is_monster_plus(u) then pool[#pool + 1] = u end
+			if fight.is_monster_plus(u) then pool[#pool + 1] = u end
 		end
 		if #pool == 0 then return false end
 		local radius = math.max(info.radius or 0, 300)
@@ -154,7 +150,7 @@ return function(env)
 	local function cast_noxious_plague(ability, ctx, info, api)
 		local pool = {}
 		for _, u in ipairs(api.units) do
-			if is_monster_plus(u) then pool[#pool + 1] = u end
+			if fight.is_monster_plus(u) then pool[#pool + 1] = u end
 		end
 		if #pool == 0 then return false end
 		local radius = math.max(info.radius or 0, 700)
@@ -172,27 +168,11 @@ return function(env)
 					target, best_n, best_d = u, n, d
 				end
 			end
-			-- Bosses can also carry the hero/considered-hero flag in this mode,
-			-- so identify them by their actual boss name/state instead of `not hero`.
-			if fight.is_boss_unit(u.name, u.npc) and (not boss_t or d < boss_d) then
+			if fight.is_boss_target(u) and (not boss_t or d < boss_d) then
 				boss_t, boss_d = u, d
 			end
 		end
 		if not target and boss_t then target, best_d = boss_t, boss_d end
-		-- Hero-form bosses (Tide/Morph/Pudge finales) can carry the hero flag and are not
-		-- matched by name as bosses. On a pending DefeatBoss stage treat the biggest
-		-- captain+ health bar as the boss target.
-		if not target and shared.cur_objectives and shared.cur_objectives.DefeatBoss == false then
-			local best_mh
-			for _, u in ipairs(pool) do
-				if fight.is_captain_or_above(u) then
-					local mh = Entity.GetMaxHealth(u.npc) or 0
-					if mh >= 6000 and (not best_mh or mh > best_mh) then
-						target, best_d, best_mh = u, fight.dist(api.hx, api.hy, u.x, u.y), mh
-					end
-				end
-			end
-		end
 		if not target then return false end
 		local range = math.max(api.range or 0, 200)
 		if best_d > range + 200 then return false end

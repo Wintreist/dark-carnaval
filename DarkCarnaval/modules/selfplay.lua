@@ -3042,7 +3042,7 @@ local function nearest_pickup(hero, radius, opts)
 		if hpos then
 			local boss_room = run.boss_room or (run.objectives and run.objectives.DefeatBoss ~= nil)
 			for _, u in ipairs(fight.enemies(hero, hpos, boss_room and 5000 or 2400)) do
-				if u.hero or u.big then return nil end
+				if fight.is_captain_or_above(u) then return nil end
 			end
 		end
 	end
@@ -5934,7 +5934,7 @@ local function captain_or_boss_alive(hero, radius)
 	local pos = Entity.GetAbsOrigin(hero)
 	if not pos then return false end
 	for _, u in ipairs(fight.enemies(hero, pos, radius or 2400)) do
-		if u.hero or u.big then return true end
+		if fight.is_captain_or_above(u) then return true end
 	end
 	return false
 end
@@ -6015,7 +6015,7 @@ local function size_up(units, hero)
 		local uhp = u.hp or Entity.GetHealth(npc) or 0
 		local htk = (uhp > 0) and (uhp / hero_hit) or 1
 		u.hits_to_kill = htk
-		if not u.hero and not u.big then
+		if fight.is_monster(u) then
 			if htk <= 1.6 then w = w * 0.38
 			elseif htk <= 2.2 then w = w * 0.55
 			elseif htk <= 4.2 then w = w * 0.76 end
@@ -6975,7 +6975,7 @@ local function combat_step(hero, units, goal, pull, anchor, goal_final, exit_rus
 	if not (target and target.hero) then
 		local close_creep, close_n = nil, 0
 		for _, u in ipairs(units) do
-			if not u.big and not u.hero and not u.decoy then
+			if fight.is_monster(u) then
 				local d = fight.dist(hx, hy, u.x, u.y)
 				if d <= 360 then
 					close_n = close_n + 1
@@ -7053,8 +7053,8 @@ local function combat_step(hero, units, goal, pull, anchor, goal_final, exit_rus
 			if not u.ranged and ud < 640 then
 				melee_near = melee_near + u.threat * (ud > 360 and 0.45 or 1.0)
 			end
-			if (u.big or u.hero) and ud < 460 then close_big = close_big + 1 end
-			if not u.big and not u.hero then
+			if fight.is_captain_or_above(u) and ud < 460 then close_big = close_big + 1 end
+			if fight.is_monster(u) then
 				if ud < 560 then creep_n = creep_n + 1 end
 				if u.hits_to_kill then
 					htk_sum = htk_sum + math.min(u.hits_to_kill, 20)

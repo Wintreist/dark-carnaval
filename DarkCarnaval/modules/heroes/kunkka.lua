@@ -15,10 +15,6 @@ return function(env)
 		return math.floor(flags / bit) % 2 == 1
 	end
 
-	local function is_monster_plus(u)
-		return u ~= nil and not u.decoy and (fight.is_monster(u) or fight.is_captain_or_above(u))
-	end
-
 	local function cast_ground(ability, x, y, api, unit)
 		local flags = Ability.GetBehavior(ability, false) or Ability.GetBehavior(ability) or 0
 		if has(flags, B_UNIT) and not has(flags, B_POINT) then
@@ -35,14 +31,24 @@ return function(env)
 	local function cast_torrent(ability, ctx, info, api)
 		local pool = {}
 		for _, u in ipairs(api.units) do
-			if is_monster_plus(u) then pool[#pool + 1] = u end
+			if fight.is_monster_plus(u) then pool[#pool + 1] = u end
 		end
-		if #pool < 5 then return false end
+		if #pool == 0 then return false end
 		local radius = math.max(info.radius or 0, 225)
+		local range = math.max(api.range or 0, 300)
 		local x, y, _, hits = fight.best_circle(api.hx, api.hy, pool, radius,
-			math.max(api.range or 0, 300), info.delay or 0, ctx.focus)
-		if not x or hits < 5 then return false end
-		return cast_ground(ability, x, y, api)
+			range, info.delay or 0, ctx.focus)
+		if x and hits >= 5 then return cast_ground(ability, x, y, api) end
+		-- A boss is worth Torrent even as a single target.
+		for _, u in ipairs(pool) do
+			if fight.is_boss_target(u) then
+				local bx, by = fight.best_circle(api.hx, api.hy, {u}, radius,
+					range, info.delay or 0, ctx.focus)
+				if bx then return cast_ground(ability, bx, by, api) end
+				break
+			end
+		end
+		return false
 	end
 
 	-- Tidebringer geometry from the ability itself (cleave_distance / cleave_angle are
@@ -74,7 +80,7 @@ return function(env)
 		local cos_half = math.cos(half)
 		local n = 0
 		for _, u in ipairs(units) do
-			if is_monster_plus(u) then
+			if fight.is_monster_plus(u) then
 				local ux, uy = u.x - hx, u.y - hy
 				local d = math.sqrt(ux * ux + uy * uy)
 				if d <= dist + (u.hull or 24) * 0.5 then
@@ -91,8 +97,16 @@ return function(env)
 	local function cast_tidebringer(ability, ctx, info, api)
 		local target = ctx.focus or fight.nearest(api.hx, api.hy, api.units)
 		if not target then return false end
+		local boss_near = fight.is_boss_target(target)
+		if not boss_near then
+			for _, u in ipairs(api.units) do
+				if fight.is_boss_target(u) then boss_near = true break end
+			end
+		end
 		local dist, half = cleave_geometry(ctx.hero)
-		if cone_count(api.hx, api.hy, api.units, target, dist, half) < 5 then return false end
+		if cone_count(api.hx, api.hy, api.units, target, dist, half) < 5 and not boss_near then
+			return false
+		end
 		local flags = Ability.GetBehavior(ability, false) or Ability.GetBehavior(ability) or 0
 		if has(flags, B_TOGGLE) then
 			if Ability.GetToggleState(ability) then return false end
@@ -111,7 +125,7 @@ return function(env)
 	local function cast_ghostship(ability, ctx, info, api)
 		local pool, captains = {}, {}
 		for _, u in ipairs(api.units) do
-			if is_monster_plus(u) then
+			if fight.is_monster_plus(u) then
 				pool[#pool + 1] = u
 				if fight.is_captain_or_above(u) then captains[#captains + 1] = u end
 			end
@@ -119,6 +133,7 @@ return function(env)
 		if #captains == 0 then return false end
 		local radius = math.max(info.radius or 0, info.width or 0, 700)
 		local target, best_n, best_d
+		local boss_t, boss_d
 		for _, c in ipairs(captains) do
 			local n = 0
 			for _, o in ipairs(pool) do
@@ -130,6 +145,14 @@ return function(env)
 				target, best_n, best_d = c, n, d
 			end
 		end
+		-- A boss is worth Ghost Ship even if it stands alone.
+		for _, u in ipairs(pool) do
+			if fight.is_boss_target(u) then
+				local d = fight.dist(api.hx, api.hy, u.x, u.y)
+				if not boss_t or d < boss_d then boss_t, boss_d = u, d end
+			end
+		end
+		if not target and boss_t then target, best_d = boss_t, boss_d end
 		if not target then return false end
 		local range = math.max(api.range or 0, 300)
 		if best_d > range + 300 then return false end
@@ -164,12 +187,26 @@ return function(env)
 		if hp < 0.35 then return false end
 		if shared.dodge_until and t < shared.dodge_until then return false end
 		if shared.kiting_until and t < shared.kiting_until then return false end
+		-- Bosses keep priority for Tidebringer even when they are alone.
+		if current and fight.is_boss_target(current) then return false end
+		local boss
+		for _, u in ipairs(units) do
+			if fight.is_boss_target(u) then boss = u break end
+		end
+		if boss then
+			if step_mem.npc == boss.npc and t < step_mem.until_t and NPC.IsAttacking(hero) then
+				return true
+			end
+			attack_target(hero, boss.npc)
+			step_mem.npc, step_mem.until_t = boss.npc, t + 0.55
+			return true
+		end
 		local pos = Entity.GetAbsOrigin(hero)
 		local hx, hy = pos.x, pos.y
 		local dist, half = cleave_geometry(hero)
 		local best, best_n, best_d
 		for _, u in ipairs(units) do
-			if is_monster_plus(u) and u.visible ~= false then
+			if fight.is_monster_plus(u) and u.visible ~= false then
 				local d = fight.dist(hx, hy, u.x, u.y)
 				if d <= 1200 then
 					local n = cone_count(hx, hy, units, u, dist, half)
@@ -180,7 +217,7 @@ return function(env)
 			end
 		end
 		-- Keep the current target if it is already good enough (less jitter).
-		if current and is_monster_plus(current) then
+		if current and fight.is_monster_plus(current) then
 			local n = cone_count(hx, hy, units, current, dist, half)
 			if n >= 5 and (not best_n or n >= best_n - 1) then
 				best, best_n = current, n

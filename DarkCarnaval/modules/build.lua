@@ -4564,11 +4564,11 @@ end
 local function slot_change(item, consumed, state, prof, v, fallback_cost, is_pinned)
 	local c = B.item_cost(item, fallback_cost)
 	local bw = item_worth(item, prof, state.counts[item], c)
-	-- Moon Shard is a slotless permanent buff once the 6-item build is finished: buy it into the
-	-- free slot/backpack and consume it for the permanent attack speed. It must not be scored as
-	-- a 7th item.
+	-- Moon Shard is a slotless permanent buff: buy it into a free slot/backpack and consume it
+	-- for the permanent attack speed. It must not be scored as a 7th equipped item, and it is
+	-- allowed at any build stage (also from the Limited Time Offers panel).
 	local moon_eat = item == "item_moon_shard" and prof and prof.attacker == true
-		and (state.free + state.bp_free) > 0 and not state.moon_bought and B.build_phase(state, v) == "affixes"
+		and (state.free + state.bp_free) > 0 and not state.moon_bought
 	if moon_eat and not bw then bw = c * 0.90 end
 	if not bw then
 		-- Unknown custom mode item: only consider if replay stats show players buy it
@@ -4834,7 +4834,7 @@ local function apply_purchase(item, consumed, state, prof, v, fallback_cost)
 	local c = B.item_cost(item, fallback_cost)
 	local d = ITEM_DATA[item]
 	local moon_eat = item == "item_moon_shard" and prof and prof.attacker == true
-		and (state.free + state.bp_free) > 0 and B.build_phase(state, v) == "affixes"
+		and (state.free + state.bp_free) > 0
 	if not moon_eat then
 		local into_bp = #kept_eq >= 6
 		local entry = {
@@ -5274,14 +5274,17 @@ local function lto_option(entry, prof, v, is_bot)
 			entry.is_ach_relic = lto_ach_r
 			entry.is_ach_relic_part = lto_ach_p ~= nil
 			entry.tag, entry.mult, entry.is_core = lto_ach_r and "lto:ach_relic" or ("lto:" .. (tag or "")), mult, is_core
+			-- A Moon Shard from the Limited Time Offers panel is wanted for the permanent
+			-- attack-speed buff, even mid-build, not for a temporary 7th slot.
+			local moon_b = (item == "item_moon_shard" and prof and prof.attacker) and 900 or 0
 			local min_lm = lto_ach_r and 0.0 or (lto_ach_p and 0.35 or 0.76)
-			if mult < min_lm then return gain + aug_neg * 1.65, replaced end
+			if mult < min_lm then return gain + moon_b + aug_neg * 1.65, replaced end
 			if aug_neg < 0 and not is_core and mult < 1.15 then
-				return gain + aug_pos * 0.45 + aug_neg * 1.95 - 450, replaced
+				return gain + moon_b + aug_pos * 0.45 + aug_neg * 1.95 - 450, replaced
 			end
 			local ach_b = lto_ach_r and 3400 or (lto_ach_p and (lto_ach_sib > 0 and 1900 or 1150) or 0)
 			local aug_scale = mult >= 1.05 and (has_great_aug and 1.18 or 1.00) or (mult >= 0.85 and 0.74 or 0.35)
-			return gain + ach_b + aug_pos * aug_scale + aug_neg * 1.45, replaced
+			return gain + ach_b + moon_b + aug_pos * aug_scale + aug_neg * 1.45, replaced
 		end
 		entry.apply = function(state) apply_purchase(item, {}, state, prof, v, entry.price) end
 	end
@@ -7075,14 +7078,13 @@ function B.try_swap_backpack()
 
 	local v = B.stats_view()
 	local prof = hero_profile(v)
-	-- A Moon Shard sitting in the backpack at a finished build is waiting to be consumed: pull it
-	-- into an active slot in a safe moment, then B.consume_moon_shard() eats it and frees the slot.
+	-- A Moon Shard sitting in the backpack is waiting to be consumed: pull it into an active
+	-- slot in a safe moment, then B.consume_moon_shard() eats it and frees the slot.
 	local moon_wanted = false
 	if prof and prof.attacker then
 		local pos_m = Entity.GetAbsOrigin(hero)
 		if not pos_m or #fight.enemies(hero, pos_m, 900) == 0 then
-			local st_m = inventory_state(prof, v)
-			moon_wanted = B.build_phase(st_m, v) == "affixes"
+			moon_wanted = true
 		end
 	end
 
@@ -7180,8 +7182,6 @@ function B.consume_moon_shard()
 	local v = B.stats_view()
 	local prof = hero_profile(v)
 	if not (prof and prof.attacker) then return false end
-	local state = inventory_state(prof, v)
-	if B.build_phase(state, v) ~= "affixes" then return false end
 	-- Don't burn the consume while a pack is already on top of us; between waves/shops is enough.
 	local pos = Entity.GetAbsOrigin(hero)
 	if pos and #fight.enemies(hero, pos, 700) > 0 then return false end

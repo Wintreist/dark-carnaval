@@ -162,32 +162,21 @@ return function(env)
 	fight.register_ability_hook("kunkka_x_marks_the_spot", never_cast)
 	fight.register_ability_hook("kunkka_ghostship", cast_ghostship)
 
-	-- Attack positioning: only attack when the Tidebringer cone covers 5+; otherwise
-	-- pick the target that gives the thickest cone and walk/attack it.
-	local step_mem = {npc = nil, until_t = 0}
-	local function attack_target(hero, npc)
-		Player.PrepareUnitOrders(Players.GetLocal(), ORDER.DOTA_UNIT_ORDER_ATTACK_TARGET, npc, Vector(0, 0, 0), nil,
-			ISSUER, hero, false, false, true, true, TAG)
-	end
-
-	-- Tidebringer can be a toggle or an autocast in the mode. Keep it OFF by default and only
-	-- switch it ON for a 5+ cone / a boss; after the pack it is switched off again.
+	-- Tidebringer must be manually activated on a target, not left on autocast.
+	-- This helper only turns autocast/toggle OFF and never turns it back on.
 	local B_AUTOCAST = 4096
 	local state_mem = {at = 0}
-	local function set_tidebringer_state(ability, hero, want)
+	local function disable_tidebringer_autocast(ability, hero)
 		local t = os.clock()
-		if t - (state_mem.at or 0) < 0.30 then return end
+		if t - (state_mem.at or 0) < 0.40 then return end
 		local flags = Ability.GetBehavior(ability, false) or Ability.GetBehavior(ability) or 0
 		local toggle_on = Ability.GetToggleState(ability) == true
 		local auto_on = Ability.GetAutoCastState(ability) == true
+		state_mem.at = t
 		if has(flags, B_TOGGLE) or toggle_on then
-			if toggle_on ~= want then
-				state_mem.at = t
-				Ability.Toggle(ability, false, false, true, TAG)
-			end
+			if toggle_on then Ability.Toggle(ability, false, false, true, TAG) end
 		elseif has(flags, B_AUTOCAST) or auto_on then
-			if auto_on ~= want then
-				state_mem.at = t
+			if auto_on then
 				Player.PrepareUnitOrders(Players.GetLocal(), ORDER.DOTA_UNIT_ORDER_CAST_TOGGLE_AUTO, nil, Vector(0, 0, 0),
 					ability, ISSUER, hero, false, false, true, true, TAG)
 			end
@@ -197,6 +186,8 @@ return function(env)
 	local function kunkka_attack_step(hero, units, current)
 		local ab = find_tidebringer(hero)
 		if not ab or Ability.GetLevel(ab) <= 0 then return false end
+		-- Keep autocast OFF at all times; the bot presses Tidebringer manually.
+		disable_tidebringer_autocast(ab, hero)
 		if NPC.IsStunned(hero) or NPC.IsChannellingAbility(hero) then return false end
 		local t = os.clock()
 		local hp = Entity.GetHealth(hero) / math.max(1, Entity.GetMaxHealth(hero))
@@ -231,26 +222,15 @@ return function(env)
 			end
 		end
 
-		local want = boss ~= nil or best ~= nil
-		set_tidebringer_state(ab, hero, want)
-		if not want then return false end
-
-		-- Bosses keep priority for Tidebringer even when they are alone.
-		if current and fight.is_boss_target(current) then return false end
-		if boss then
-			if step_mem.npc == boss.npc and t < step_mem.until_t and NPC.IsAttacking(hero) then
-				return true
-			end
-			attack_target(hero, boss.npc)
-			step_mem.npc, step_mem.until_t = boss.npc, t + 0.55
-			return true
+		local target = boss or best
+		if not target then return false end
+		if Ability.GetCooldown(ab) > 0 or not Ability.IsCastable(ab, NPC.GetMana(hero)) then
+			return false
 		end
-		if current and current.npc == best.npc then return false end
-		if step_mem.npc == best.npc and t < step_mem.until_t and NPC.IsAttacking(hero) then
-			return true
-		end
-		attack_target(hero, best.npc)
-		step_mem.npc, step_mem.until_t = best.npc, t + 0.55
+		if t - (state_mem.cast_at or 0) < 0.40 then return false end
+		state_mem.cast_at = t
+		-- Manual activation + target, exactly what the user wants.
+		Ability.CastTarget(ab, target.npc, false, false, true, TAG)
 		return true
 	end
 

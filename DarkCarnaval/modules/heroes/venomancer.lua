@@ -1,5 +1,5 @@
--- Venomancer: cone Gale into the biggest pile (or a boss), Snakekiss only on hurt
--- allies, Plague Ward on the densest group, Noxious Plague only at a captain+ with 10+ around it.
+-- Venomancer: cone Gale into 5+ targets (or any boss), Snakekiss only on hurt
+-- allies, Plague Ward on the densest group, Noxious Plague only at a captain+ with 7+ around it.
 return function(env)
 	local __require = env.require
 	local shared = __require("assets.shared")
@@ -16,21 +16,29 @@ return function(env)
 		return api.cast_point(ability, x, y)
 	end
 
-	-- 1) Venomous Gale is a cone/line: hit as many monsters+ as possible, or a lone boss.
+	-- 1) Venomous Gale is a cone/line: 5+ monsters+ in it, or simply at a boss.
 	local function cast_venomous_gale(ability, ctx, info, api)
-		local pool = {}
+		local pool, bosses = {}, {}
 		for _, u in ipairs(api.units) do
-			if is_monster_plus(u) then pool[#pool + 1] = u end
+			if is_monster_plus(u) then
+				pool[#pool + 1] = u
+				if u.big and fight.is_boss_unit(u.name, u.npc) then bosses[#bosses + 1] = u end
+			end
 		end
 		if #pool == 0 then return false end
 		local width = math.max(info.width or 0, 180)
 		local length = math.max(info.length or 0, api.range or 0, 600)
-		local x, y, score, hits = fight.best_line(api.hx, api.hy, pool, width, length,
+		local x, y, _, hits = fight.best_line(api.hx, api.hy, pool, width, length,
 			info.speed or 0, info.delay or 0, ctx.focus)
 		if not x then return false end
-		-- One normal creep is not worth the cone; a captain/boss (or 2+ bodies) is.
-		if hits < 2 and score < 3.0 then return false end
-		return cast_ground(ability, x, y, api)
+		if hits >= 5 then return cast_ground(ability, x, y, api) end
+		-- Below 5 bodies the cone is only worth it for a boss, aimed straight at it.
+		if #bosses > 0 then
+			local bx, by = fight.best_line(api.hx, api.hy, bosses, width, length,
+				info.speed or 0, info.delay or 0, ctx.focus)
+			if bx then return cast_ground(ability, bx, by, api) end
+		end
+		return false
 	end
 
 	local function has_snakekiss(npc)
@@ -80,7 +88,7 @@ return function(env)
 	end
 
 	-- 4) Noxious Plague is directional: aim it at a captain/boss only when that
-	-- captain+ is standing in a real pack (10+ monsters+ around it).
+	-- captain+ is standing in a real pack (7+ monsters+ around it).
 	local function cast_noxious_plague(ability, ctx, info, api)
 		local pool = {}
 		for _, u in ipairs(api.units) do
@@ -97,7 +105,7 @@ return function(env)
 					if dx * dx + dy * dy <= radius * radius then n = n + 1 end
 				end
 				local d = fight.dist(api.hx, api.hy, u.x, u.y)
-				if n >= 10 and (not best_n or n > best_n or (n == best_n and d < best_d)) then
+				if n >= 7 and (not best_n or n > best_n or (n == best_n and d < best_d)) then
 					target, best_n, best_d = u, n, d
 				end
 			end

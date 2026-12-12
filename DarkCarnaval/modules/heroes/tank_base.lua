@@ -87,68 +87,45 @@ return function(env)
 					mon = fight.is_monster(u)}
 			end
 		end
-		-- Bosses always win the anchor: the tank goes to the boss even when a much denser
-		-- creep pack (or a captain's pack) stands closer. Captains still count as a top-tier
-		-- target once the boss is actually in reach (see best_captain below).
-		-- Prefer an explicit boss (named boss / NPC.IsBoss / hero-form finale boss) over a
-		-- generic "big" unit, so a big captain never steals the anchor from the real boss.
-		local boss_u, boss_d, boss_strong
+		-- Tank priority: bosses and captains are the SAME top tier; ordinary monsters are low
+		-- priority. The tank goes to the nearest top-tier target (boss or captain) and fights
+		-- it; only when no boss/captain is in the fight does it dive into a 5+ monster pack.
+		local top_u, top_d
 		for i = 1, #units do
 			local u, ku = units[i], kind[i]
-			if ku and ku.boss then
-				local strong = (u.hero and boss_mode) or fight.is_boss_unit(u.name, u.npc)
-					or (NPC.IsBoss and NPC.IsBoss(u.npc) == true)
+			if ku and (ku.boss or ku.cap) and Entity.IsAlive(u.npc) and not Entity.IsDormant(u.npc) then
 				local d = fight.dist(hx, hy, u.x, u.y)
-				if not boss_u or (strong and not boss_strong)
-					or (strong == boss_strong and d < boss_d) then
-					boss_u, boss_d, boss_strong = u, d, strong
-				end
+				if not top_d or d < top_d then top_u, top_d = u, d end
 			end
 		end
 		local best
-		if not boss_u then
-		for i = 1, #units do
-			local u, ku = units[i], kind[i]
-			if ku then
-				local monsters, captains, weight, n = 0, 0, 0, 0
-				local sx, sy = 0, 0
-				local cap_x, cap_y, cap_d
-				for j = 1, #units do
-					local v, kv = units[j], kind[j]
-					if kv and fight.dist(u.x, u.y, v.x, v.y) <= pack_r then
-						weight = weight + (v.threat or v.weight or 1)
-						sx, sy, n = sx + v.x, sy + v.y, n + 1
-						if kv.cap then
-							captains = captains + 1
-							-- Move target: the captain closest to us (it stands in its pack).
-							local cd = fight.dist(hx, hy, v.x, v.y)
-							if not cap_d or cd < cap_d then cap_x, cap_y, cap_d = v.x, v.y, cd end
-						elseif kv.mon then
+		if top_u then
+			best = {top = true, anchor = top_u, cx = top_u.x, cy = top_u.y, monsters = 0}
+		else
+			-- No boss/captain: dive into the densest monster pack.
+			for i = 1, #units do
+				local u, ku = units[i], kind[i]
+				if ku and ku.mon then
+					local monsters, weight = 0, 0
+					for j = 1, #units do
+						local v, kv = units[j], kind[j]
+						if kv and kv.mon and fight.dist(u.x, u.y, v.x, v.y) <= pack_r then
 							monsters = monsters + 1
+							weight = weight + (v.threat or v.weight or 1)
 						end
 					end
-				end
-				if n > 0 then
-					local boss = ku.boss
-					if boss or captains > 0 or monsters >= min_pack then
+					if monsters >= min_pack then
 						local d = fight.dist(hx, hy, u.x, u.y)
-						local sc = (monsters + captains * 3) * 1000 + weight * 10 - d
-						if boss then sc = sc + 1000000 end
+						local sc = monsters * 1000 + weight * 10 - d
 						if not best or sc > best.sc then
-							best = {sc = sc, monsters = monsters, captains = captains, boss = boss,
-								anchor = u, cx = cap_x or (sx / n), cy = cap_y or (sy / n)}
+							best = {sc = sc, monsters = monsters, anchor = u, cx = u.x, cy = u.y}
 						end
 					end
 				end
 			end
 		end
-		else
-			best = {sc = math.huge, monsters = 0, captains = 1, boss = true,
-				anchor = boss_u, cx = boss_u.x, cy = boss_u.y}
-		end
 
-		-- 2) Attack pick: any captain/boss in reach first, then the sticky target, then the
-		--    lowest-HP monster in reach.
+		-- 2) Attack pick for the monster-only case: sticky target, then the lowest-HP monster.
 		local function pick_in(list)
 			local keep, mon, mon_hp
 			for _, v in ipairs(list) do
@@ -163,51 +140,35 @@ return function(env)
 			end
 			return keep or mon
 		end
-		local function best_captain(list)
-			local boss, boss_hp, cap, cap_hp
-			for _, v in ipairs(list) do
-				if Entity.IsAlive(v.npc) and not Entity.IsDormant(v.npc)
-					and fight.is_captain_or_above(v)
-					and fight.dist(hx, hy, v.x, v.y) <= reach then
-					local ehp = Entity.GetHealth(v.npc) or math.huge
-					if is_boss(v) then
-						if not boss_hp or ehp < boss_hp then boss, boss_hp = v, ehp end
-					elseif not cap_hp or ehp < cap_hp then
-						cap, cap_hp = v, ehp
-					end
-				end
-			end
-			return boss or cap
-		end
 
 		local pick
-		if best and best.boss then
-			-- The boss is the objective. Hit it if it is in reach, otherwise walk to it:
-			-- captains and monsters in the surrounding crowd must never pull the tank off
-			-- the boss (that was the "Axe fights creeps while the boss is alive" report).
-			local b = best.anchor
-			if Entity.IsAlive(b.npc) and not Entity.IsDormant(b.npc)
-				and fight.dist(hx, hy, b.x, b.y) <= reach then
-				pick = b
+		if best and best.top then
+			-- Bosses and captains are equal: hit the closest one in reach. If none is in reach,
+			-- walk to the nearest top-tier target instead of trading with the monster crowd.
+			local top, td
+			for i = 1, #units do
+				local v, kv = units[i], kind[i]
+				if kv and (kv.boss or kv.cap)
+					and Entity.IsAlive(v.npc) and not Entity.IsDormant(v.npc) then
+					local d = fight.dist(hx, hy, v.x, v.y)
+					if d <= reach and (not td or d < td) then top, td = v, d end
+				end
 			end
+			pick = top
+		elseif best then
+			local group, reach_n = {}, 0
+			for _, v in ipairs(units) do
+				if Entity.IsAlive(v.npc) and not Entity.IsDormant(v.npc)
+					and fight.dist(best.anchor.x, best.anchor.y, v.x, v.y) <= pack_r then
+					group[#group + 1] = v
+					if fight.dist(hx, hy, v.x, v.y) <= reach then reach_n = reach_n + 1 end
+				end
+			end
+			-- Do not stop for one or two reachable strays at the edge of a real pack:
+			-- walk into the thick of it first, then fight once several bodies are in reach.
+			if reach_n >= 3 then pick = pick_in(group) end
 		else
-			pick = best_captain(units)
-			if not pick and best then
-				local group, reach_n = {}, 0
-				for _, v in ipairs(units) do
-					if Entity.IsAlive(v.npc) and not Entity.IsDormant(v.npc)
-						and fight.dist(best.anchor.x, best.anchor.y, v.x, v.y) <= pack_r then
-						group[#group + 1] = v
-						if fight.dist(hx, hy, v.x, v.y) <= reach then reach_n = reach_n + 1 end
-					end
-				end
-				-- Do not stop for one or two reachable strays at the edge of a real pack:
-				-- walk into the thick of it first, then fight once several bodies are in reach.
-				if reach_n >= 3 or best.monsters < min_pack then
-					pick = pick_in(group)
-				end
-			end
-			pick = pick or (not best and pick_in(units)) or nil
+			pick = pick_in(units)
 		end
 
 		if pick then

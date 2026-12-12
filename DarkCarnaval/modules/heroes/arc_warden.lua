@@ -8,6 +8,8 @@ return function(env)
 	local arc = {}
 
 	local TAG = "dc_arc_warden"
+	local ORDER = Enum.UnitOrder
+	local ISSUER = Enum.PlayerOrderIssuer.DOTA_ORDER_ISSUER_PASSED_UNIT_ONLY
 	local B_NO_TARGET, B_POINT = 4, 16
 
 	local function has(flags, bit)

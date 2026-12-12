@@ -6,6 +6,7 @@ local HERO_ORDER = {
 	"arc_warden",
 	"troll_warlord",
 	"venomancer",
+	"dark_seer",
 	"kunkka",
 	"axe",
 	"legion_commander",

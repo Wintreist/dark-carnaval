@@ -7494,10 +7494,8 @@ local function combat_step(hero, units, goal, pull, anchor, goal_final, exit_rus
 	end
 	if hold_leash then
 		nearest = best_u
-		if best_u then
-			focus = best_u
-			run.focus = best_u.npc
-		end
+		focus = best_u
+		run.focus = best_u and best_u.npc or nil
 	else
 		nearest = best_u or nearest
 	end

@@ -879,11 +879,12 @@ local function nearest_pickup_body(hero, radius, opts)
 				if e and Entity.IsEntity(e) then
 					local cn = Entity.GetClassName(e) or ""
 					local is_phys = (cn == "CDOTA_Item_Physical" or cn == "C_DOTA_Item_Physical")
-					if cn == "CDOTA_DarkCarnival_Pickup" or cn == "C_DOTA_DarkCarnival_Pickup" or is_phys then
+					local is_rune = (cn == "CDOTA_Item_Rune" or cn == "C_DOTA_Item_Rune")
+					if cn == "CDOTA_DarkCarnival_Pickup" or cn == "C_DOTA_DarkCarnival_Pickup" or is_phys or is_rune then
 						local idx = Entity.GetIndex(e)
 						if not seen[idx] then
 							seen[idx] = true
-							list[#list + 1] = {e = e, idx = idx, phys = is_phys}
+							list[#list + 1] = {e = e, idx = idx, phys = is_phys, rune = is_rune}
 						end
 					end
 				end
@@ -897,6 +898,22 @@ local function nearest_pickup_body(hero, radius, opts)
 					if not seen[idx] then
 						seen[idx] = true
 						list[#list + 1] = {e = pi, idx = idx, phys = true}
+					end
+				end
+			end
+		end
+		-- Runes (including Arc Warden's Runic Infusion drops) live in their own list on some
+		-- builds, so collect them explicitly instead of relying on PhysicalItems.
+		if Runes and Runes.GetAll then
+			local ok_rn, rlist = pcall(Runes.GetAll)
+			if ok_rn and type(rlist) == "table" then
+				for _, rn in ipairs(rlist) do
+					if rn and Entity.IsEntity(rn) then
+						local idx = Entity.GetIndex(rn)
+						if not seen[idx] then
+							seen[idx] = true
+							list[#list + 1] = {e = rn, idx = idx, phys = false, rune = true}
+						end
 					end
 				end
 			end
@@ -931,7 +948,11 @@ local function nearest_pickup_body(hero, radius, opts)
 				local d = (o - pos):Length2D()
 				if d <= radius then
 					local meta = DCSP.run.pickup_meta[idx]
-					if not meta or meta.e ~= e then
+					if rec.rune then
+						-- Runes are neutral: never treat them as another player's drop.
+						meta = {e = e, other = false, kind = "rune", desc = "rune"}
+						DCSP.run.pickup_meta[idx] = meta
+					elseif not meta or meta.e ~= e then
 						local other_own = DCSP.plates.is_other_owner(hero, e)
 						local k_p, d_p = nil, nil
 						if not other_own then k_p, d_p = DCSP.plates.classify_pickup(e) end
@@ -957,8 +978,19 @@ local function nearest_pickup_body(hero, radius, opts)
 							or (kind == "mana" and mp >= allow_mp_t)
 							or (kind == "other" and not rec.phys and hp >= 0.84 and mp >= 0.78 and d > 180)
 							or (heal_only and kind ~= "hp" and kind ~= "life" and not (kind == "other" and hp < 0.45 and not rec.phys))
-							or (coins_only and kind ~= "coin" and kind ~= "life" and kind ~= "tome" and kind ~= "affix" and (kind ~= "other" or not rec.phys))
+							or (coins_only and kind ~= "coin" and kind ~= "life" and kind ~= "tome" and kind ~= "affix" and kind ~= "rune" and (kind ~= "other" or not rec.phys))
 							or (coins_only and kind == "other" and hp >= 0.90 and mp >= 0.85 and not rec.phys and d > 220)
+						-- Regeneration runes are emergency healing only; every other rune is a buff
+						-- and is worth walking over (Arc Warden's own Runic Infusion drops included).
+						if not skip_kind and kind == "rune" then
+							local is_regen = false
+							if Rune and Rune.GetRuneType then
+								local ok_rt, rt = pcall(Rune.GetRuneType, e)
+								local regen_type = Enum and Enum.RuneType and Enum.RuneType.DOTA_RUNE_REGENERATION or 4
+								is_regen = ok_rt and rt == regen_type
+							end
+							if is_regen and hp >= 0.50 and mp >= 0.50 then skip_kind = true end
+						end
 						-- Never detour backwards away from the exit for heal/mana/unknown orbs when healthy
 						if not skip_kind and opts and opts.exit_pos and (kind == "hp" or kind == "mana" or kind == "other") and hp >= 0.72 then
 							local d_me_ex = (pos - opts.exit_pos):Length2D()
@@ -999,6 +1031,7 @@ local function nearest_pickup_body(hero, radius, opts)
 									or (kind == "coin" and -90)
 									or (kind == "affix" and -220)
 									or (kind == "tome" and -200)
+									or (kind == "rune" and -160)
 									or (kind == "hp" and hp < 0.48 and -520)
 									or 0
 							end

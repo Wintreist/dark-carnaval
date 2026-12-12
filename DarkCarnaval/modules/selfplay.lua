@@ -41,6 +41,8 @@ local TEXT = {
 	spotlight = "Boss Spotlight", spotlight_tip = "Moves into Puppet King's safe ring when it spawns far away.",
 		boss_coins = "Boss Coins", boss_coins_tip = "Collects coins dropped during boss phases and after the kill.",
 		items = "Use Items", items_tip = "Activates combat and heal items. Keeps BKB and Manta for Dodger.",
+		keep_min = "Keep Window Minimized",
+		keep_min_tip = "While Self-Play is enabled, stops Dota from restoring/focusing its window on match found, ready check, hero pick and unpause.",
 		status = "Status Pill", status_tip = "Shows current bot action at the top of the screen.",
 		dodge_yield = "Dodger Delay",
 		dodge_yield_tip = "Pause duration after Umbrella Dodger moves your hero.",
@@ -91,6 +93,8 @@ local TEXT = {
 	spotlight = "Прожектор босса", spotlight_tip = "Заводит героя в безопасный круг Короля кукол, если он далеко.",
 		boss_coins = "Монеты с босса", boss_coins_tip = "Собирает монеты на фазах босса и сразу после его убийства.",
 		items = "Предметы", items_tip = "Нажимает боевые и хил-предметы. BKB и Manta оставляет доджеру.",
+		keep_min = "Не разворачивать окно",
+		keep_min_tip = "Пока Self-Play включён, Dota не выводит окно на передний план при поиске матча, ready-check, пике героя и снятии с паузы.",
 		status = "Статус на экране", status_tip = "Компактная строка с текущим действием бота сверху экрана.",
 		dodge_yield = "Задержка под доджер",
 		dodge_yield_tip = "На сколько мс бот уступает управление после уклонения доджера.",
@@ -155,6 +159,7 @@ do
 	ui.fight = switch(tasks, "Fight", true, "\u{f71d}", S.fight, S.fight_tip)
 	ui.pets = switch(tasks, "Control Units", true, "\u{f0c0}", S.pets, S.pets_tip)
 	ui.items = switch(tasks, "Use Items", true, "\u{f290}", S.items, S.items_tip)
+	ui.keep_min = switch(tasks, "Keep Window Minimized", true, "\u{f2d0}", S.keep_min, S.keep_min_tip)
 	ui.level = switch(tasks, "Level Spells", true, "\u{f062}", S.level, S.level_tip)
 	ui.objectives = switch(tasks, "Objectives", true, "\u{f0ae}", S.objectives, S.objectives_tip)
 	ui.optional = switch(tasks, "Optional Objectives", true, "\u{f005}", S.optional, S.optional_tip)
@@ -15894,8 +15899,59 @@ local function combo_held()
 	return false
 end
 
+-- Dota un-minimizes itself on match found / ready check / hero pick / unpause. These ConVars
+-- control that; while Self-Play is enabled we pin them to 0 so a minimized window stays minimized.
+local WINDOW_ACTIVATE_CVARS = {
+	"dota_activate_window_on_match_found",
+	"dota_activate_window_on_ready_check",
+	"dota_activate_window_on_hero_picking_start",
+	"dota_activate_window_on_unpause",
+}
+local window_saved, window_disabled = nil, false
+
+local function set_window_activation(disable)
+	if window_disabled == disable then return end
+	window_disabled = disable
+	if disable then
+		window_saved = window_saved or {}
+		for _, name in ipairs(WINDOW_ACTIVATE_CVARS) do
+			local ok_f, cv = pcall(function() return ConVar and ConVar.Find and ConVar.Find(name) end)
+			cv = ok_f and cv or nil
+			if cv then
+				if window_saved[name] == nil then
+					local ok, v = pcall(ConVar.GetInt, cv)
+					window_saved[name] = ok and v or 1
+				end
+				pcall(ConVar.SetInt, cv, 0)
+			else
+				pcall(Engine.ExecuteCommand, name .. " 0")
+			end
+		end
+	else
+		for _, name in ipairs(WINDOW_ACTIVATE_CVARS) do
+			local v = window_saved and window_saved[name]
+			if v ~= nil then
+				local ok_f, cv = pcall(function() return ConVar and ConVar.Find and ConVar.Find(name) end)
+				cv = ok_f and cv or nil
+				if cv then
+					pcall(ConVar.SetInt, cv, v)
+				else
+					pcall(Engine.ExecuteCommand, string.format("%s %d", name, v))
+				end
+			end
+		end
+		window_saved = nil
+	end
+end
+
+local function apply_window_setting()
+	local want = ui.enable and ui.enable:Get() and (ui.keep_min == nil or ui.keep_min:Get())
+	set_window_activation(want == true)
+end
+
 -- Called both in-game AND on the main menu (unlike OnUpdate which only runs inside a match!)
 function selfplay.OnUpdateEx()
+	apply_window_setting()
 	ext.tick_session()
 end
 

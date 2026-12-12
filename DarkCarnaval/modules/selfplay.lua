@@ -3030,6 +3030,16 @@ end
 
 local function nearest_pickup(hero, radius, opts)
 	local t = now()
+	-- Boss/captain alive anywhere near the current fight: never detour for coins first.
+	if opts and opts.coins_only then
+		local hpos = Entity.GetAbsOrigin(hero)
+		if hpos then
+			local boss_room = run.boss_room or (run.objectives and run.objectives.DefeatBoss ~= nil)
+			for _, u in ipairs(fight.enemies(hero, hpos, boss_room and 5000 or 2400)) do
+				if u.hero or u.big then return nil end
+			end
+		end
+	end
 	local scan_interval = (opts and opts.fast) and 0.35 or 0.75
 	if t >= (run.next_pickup_scan or 0) then
 		run.next_pickup_scan = t + scan_interval
@@ -5913,6 +5923,16 @@ local function hp_frac(npc)
 	return Entity.GetHealth(npc) / math.max(1, Entity.GetMaxHealth(npc))
 end
 
+-- Captains/bosses are the real fight in a boss room: while one is alive, coins can wait.
+local function captain_or_boss_alive(hero, radius)
+	local pos = Entity.GetAbsOrigin(hero)
+	if not pos then return false end
+	for _, u in ipairs(fight.enemies(hero, pos, radius or 2400)) do
+		if u.hero or u.big then return true end
+	end
+	return false
+end
+
 -- Mobs whose spell outreaches their attack and hits far harder: the reach to keep out of.
 local CASTER_REACH = {
 	npc_dota_dark_carnival_stun_frog = 650, -- Tendrils of the Deep: 600 line, 333% damage, root
@@ -6776,8 +6796,12 @@ local function target_in_range(hero, units, hx, hy, range, z)
 				-- Optimistic score (assuming clear LOS): skip expensive clear_line raycast if it can't beat best!
 				local score = math.min(5, u.hp / dmg) + d / 300
 				if u.ranged then score = score - 2 end
-				if u.big and (want_boss or spot.is_boss_unit(u.name, u.npc)) then score = score - 9.5 end
-				if u.hero then score = score - 8 end
+				-- Captains and above first. Captains (u.hero) outrank bosses.
+				if u.hero then
+					score = score - 12
+				elseif u.big and (want_boss or spot.is_boss_unit(u.name, u.npc)) then
+					score = score - 9.5
+				end
 				if focus_npc == u.npc then score = score - 0.5 end
 				if not best or score < best_score then
 					local los = (not origin) or d <= 185 or clear_line(origin, Vector(u.x, u.y, u.z or z))
@@ -6940,6 +6964,21 @@ local function combat_step(hero, units, goal, pull, anchor, goal_final, exit_rus
 
 	local target = target_in_range(hero, units, hx, hy, range, pos.z)
 	local nearest = fight.nearest(hx, hy, units)
+	-- Surrounded by normal monsters: clear the ones already hitting us instead of walking
+	-- through their bodies to a boss. A captain in range still keeps priority.
+	if not (target and target.hero) then
+		local close_creep, close_n = nil, 0
+		for _, u in ipairs(units) do
+			if not u.big and not u.hero and not u.decoy then
+				local d = fight.dist(hx, hy, u.x, u.y)
+				if d <= 360 then
+					close_n = close_n + 1
+					if not close_creep or (u.hp or 0) < (close_creep.hp or 0) then close_creep = u end
+				end
+			end
+		end
+		if close_n >= 3 and close_creep then target = close_creep end
+	end
 	local focus = target or nearest
 	run.focus = focus and focus.npc
 	-- spells and items aim at the same target the right-click goes to
@@ -8011,6 +8050,14 @@ end
 -- counts, and we also remember the entity (table-keyed, immune to index reuse) once seen complete
 -- so a one-frame sighting disables the outpost for good.
 local function outpost_done(npc)
+	-- Engine ground truth: CDOTA_DarkCarnival_ChannelOutpost exposes m_bCaptured.
+	-- This is the only reliable per-outpost state (the HUD row can be shared by both outposts).
+	local ok_cap, captured = pcall(Entity.GetField, npc, "m_bCaptured")
+	if ok_cap and (captured == true or captured == 1) then
+		run.obj_done = run.obj_done or {}
+		run.obj_done[npc] = true
+		return true
+	end
 	-- Ground truth, exactly like the elite chest: the HUD objective panel shows a green checkmark
 	-- once the outpost side-objective row is Complete. ANY objectives key mentioning "outpost" that
 	-- is Complete means every outpost is done - never approach/interact them again this run.
@@ -8462,6 +8509,7 @@ local function optional_step(hero)
 			if chan_dur >= 2.2 and not NPC.IsStunned(hero) then
 				run.obj_done = run.obj_done or {}
 				run.obj_done[cw_prev.npc] = true
+				run.outpost_goal = nil
 			end
 		end
 		local spell = NPC.GetAbility(hero, "ability_dark_carnival_channel_outpost")
@@ -8472,6 +8520,7 @@ local function optional_step(hero)
 		for _, op in ipairs(outposts) do
 			if not op_done(op) then inc_ops[#inc_ops + 1] = op end
 		end
+		if #inc_ops == 0 then run.outpost_goal = nil end
 		local free = nil
 		-- If we're standing right next to an UNATTENDED incomplete outpost (<= 480u, no ally within 260u), grab it ourselves!
 		local near_empty = closest(hero, inc_ops, function(npc) return held(npc, 260, hero) end)
@@ -8488,6 +8537,7 @@ local function optional_step(hero)
 				else
 					local g_op = closest(hero, inc_ops)
 					if g_op then
+						run.outpost_goal = g_op
 						return spot.guard_perimeter(hero, Entity.GetAbsOrigin(g_op), 210, 460, "guard")
 					end
 				end
@@ -8496,8 +8546,9 @@ local function optional_step(hero)
 			free = closest(hero, inc_ops, function(npc) return held(npc, 200, hero) end) or closest(hero, inc_ops)
 		end
 		if free then
-			-- Fresh off an abort: keep kiting, don't path back into the same washout this instant
-			if run.outpost_abort_at and now() - run.outpost_abort_at < 25 then return false end
+			run.outpost_goal = free
+			-- Fresh off an abort: keep kiting, but come back soon instead of forgetting the outpost.
+			if run.outpost_abort_at and now() - run.outpost_abort_at < 10 then return false end
 			local fpos = Entity.GetAbsOrigin(free)
 			local d = (fpos - pos):Length2D()
 			local t_now = now()
@@ -8533,6 +8584,7 @@ local function optional_step(hero)
 				run.obj_done = run.obj_done or {}
 				run.obj_done[free] = true
 				run.channel_wait = nil
+				run.outpost_goal = nil
 				Log.Write(string.format("[SelfPlay] outpost: %d попыток без сигнала завершения — считаем захваченным, идём дальше", tries))
 				set_task("optional", "outpost")
 				return true
@@ -14362,13 +14414,15 @@ local function stage_step(hero)
 			and (ui.boss_coins and ui.boss_coins:Get())
 		if boss_just_died and not run.boss_killed_at then run.boss_killed_at = t_now end
 		if boss_just_died and finale_phase ~= 3 and not hold_guard
+			and not captain_or_boss_alive(hero, 2400)
 			and (t_now - (run.boss_killed_at or t_now)) < 9.5 and hp_frac(hero) > 0.25 then
 			local b_coin, b_info = nearest_pickup(hero, 2200, {fast = true, coins_only = true, safe_only = true, include_physical = true})
 			-- A coin sitting safely inside the Puppet King's ring is fair game; nothing else is worth it while spotlighting
 			local in_spot_ok = (not spot.active) or (b_info and spot.point_inside(b_info.pos.x, b_info.pos.y, 44))
 			if b_coin and b_info and in_spot_ok then
 				local near_threat = fight.enemies(hero, pos, 420)
-				if #near_threat == 0 or hp_frac(hero) > 0.50 then
+				-- Even at high HP, do not walk through a surrounding pack just for coins.
+				if #near_threat == 0 or (hp_frac(hero) > 0.50 and #near_threat <= 2) then
 					if plates.approach_pickup(hero, b_coin, b_info, 3.2) then
 						return true
 					end
@@ -14949,6 +15003,20 @@ local function stage_step(hero)
 	local legion_pos = legion and Entity.GetAbsOrigin(legion) or nil
 	local left_now = phase_left()
 	local exit_priority = open or run.exit_commit_until ~= nil or (left_now ~= nil and left_now <= 12)
+	-- Incomplete outpost: generic combat must not pull us away forever. While it is safe
+	-- enough to hold a capture (optional_safe allows a wider crowd near objectives), resume it
+	-- BEFORE the generic fight branch below.
+	if ui.optional:Get() and not exit_priority and not open and run.outpost_goal then
+		local op = run.outpost_goal
+		if not (Entity.IsEntity(op) and Entity.IsAlive(op)) or outpost_done(op) then
+			run.outpost_goal = nil
+		else
+			local op_pos = Entity.GetAbsOrigin(op)
+			if op_pos and (op_pos - pos):Length2D() <= 1200 and optional_safe(hero) then
+				if optional_step(hero) then return true end
+			end
+		end
+	end
 	local legion_ult, legion_ult_r, legion_ready = false, 700, false
 	if legion and not exit_priority then
 		legion_ult, legion_ult_r, legion_ready = legion_ult_state(legion, now())
@@ -15225,7 +15293,13 @@ local function stage_step(hero)
 							end
 						end
 					end
-					local score = du + 500 * pack - ((is_boss_stage and u.big) and 550 or 0)
+					local elite_bonus = 0
+					if is_boss_stage then
+						-- Captains first, then bosses, then the rest of the room.
+						if u.hero then elite_bonus = 900
+						elseif u.big then elite_bonus = 550 end
+					end
+					local score = du + 500 * pack - elite_bonus
 					if score < best then target, target_pack, best = u, pack, score end
 				end
 			end

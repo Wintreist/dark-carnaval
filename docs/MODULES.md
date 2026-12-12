@@ -30,6 +30,7 @@
         sniper.lua            -- Assassinate: шестерёнка у «Скилы в бою»
         arc_warden.lua        -- Flux/Magnetic Field/Spark Wraith/Runic Infusion + Tempest Double
         troll_warlord.lua     -- Battle Trance только при HP < 40%
+        venomancer.lua        -- Gale/Snakekiss/Plague Ward/Noxious Plague
 ```
 
 `scripts/DarkCarnaval.lua` — единственный файл, который чит загружает сам.

@@ -1,0 +1,164 @@
+-- Venomancer: cone Gale into the biggest pile (or a boss), Snakekiss only on hurt
+-- allies, Plague Ward on the densest group, Noxious Plague only into 15+ enemies or a boss.
+return function(env)
+	local __require = env.require
+	local shared = __require("assets.shared")
+	local fight = __require("assets.fight")
+
+	local venom = {}
+	local TAG = "dc_venomancer"
+
+	local function is_monster_plus(u)
+		return u ~= nil and not u.decoy and (fight.is_monster(u) or fight.is_captain_or_above(u))
+	end
+
+	local function cast_ground(ability, x, y, api)
+		return api.cast_point(ability, x, y)
+	end
+
+	-- 1) Venomous Gale is a cone/line: hit as many monsters+ as possible, or a lone boss.
+	local function cast_venomous_gale(ability, ctx, info, api)
+		local pool = {}
+		for _, u in ipairs(api.units) do
+			if is_monster_plus(u) then pool[#pool + 1] = u end
+		end
+		if #pool == 0 then return false end
+		local width = math.max(info.width or 0, 180)
+		local length = math.max(info.length or 0, api.range or 0, 600)
+		local x, y, score, hits = fight.best_line(api.hx, api.hy, pool, width, length,
+			info.speed or 0, info.delay or 0, ctx.focus)
+		if not x then return false end
+		-- One normal creep is not worth the cone; a captain/boss (or 2+ bodies) is.
+		if hits < 2 and score < 3.0 then return false end
+		return cast_ground(ability, x, y, api)
+	end
+
+	local function has_snakekiss(npc)
+		for _, m in ipairs(NPC.GetModifiers(npc) or {}) do
+			if (Modifier.GetName(m) or ""):lower():find("snakekiss", 1, true) then return true end
+		end
+		return false
+	end
+
+	-- 2) Snakekiss: heal an allied hero below 50% HP. Never waste it on a healthy ally.
+	local function hurt_ally(hero, hx, hy, range)
+		local team = Entity.GetTeamNum(hero)
+		local ok, allies = pcall(Heroes.InRadius, Vector(hx, hy, 0), math.max(range, 300) + 80,
+			team, Enum.TeamType.TEAM_FRIEND, true, true)
+		if not ok or type(allies) ~= "table" then return nil end
+		local best, best_hp
+		for _, a in ipairs(allies) do
+			if a ~= hero and Entity.IsAlive(a) and not NPC.IsIllusion(a) and NPC.IsHero(a) then
+				local hp = Entity.GetHealth(a) / math.max(1, Entity.GetMaxHealth(a))
+				if hp < 0.50 and not has_snakekiss(a) and (not best_hp or hp < best_hp) then
+					best, best_hp = a, hp
+				end
+			end
+		end
+		return best
+	end
+
+	local function cast_snakekiss(ability, ctx, info, api)
+		local ally = hurt_ally(ctx.hero, api.hx, api.hy, api.range)
+		if not ally then return false end
+		api.cast_target(ability, ally)
+		return true
+	end
+
+	-- 3) Plague Ward: drop it where the most enemies are; simple cooldown spell.
+	local function cast_plague_ward(ability, ctx, info, api)
+		local pool = {}
+		for _, u in ipairs(api.units) do
+			if is_monster_plus(u) then pool[#pool + 1] = u end
+		end
+		if #pool == 0 then return false end
+		local radius = math.max(info.radius or 0, 300)
+		local x, y, _, hits = fight.best_circle(api.hx, api.hy, pool, radius,
+			math.max(api.range or 0, 200), info.delay or 0, ctx.focus)
+		if not x or hits < 1 then return false end
+		return cast_ground(ability, x, y, api)
+	end
+
+	-- 4) Noxious Plague is directional: aim it at a captain/boss only when that
+	-- captain+ is standing in a real pack (10+ monsters+ around it).
+	local function cast_noxious_plague(ability, ctx, info, api)
+		local pool = {}
+		for _, u in ipairs(api.units) do
+			if is_monster_plus(u) then pool[#pool + 1] = u end
+		end
+		if #pool == 0 then return false end
+		local radius = math.max(info.radius or 0, 700)
+		local target, best_n, best_d
+		for _, u in ipairs(pool) do
+			if fight.is_captain_or_above(u) then
+				local n = 0
+				for _, o in ipairs(pool) do
+					local dx, dy = o.x - u.x, o.y - u.y
+					if dx * dx + dy * dy <= radius * radius then n = n + 1 end
+				end
+				local d = fight.dist(api.hx, api.hy, u.x, u.y)
+				if n >= 10 and (not best_n or n > best_n or (n == best_n and d < best_d)) then
+					target, best_n, best_d = u, n, d
+				end
+			end
+		end
+		if not target then return false end
+		local range = math.max(api.range or 0, 200)
+		if best_d > range + 200 then return false end
+		-- Directional cast: point the plague at the captain/boss itself.
+		local x, y = target.x, target.y
+		if best_d > range and best_d > 0 then
+			x = api.hx + (target.x - api.hx) / best_d * range
+			y = api.hy + (target.y - api.hy) / best_d * range
+		end
+		return cast_ground(ability, x, y, api)
+	end
+
+	fight.register_ability_hook("venomancer_venomous_gale", cast_venomous_gale)
+	fight.register_ability_hook("venomancer_snakekiss", cast_snakekiss)
+	fight.register_ability_hook("venomancer_plague_ward", cast_plague_ward)
+	fight.register_ability_hook("venomancer_noxious_plague", cast_noxious_plague)
+
+	-- Snakekiss must also work between fights: cast_spell only runs with enemies nearby.
+	local next_idle = 0
+	local function idle_step(hero)
+		local sp_ui = shared.selfplay_ui
+		local fight_w = sp_ui and sp_ui.fight
+		if fight_w then
+			local ok, on = pcall(function() return fight_w:Get() end)
+			if ok and on == false then return false end
+		end
+		local t = os.clock()
+		if t < next_idle then return false end
+		next_idle = t + 0.4
+		if NPC.IsStunned(hero) or NPC.IsSilenced(hero) or NPC.IsChannellingAbility(hero) then return false end
+		local ability = NPC.GetAbility(hero, "venomancer_snakekiss")
+		if not ability then
+			for i = 0, 23 do
+				local ab = NPC.GetAbilityByIndex(hero, i)
+				if ab and not Ability.IsHidden(ab) and Ability.GetLevel(ab) > 0
+					and (Ability.GetName(ab) or ""):lower():find("snakekiss", 1, true) then
+					ability = ab
+					break
+				end
+			end
+		end
+		if not ability or Ability.GetCooldown(ability) > 0 or not Ability.IsCastable(ability, NPC.GetMana(hero)) then
+			return false
+		end
+		local pos = Entity.GetAbsOrigin(hero)
+		local ally = hurt_ally(hero, pos.x, pos.y, Ability.GetCastRange(ability) or 600)
+		if not ally then return false end
+		Ability.CastTarget(ability, ally, false, false, true, TAG)
+		return true
+	end
+
+	shared.hero_idle_steps[#shared.hero_idle_steps + 1] = {
+		match = function(hero)
+			return (NPC.GetUnitName(hero) or ""):lower() == "npc_dota_hero_venomancer"
+		end,
+		step = idle_step,
+	}
+
+	return venom
+end

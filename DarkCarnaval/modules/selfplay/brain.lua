@@ -1605,6 +1605,13 @@ local function stage_step(hero)
 	-- Do not spend the fight running to the LC/arena: if monsters are already on top of us,
 	-- only step into the zone when it is right next to us.
 	local can_run_zone = legion_zone ~= nil and zone_dist <= 1200 and (not in_danger or zone_dist <= 450)
+	-- Share the active allied arena with hero-specific behaviours (a tank would otherwise chase
+	-- a captain out of it). Exit priority clears it: running for the open door always wins.
+	DCSP.shared.legion_arena = (legion_zone and not exit_priority and (arena_inside or can_run_zone)) and {
+		x = legion_zone.x, y = legion_zone.y,
+		r = math.max(150, (legion_ult_r or 700) - 90),
+		until_t = DCSP.now() + 0.35,
+	} or nil
 	if legion_zone and not exit_priority and (arena_inside or can_run_zone) then
 		local inside = arena_inside
 		if not inside and arena_pt == nil then
@@ -2932,6 +2939,7 @@ function DCSP.selfplay.OnGameEnd()
 	DCSP.run.exit_push, DCSP.run.exit_push_ban, DCSP.run.boss_walk_next, DCSP.run.combat_since, DCSP.run.revived = nil, nil, nil, nil, nil
 	DCSP.run.mv, DCSP.run.stuck_dirs, DCSP.run.last_move, DCSP.run.swing, DCSP.run.anim, DCSP.run.spot = nil, nil, nil, nil, nil, nil
 	DCSP.shared.dodge_until, DCSP.shared.kiting_until, DCSP.shared.goal = 0, 0, nil
+	DCSP.shared.legion_arena = nil
 	Config.WriteString("dc_shared", "shop_done", "")
 	DCSP.run.wall_cells, DCSP.run.walls, DCSP.run.path, DCSP.run.progress, DCSP.run.hold_override, DCSP.run.goal_stuck, DCSP.run.safe, DCSP.run.hold = nil, nil, nil, nil, nil, nil, nil, nil
 	DCSP.run.exit_cache, DCSP.run.exit_last, DCSP.run.wall_reset_at, DCSP.run.bad_targets, DCSP.run.wd = nil, nil, nil, nil, nil

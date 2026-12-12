@@ -67,6 +67,11 @@ return function(env)
 		--    walk away from a real group just to trade with a single stray monster).
 		--    Unit classification is computed once: the pack scan below is O(n^2) and these
 		--    helpers hit the engine on every call.
+		-- Allied Legion Commander arena: stay inside until it ends. brain clears this state as
+		-- soon as the exit rush starts, so running to an open door always takes priority.
+		local arena = DCSP and DCSP.shared and DCSP.shared.legion_arena
+		if arena and (type(arena) ~= "table" or DCSP.now() > (arena.until_t or 0)) then arena = nil end
+		local arena_r = arena and (arena.r or 700) or 0
 		local pack_r = self:pack_radius()
 		local min_pack = self:min_pack()
 		-- A boss objective can be carried by a hero-form unit (Puppet King/Cogliacci), which
@@ -82,7 +87,8 @@ return function(env)
 		local kind = {}
 		for i = 1, #units do
 			local u = units[i]
-			if Entity.IsAlive(u.npc) and not Entity.IsDormant(u.npc) then
+			if Entity.IsAlive(u.npc) and not Entity.IsDormant(u.npc)
+				and (not arena or fight.dist(u.x, u.y, arena.x, arena.y) <= arena_r + 60) then
 				kind[i] = {cap = fight.is_captain_or_above(u), boss = is_boss(u),
 					mon = fight.is_monster(u)}
 			end
@@ -179,6 +185,24 @@ return function(env)
 				self._target, self._last_order = pick.npc, t
 				if api and api.attack then api.attack(pick.npc) end
 			end
+			return true
+		end
+
+		-- No targets inside the allied arena: hold near its centre instead of leaving it.
+		-- If we are near the edge, drift back in so a moving fight cannot push us out.
+		if arena and not best then
+			local d = fight.dist(hx, hy, arena.x, arena.y)
+			if d > arena_r - 130 then
+				local ux, uy = arena.x - hx, arena.y - hy
+				local l = math.sqrt(ux * ux + uy * uy)
+				if l > 1 and api and api.move_to then
+					local step = math.min(220, math.max(60, d - arena_r * 0.55))
+					api.move_to(Vector(hx + ux / l * step, hy + uy / l * step, hpos.z), false)
+				end
+			elseif api and api.hold then
+				api.hold()
+			end
+			self._target = nil
 			return true
 		end
 

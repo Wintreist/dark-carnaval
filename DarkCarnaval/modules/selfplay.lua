@@ -7462,31 +7462,45 @@ local function combat_step(hero, units, goal, pull, anchor, goal_final, exit_rus
 	-- prefer enemies in our own lane (clear_line), prioritize the boss during DefeatBoss
 	local is_boss_stage = wants("DefeatBoss") or spot.boss ~= nil
 	local chase_pool = spot.filter_reachable(pos, units, t)
+	-- When the exit hold is urgent, do not chase targets away from the defended point:
+	-- keep fighting what is actually near the hold and let ranged spells cover the rest.
+	local hold_leash = anchor ~= nil and (pull or 0) >= 1.2
 	local best_u, best_score
 	for _, u in ipairs(chase_pool) do
-		local ud = fight.dist(hx, hy, u.x, u.y)
-		local same_lane = ud <= 160 or clear_line(pos, Vector(u.x, u.y, pos.z))
-		local sc = ud + (same_lane and 0 or 900)
-		-- Teammate-revival coffin / tombstone marker: beating it revives a fallen ally but it is NEVER
-		-- worth more than the live fight — hit the boss first (user report). Deprioritize hard.
-		local un = NPC.GetUnitName(u.npc) or ""
-		if un:find("coffin", 1, true) or un:find("casket", 1, true) or un:find("tombstone", 1, true)
-			or un:find("crypt", 1, true) or un:find("revive", 1, true) or un:find("respawn", 1, true) then
-			sc = sc + 2600
+		local hold_d = hold_leash and fight.dist(anchor.x, anchor.y, u.x, u.y) or 0
+		if not hold_leash or hold_d <= 700 then
+			local ud = fight.dist(hx, hy, u.x, u.y)
+			local same_lane = ud <= 160 or clear_line(pos, Vector(u.x, u.y, pos.z))
+			local sc = ud + (same_lane and 0 or 900)
+			-- Teammate-revival coffin / tombstone marker: beating it revives a fallen ally but it is NEVER
+			-- worth more than the live fight — hit the boss first (user report). Deprioritize hard.
+			local un = NPC.GetUnitName(u.npc) or ""
+			if un:find("coffin", 1, true) or un:find("casket", 1, true) or un:find("tombstone", 1, true)
+				or un:find("crypt", 1, true) or un:find("revive", 1, true) or un:find("respawn", 1, true) then
+				sc = sc + 2600
+			end
+			if u.decoy then sc = sc + 2600 end
+			if is_boss_stage and u.big and spot.is_boss_unit(u.name, u.npc) then
+				sc = sc - (same_lane and 1600 or 900)
+			elseif is_boss_stage and u.big and same_lane then
+				sc = sc - 550
+			end
+			if u.ranged and ud < 1000 and same_lane then sc = sc - 250 end
+			if anchor and not u.ranged then
+				sc = sc + 0.8 * math.max(0, fight.dist(anchor.x, anchor.y, u.x, u.y) - 900)
+			end
+			if not best_u or sc < best_score then best_u, best_score = u, sc end
 		end
-		if u.decoy then sc = sc + 2600 end
-		if is_boss_stage and u.big and spot.is_boss_unit(u.name, u.npc) then
-			sc = sc - (same_lane and 1600 or 900)
-		elseif is_boss_stage and u.big and same_lane then
-			sc = sc - 550
-		end
-		if u.ranged and ud < 1000 and same_lane then sc = sc - 250 end
-		if anchor and not u.ranged then
-			sc = sc + 0.8 * math.max(0, fight.dist(anchor.x, anchor.y, u.x, u.y) - 900)
-		end
-		if not best_u or sc < best_score then best_u, best_score = u, sc end
 	end
-	nearest = best_u or nearest
+	if hold_leash then
+		nearest = best_u
+		if best_u then
+			focus = best_u
+			run.focus = best_u.npc
+		end
+	else
+		nearest = best_u or nearest
+	end
 	-- Stay aggressive on bosses (even at 18-30% HP when nothing melee is hugging us)
 	local min_chase_hp = (threatened == 0 and (ranged or is_boss_stage)) and (ranged and 0.18 or 0.24)
 		or (is_boss_stage and not run.survive_boss and 0.32 or 0.42)
@@ -14945,6 +14959,8 @@ local function stage_step(hero)
 			anchor_pull = left <= 7 and 1.75 or 0.75
 		end
 	end
+	-- Near the end of a Survive clock the exit hold beats any "approach the boss" task.
+	local hold_urgent = hold ~= nil and (open or (hold_left ~= nil and hold_left <= 12))
 	-- optional objective first, unless something is already on top of us
 	if not hold and ui.optional:Get() and wants("Survive") and optional_safe(hero) and optional_step(hero) then return true end
 	-- On non-timed gauntlet/corridor stages (no Survive / DefeatBoss), keep advancing toward exit/hint while fighting
@@ -15304,7 +15320,7 @@ local function stage_step(hero)
 				end
 			end
 		end
-		if target then
+		if target and not hold_urgent then
 			local tvec = Vector(target.x, target.y, pos.z)
 			if stalled(pos, tvec, 2.8) then
 				spot.mark_bad_target(target.npc, t_now, 9)
@@ -15322,7 +15338,7 @@ local function stage_step(hero)
 		--     advance smoothly toward it so we engage the instant it is in range/vulnerable!
 		--  2) If the boss hasn't spawned yet after entering the room, walk straight to the TRUE arena center
 		--     (`spot.arena_center`) to trigger boss spawn immediately instead of standing AFK at the door!
-		if is_boss_stage and not spot.active then
+		if is_boss_stage and not spot.active and not hold_urgent then
 			if live_boss_pos then
 				local db = (live_boss_pos - pos):Length2D()
 				local stand_off = live_boss_inv and 420 or math.max(180, (NPC.GetAttackRange(hero) or 150) - 40)
@@ -15400,7 +15416,7 @@ local function stage_step(hero)
 			local min_roam_t = 10
 			-- Boss stages keep the door shut until the boss spawns; walking to the room center
 			-- accelerates the spawn (user report) — never stand AFK at the gate on a boss stage.
-			if (is_boss_enc or wants("DefeatBoss")) and #fight.enemies(hero, pos, 3400) == 0 then
+			if (is_boss_enc or wants("DefeatBoss")) and not hold_urgent and #fight.enemies(hero, pos, 3400) == 0 then
 				local bmid2 = spot.arena_center(hero, pos)
 				if bmid2 and (bmid2 - pos):Length2D() > 300 then
 					set_task("approach")
@@ -15452,6 +15468,13 @@ local function stage_step(hero)
 					end
 				end
 			end
+			-- Standing on the defended point must not mean "stop playing the game":
+			-- cast ranged spells/items without issuing a single movement order.
+			local hold_units = fight.enemies(hero, pos, 1300)
+			if #hold_units > 0 and fight_step(hero, hold_units, true, true, {kiting = true, max_cp = 0.30}) then
+				set_task("hold")
+				return true
+			end
 			local wait_pt = (hold_left and hold_left <= 6 and hold_exit) and hold_exit or hold
 			local tol = (hold_left and hold_left <= 8) and 130 or 200
 			set_task("hold")
@@ -15493,7 +15516,7 @@ local function stage_step(hero)
 		end
 		-- If a boss/penultimate room hasn't started yet (0 enemies, gate closed) and buttons are still ahead in fog,
 		-- step forward toward the arena center / hint instead of idling at the entrance!
-		if not open and not is_brawl and #fight.enemies(hero, pos, 3200) == 0 and (wants("DefeatBoss") or wants("StandOnPressurePlate") or is_boss_enc) then
+		if not open and not is_brawl and not hold_urgent and #fight.enemies(hero, pos, 3200) == 0 and (wants("DefeatBoss") or wants("StandOnPressurePlate") or is_boss_enc) then
 			local amid = hint_spot(hero) or spot.arena_center(hero, pos)
 			if amid and (amid - pos):Length2D() > 280 then
 				set_task("plate_go")
@@ -15505,7 +15528,7 @@ local function stage_step(hero)
 	end
 	-- Absolute last resort (DefeatBoss pending, quiet room, every branch above declined):
 	-- NEVER stand at the door — shove into the room along the entry direction.
-	if wants("DefeatBoss") and #fight.enemies(hero, pos, 3200) == 0 and not backstage_open() then
+	if wants("DefeatBoss") and not hold_urgent and #fight.enemies(hero, pos, 3200) == 0 and not backstage_open() then
 		local push = spot.arena_center(hero, pos) or hint_spot(hero)
 		if push and (push - pos):Length2D() > 80 then
 			set_task("approach")

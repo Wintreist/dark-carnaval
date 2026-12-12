@@ -474,9 +474,11 @@ end
 local function diff5_pick_active()
 	if not (ACH and ACH.mode_diff5 == true) then return false end
 	if not (ui.auto_pick and ui.auto_pick:Get()) then return false end
-	local ok, d = pcall(function()
-		return STATS and STATS.read_difficulty and STATS.read_difficulty()
-	end)
+	-- Prefer the fresh lobby read: at hero select the HUD cache may still hold the
+	-- difficulty of the previous lobby. Falls back to the cached/HUD value.
+	local fn = STATS and (STATS.read_difficulty_fresh or STATS.read_difficulty)
+	if not fn then return false end
+	local ok, d = pcall(fn)
 	return ok and (tonumber(d) or 0) >= 5
 end
 

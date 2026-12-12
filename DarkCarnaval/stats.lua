@@ -311,6 +311,27 @@ function M.read_difficulty(force_hud)
 	return M.difficulty
 end
 
+-- Fresh difficulty for the hero-select screen. The lobby JSON describes the CURRENT
+-- lobby, so unlike the HUD cache it cannot be left over from a previous match. A HUD
+-- scan is only the fallback when the lobby object is unreadable.
+function M.read_difficulty_fresh()
+	local t = os.clock()
+	if M._fresh_at and t - M._fresh_at < 1.0 then return M._fresh_val end
+	M._fresh_at = t
+	local val
+	local ok, raw = pcall(GameRules.GetLobbyObjectJson)
+	local level = ok and type(raw) == "string" and tonumber(raw:match('"custom_difficulty"%s*:%s*(%d+)'))
+	if level then
+		val = tostring(level == 0 and 1 or level)
+		M.difficulty = val
+		M._diff_from_hud = false
+	else
+		val = M.read_difficulty(true)
+	end
+	M._fresh_val = val
+	return val
+end
+
 ---@param key string? difficulty key from the data, "all" or a number as text
 ---@param ru boolean?
 function M.difficulty_name(key, ru)
@@ -533,6 +554,7 @@ function M.reset()
 	M.difficulty = nil
 	M._diff_from_hud = nil
 	M._diff_next = 0
+	M._fresh_at, M._fresh_val = nil, nil
 	M.views = {}
 end
 return M

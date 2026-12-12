@@ -31,12 +31,14 @@ DarkCarnaval/
   modules/
     selfplay.lua
     autoplay.lua
-    sniper.lua                -- Assassinate: шестерёнка у «Скилы в бою»
     build.lua
     stats.lua
     achievements.lua          -- ачивки/сувениры/реликвии
     tg_party.lua              -- Telegram и пати
     first_run.lua             -- стартовые настройки Umbrella
+    heroes/                   -- герой-специфичная логика
+      sniper.lua              -- Assassinate: шестерёнка у «Скилы в бою»
+      arc_warden.lua          -- Flux/Magnetic Field/Spark Wraith/Runic Infusion + Tempest Double
 docs/
   MODULES.md                  -- устройство модулей и updater
   UPSTREAM.md                 -- процесс обновления upstream

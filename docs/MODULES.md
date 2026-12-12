@@ -21,12 +21,14 @@
     modules/
       selfplay.lua
       autoplay.lua
-      sniper.lua              -- Assassinate: шестерёнка у «Скилы в бою»
       build.lua
       stats.lua
       achievements.lua        -- ачивки/сувениры/реликвии
       tg_party.lua            -- Telegram и пати
       first_run.lua           -- стартовые настройки Umbrella
+      heroes/                 -- герой-специфичная логика
+        sniper.lua            -- Assassinate: шестерёнка у «Скилы в бою»
+        arc_warden.lua        -- Flux/Magnetic Field/Spark Wraith/Runic Infusion + Tempest Double
 ```
 
 `scripts/DarkCarnaval.lua` — единственный файл, который чит загружает сам.
@@ -58,6 +60,20 @@ end
 ```
 
 `main.lua` создаёт общий `ENV` и подключает всё через `require`.
+
+## Герой-модули
+
+Файлы в `DarkCarnaval/modules/heroes/` содержат только логику конкретного героя
+и подключаются из `main.lua`:
+
+- `fight.register_ability_hook(pattern, cast)` — точное поведение способности
+  (Arc Warden: Flux только по капитанам+, Magnetic Field под союзников,
+  Spark Wraith только в толпу 5+ монстров, Runic Infusion под себя).
+- `shared.hero_unit_steps` — контроллеры подконтрольных юнитов (Tempest Double).
+- `shared.hero_idle_steps` — проактивные касты вне боя (Runic Infusion).
+
+Хуки героев вызываются раньше общей эвристики `fight.cast_spell`, поэтому
+герой-специфичные правила не дублируются в общем боевом коде.
 
 ## Универсальный updater
 

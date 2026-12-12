@@ -8,7 +8,8 @@ scripts/script_updater.lua     -- универсальный updater
 scripts/DarkCarnaval/
   main.lua                     -- bootstrap
   menu.lua, shared.lua, net.lua, item_ids.lua, hero_plan.lua, fight.lua, stats.lua, ach.lua, update.lua
-  modules/selfplay.lua, autoplay.lua, sniper.lua, build.lua, stats.lua, achievements.lua, tg_party.lua, first_run.lua
+  modules/selfplay.lua, autoplay.lua, build.lua, stats.lua, achievements.lua, tg_party.lua, first_run.lua
+  modules/heroes/sniper.lua, arc_warden.lua
 ```
 
 Когда выходит новая версия автора, мы **сравниваем два тега upstream** и переносим
@@ -57,7 +58,8 @@ tools\update-upstream.cmd dark-carnival-v2.5.6
    | статистика dc-build-brain | `DarkCarnaval/stats.lua` |
    | Self-Play | `DarkCarnaval/modules/selfplay.lua` |
    | выбор героя, Ready, билеты, выход | `DarkCarnaval/modules/autoplay.lua` |
-   | Sniper / Assassinate капитанов | `DarkCarnaval/modules/sniper.lua` (шестерёнка у «Скилы в бою») |
+   | Sniper / Assassinate капитанов | `DarkCarnaval/modules/heroes/sniper.lua` (шестерёнка у «Скилы в бою») |
+   | Arc Warden | `DarkCarnaval/modules/heroes/arc_warden.lua` |
    | Build Helper, магазин | `DarkCarnaval/modules/build.lua` |
    | панель статистики | `DarkCarnaval/modules/stats.lua` |
    | панель обновлений | `DarkCarnaval/update.lua` |

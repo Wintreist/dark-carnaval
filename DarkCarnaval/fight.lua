@@ -486,6 +486,41 @@ end
 -- Local alias for the hot paths inside this module (cast_spell etc.).
 local is_boss_unit = fight.is_boss_unit
 
+-- "Captain and above": a captain is a hero-like elite (NPC.IsHero is true for captains),
+-- bosses/ancients are big. Plain monsters are neither, so spells that should never hit
+-- trash can test this.
+---@param u table unit entry built by fight.enemies
+---@return boolean
+function fight.is_captain_or_above(u)
+	if not u then return false end
+	return u.hero == true or u.big == true or is_boss_unit(u.name, u.npc)
+end
+
+---@param u table unit entry built by fight.enemies
+---@return boolean
+function fight.is_monster(u)
+	return u ~= nil and not u.hero and not u.big and not is_boss_unit(u.name, u.npc)
+end
+
+-- Hero modules (DarkCarnaval/modules/heroes/*) register exact per-ability casting rules here.
+-- A hook returns true/false when it handled the spell, or nil to fall back to generic aiming.
+fight.hero_ability_hooks = fight.hero_ability_hooks or {}
+
+---@param pattern string lower-case fragment of the ability name
+---@param cast fun(ability: userdata, ctx: FightCtx, info: table, api: table): boolean|nil
+function fight.register_ability_hook(pattern, cast)
+	if type(pattern) ~= "string" or pattern == "" or type(cast) ~= "function" then return end
+	fight.hero_ability_hooks[#fight.hero_ability_hooks + 1] = {pattern = pattern:lower(), cast = cast}
+end
+
+local function ability_hook(name)
+	local list = fight.hero_ability_hooks
+	for i = 1, #list do
+		local h = list[i]
+		if name:find(h.pattern, 1, true) then return h end
+	end
+end
+
 -- Assassinate pressed by the generic autoplay caster is allowed only on bosses:
 -- captains belong to the Sniper module (which owns the augment gate), creeps never eat the ult.
 local function boss_only_spell(ability)
@@ -554,6 +589,14 @@ function fight.spell_info(ability)
 		delay = Ability.GetCastPoint(ability, false) or Ability.GetCastPoint(ability, true) or 0,
 		range = Ability.GetCastRange(ability) or 0,
 	}
+	-- A hero module owns this exact ability: keep its shape available and let the
+	-- module's cast hook decide when/where to press it (never generic aiming).
+	local hook = ability_hook(ability_name)
+	if hook then
+		info.kind = "hook"
+		sc[idx] = {lvl = lvl, flags = flags, until_t = now_c + 0.45, info = info}
+		return info
+	end
 	if ability_name:find("counter_helix", 1, true) and info.radius <= 0 then
 		info.radius = 275
 	end
@@ -1233,9 +1276,42 @@ function fight.cast_spell(ability, ctx)
 	local range = info.range + NPC.GetCastRangeBonus(hero)
 	local units = ctx.units
 
+	-- Per-hero exact casting rules (Arc Warden's Flux/Magnetic Field/Spark Wraith/Runic Infusion,
+	-- and any future hero module) run before the generic aiming heuristics.
+	local nm = (Ability.GetName(ability) or ""):lower()
+	local hook = ability_hook(nm)
+	if hook then
+		local api = {
+			hx = hx, hy = hy, range = range, units = units, info = info,
+			cast_point = function(ab, x, y) return cast_point(ab, x, y, ctx) end,
+			cast_target = function(ab, npc)
+				Ability.CastTarget(ab, npc, false, ctx.push == true, true, ctx.tag)
+				mark(ab)
+			end,
+			cast_no_target = function(ab)
+				Ability.CastNoTarget(ab, false, ctx.push == true, true, ctx.tag)
+				mark(ab)
+			end,
+			cast_self = function(ab)
+				local flags = Ability.GetBehavior(ab, false) or Ability.GetBehavior(ab) or 0
+				if has(flags, B_POINT) then
+					return cast_point(ab, hx, hy, ctx)
+				elseif has(flags, B_NO_TARGET) then
+					Ability.CastNoTarget(ab, false, ctx.push == true, true, ctx.tag)
+					mark(ab)
+				else
+					Ability.CastTarget(ab, hero, false, ctx.push == true, true, ctx.tag)
+					mark(ab)
+				end
+				return true
+			end,
+		}
+		local handled = hook.cast(ability, ctx, info, api)
+		if handled ~= nil then return handled == true end
+	end
+
 	-- Sniper's Take Aim DC applies a 65% slow for 4 seconds. With enemies in close range that
 	-- means the hero cannot run away, so never press it while anyone is within ~700.
-	local nm = (Ability.GetName(ability) or ""):lower()
 	if nm:find("take_aim", 1, true) then
 		for _, u in ipairs(units) do
 			if dist(hx, hy, u.x, u.y) <= 700 then return false end

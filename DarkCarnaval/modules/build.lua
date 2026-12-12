@@ -5558,8 +5558,13 @@ local function item_icon(item)
 			or image("panorama/images/dota_plus/relic_icon_png.vtex_c")
 	end
 	local data = ITEM_DATA[item]
-	local tex = data and data.tex or item:sub(6):gsub("^dc_", "")
-	return image("panorama/images/items/" .. tex .. "_png.vtex_c")
+	if data and data.tex then
+		return image("panorama/images/items/" .. data.tex .. "_png.vtex_c")
+	end
+	-- Unknown/modded items have no vanilla texture path: do not make the engine log
+	-- "FileSystem File Not found" for every guessed name.
+	if not data then return nil end
+	return image("panorama/images/items/" .. item:sub(6):gsub("^dc_", "") .. "_png.vtex_c")
 end
 
 local function draw_image(handle, x, y, w, h, alpha, gray)
@@ -5819,7 +5824,16 @@ end
 local GUIDE_W, GUIDE_PAD = 300, 12
 
 local function spell_icon(ability)
-	return image("panorama/images/spellicons/" .. ability:gsub("_dc$", "") .. "_png.vtex_c")
+	if not ability or ability == "" then return nil end
+	local base = ability:gsub("_dc$", "")
+	-- Talents, seasonal stubs and augment ids never have real spell icons: skip them
+	-- instead of letting Render.LoadImage spam engine FileSystem errors.
+	if base:find("^special_bonus") or base:find("^seasonal_") or base:find("affix")
+		or base:find("_dc_", 1, true) or base:find("abilitycooldown", 1, true)
+		or base:find("abilitycastrange", 1, true) or base:find("abilitymanacost", 1, true) then
+		return nil
+	end
+	return image("panorama/images/spellicons/" .. base .. "_png.vtex_c")
 end
 
 -- section title: small caps, centred, a line on each side
@@ -8720,12 +8734,26 @@ function B.try_auto_socket_loose(sync_only)
 		or (gview and filled_generic == 0)
 		or (gview and best_sock ~= nil and (recent_inv_chg or has_deferred))
 		or (not gview and (next(B.slotted_affixes) == nil or has_deferred))
+	-- Stop hammering an augment the server refuses to socket (duplicate copies, teammate-only
+	-- sockets, unreadable grid). Cap attempts independently of short-lived bad_affixes resets.
+	B.affix_attempts = B.affix_attempts or {}
+	B.affix_logged = B.affix_logged or {}
+	for idx in pairs(B.affix_attempts) do
+		if not cur[idx] or B.slotted_affixes[idx] then
+			B.affix_attempts[idx] = nil
+			B.affix_logged[idx] = nil
+		end
+	end
+	local function affix_exhausted(idx)
+		return (B.affix_attempts[idx] or 0) >= 3
+	end
 	local hero_affs, generic_affs = {}, {}
 	for idx, nm in pairs(cur) do
 		if not nm:find("eldritch", 1, true)
 			and not nm:find("glass_cannon", 1, true) and not nm:find("tiny_shrink", 1, true)
 			and not nm:find("^item_dark_carnival_affix_relic_") then
-			if idx and not mgr_slotted[idx] and not (B.perm_bad_affixes and B.perm_bad_affixes[idx]) then
+			if idx and not mgr_slotted[idx] and not affix_exhausted(idx)
+				and not (B.perm_bad_affixes and B.perm_bad_affixes[idx]) then
 				if hero_pref and nm:sub(1, #hero_pref) == hero_pref then
 					hero_affs[#hero_affs + 1] = {idx = idx, name = nm, queued = in_queue[idx] == true}
 				elseif (in_queue[idx] or (B.deferred_loose and B.deferred_loose[idx]) or allow_unqueued_gen)
@@ -8833,10 +8861,15 @@ function B.try_auto_socket_loose(sync_only)
 			{"dest_slot", -1},
 			{"dest_socket", sock_idx},
 		})
-		Log.Write(string.format("[Build] Авто-вставка свободной примочки #%d (%s) -> %s (сокет %d%s)",
-			math.floor(target_aff.idx), short_nm,
-			Ability.GetName(best_sock.item):gsub("^item_", ""), math.floor(sock_idx),
-			guessed_sock and ", без грида" or ""))
+		B.affix_attempts[target_aff.idx] = (B.affix_attempts[target_aff.idx] or 0) + 1
+		-- One line per augment is enough: failed retries are silent.
+		if not B.affix_logged[target_aff.idx] then
+			B.affix_logged[target_aff.idx] = true
+			Log.Write(string.format("[Build] Авто-вставка свободной примочки #%d (%s) -> %s (сокет %d%s)",
+				math.floor(target_aff.idx), short_nm,
+				Ability.GetName(best_sock.item):gsub("^item_", ""), math.floor(sock_idx),
+				guessed_sock and ", без грида" or ""))
+		end
 		if buyer.socket and (not buyer.socket.before or not buyer.socket.before[target_aff.idx]) then
 			buyer.socket = nil
 		end
@@ -9726,6 +9759,7 @@ function build.OnGameEnd()
 	B.seen_affixes, B.loose_queue, B.loose_grid_since, B.loose_next = nil, nil, nil, 0
 	B.loose_click_sig, B.loose_open_tries, B.loose_open_next, B.close_grid_plan, B.match_seen_at = nil, {}, 0, nil, nil
 	B.slotted_affixes, B.bad_affixes, B.shop_new_affixes, B.pending_loose_move, B.last_filled_total, B.socket_changed_at, B.no_grid_sock_try = {}, {}, {}, nil, nil, nil, nil
+	B.affix_attempts, B.affix_logged = {}, {}
 	B.locked_slots = {}
 	B.lock_pending = {}
 	buyer.crafted_items = {}

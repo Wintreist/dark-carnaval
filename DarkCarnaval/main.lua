@@ -120,7 +120,9 @@ __modules[#__modules + 1] = {"selfplay", require("DarkCarnaval.modules.selfplay"
 
 __modules[#__modules + 1] = {"autoplay", require("DarkCarnaval.modules.autoplay")(ENV)}
 
-__modules[#__modules + 1] = {"sniper", require("DarkCarnaval.modules.sniper")(ENV)}
+__modules[#__modules + 1] = {"sniper", require("DarkCarnaval.modules.heroes.sniper")(ENV)}
+
+__modules[#__modules + 1] = {"arc_warden", require("DarkCarnaval.modules.heroes.arc_warden")(ENV)}
 
 __modules[#__modules + 1] = {"build", require("DarkCarnaval.modules.build")(ENV)}
 

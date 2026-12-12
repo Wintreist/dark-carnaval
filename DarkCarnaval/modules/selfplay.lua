@@ -7807,6 +7807,13 @@ end
 
 -- sustain between fights, so the next pack starts on full health
 function sustain(hero)
+	-- Hero modules may have a proactive out-of-combat cast (Arc Warden's Runic Infusion).
+	for _, hs in ipairs(shared.hero_idle_steps or {}) do
+		if hs.match(hero) and hs.step(hero) then
+			run.next_order = now() + 0.15
+			return true
+		end
+	end
 	local hkl = hero_key(hero):lower()
 	if hkl:find("largo", 1, true) ~= nil and fight.largo_idle then
 		if fight.largo_idle(hero, TAG, ext.enabled()) then
@@ -9392,6 +9399,8 @@ end
 
 function side.scan_pickups_and_hazards(hero, pos, max_r)
 	local t = now()
+	local hp_pct = Entity.GetHealth(hero) / math.max(1, Entity.GetMaxHealth(hero))
+	local mp_pct = NPC.GetMana(hero) / math.max(1, NPC.GetMaxMana(hero))
 	-- Short-lived reuse of the previous scan (position-and-encounter bound): halves the per-frame NPC sweep cost.
 	local sc = side.scan_cache
 	if sc and (t - sc.t) < 0.12 and (pos.x - sc.px) ^ 2 + (pos.y - sc.py) ^ 2 < 70 * 70
@@ -9574,11 +9583,21 @@ function side.scan_pickups_and_hazards(hero, pos, max_r)
 	if Runes and Runes.GetAll then
 		local ok_rn, rlist = pcall(Runes.GetAll)
 		if ok_rn and type(rlist) == "table" then
+			-- Regeneration runes are emergency healing: only detour for them below 50% HP/mana.
+			-- Every other rune (haste, illusion, damage, shield, XP, arcane, custom buffs) is auto-picked.
+			local regen_type = Enum and Enum.RuneType and Enum.RuneType.DOTA_RUNE_REGENERATION or 4
 			for _, rn in ipairs(rlist) do
 				if rn and not Entity.IsDormant(rn) then
 					local o = Entity.GetAbsOrigin(rn)
 					if o and (o - pos):Length2D() <= max_r and math.abs((o.z or pos.z) - pos.z) <= 380 then
-						side_add_reward(rewards, o, 68, "rune")
+						local is_regen = false
+						if Rune and Rune.GetRuneType then
+							local ok_rt, rt = pcall(Rune.GetRuneType, rn)
+							is_regen = ok_rt and rt == regen_type
+						end
+						if not (is_regen and hp_pct >= 0.5 and mp_pct >= 0.5) then
+							side_add_reward(rewards, o, is_regen and 72 or 68, "rune")
+						end
 					end
 				end
 			end
@@ -15600,7 +15619,16 @@ local function pets_step(hero)
 	for _, u in ipairs(NPCs.GetAll()) do
 		if u ~= hero and Entity.IsAlive(u) and not Entity.IsDormant(u) and NPC.IsControllableByPlayer(u, pid) then
 			local un = (NPC.GetUnitName(u) or ""):lower()
-			if not un:find("courier", 1, true) and not NPC.IsStunned(u) and not NPC.IsChannellingAbility(u) then
+			local handled = false
+			-- Hero modules may drive their own summons/clones (e.g. Arc Warden's Tempest Double):
+			-- those units cast copied spells/items and dodge instead of blindly tanking a pack.
+			for _, hs in ipairs(shared.hero_unit_steps or {}) do
+				if hs.match(u) then
+					handled = hs.step(u, hero, t) == true
+					if handled then break end
+				end
+			end
+			if not handled and not un:find("courier", 1, true) and not NPC.IsStunned(u) and not NPC.IsChannellingAbility(u) then
 				n = n + 1
 				local upos = Entity.GetAbsOrigin(u)
 				local idx = Entity.GetIndex(u)
@@ -15654,9 +15682,16 @@ local function ally_heroes_step(hero)
 	if not pid then return end
 	local focus = run.focus
 	if focus and not (Entity.IsAlive(focus) and not Entity.IsDormant(focus)) then focus = nil end
+	local function hero_unit_handled(u)
+		for _, hs in ipairs(shared.hero_unit_steps or {}) do
+			if hs.match(u) then return true end
+		end
+		return false
+	end
 	for _, u in ipairs(NPCs.GetAll()) do
 		if u ~= hero and Entity.IsAlive(u) and not Entity.IsDormant(u)
 			and NPC.IsHero(u) and not NPC.IsIllusion(u)
+			and not hero_unit_handled(u)
 			and not NPC.IsStunned(u) and not NPC.IsChannellingAbility(u)
 			and not fight.busy(u)
 			and NPC.IsControllableByPlayer(u, pid) then

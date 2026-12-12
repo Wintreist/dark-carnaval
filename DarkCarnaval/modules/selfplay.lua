@@ -14490,26 +14490,12 @@ local function stage_step(hero)
 				run.gate_leave = t_now
 				log("gate hold: R'shan close, leaving")
 			elseif run.boss_room then
-				local boss_down = run.boss_killed or (run.objectives and run.objectives.DefeatBoss == true)
-				if not boss_down then
-					-- Timer expired with the boss still alive: do not park at the doorway.
-					run.boss_hold_since = nil
-					run.gate_leave = t_now
-					log("gate hold: boss alive, going out")
-				else
-					-- Boss defeated: hold the open exit and finish the room (captains,
-					-- remaining pack, coins) instead of leaving the instant it dies.
-					run.boss_hold_since = run.boss_hold_since or t_now
-					local held_for = t_now - run.boss_hold_since
-					local elites_left = captain_or_boss_alive(hero, 2400)
-					if not elites_left and #guard_units == 0 and held_for >= 4 then
-						run.gate_leave = t_now
-						log("gate hold: boss defeated, room clear, leaving")
-					elseif held_for >= 20 then
-						run.gate_leave = t_now
-						log("gate hold: boss defeated, hold timeout, leaving")
-					end
-				end
+				-- Boss room: the gate is open, so either the boss is dead or the
+				-- timer expired with it still alive. In both cases leave the doorway
+				-- (fight the boss on the way out; R'shan/low HP still force it above).
+				run.gate_leave = t_now
+				log((run.boss_killed or run.objectives.DefeatBoss == true)
+					and "gate hold: boss defeated, leaving" or "gate hold: boss alive, going out")
 			end
 		end
 		-- Hold as long as possible: only HP or R'shan makes us leave the door.

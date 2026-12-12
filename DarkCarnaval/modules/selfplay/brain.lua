@@ -727,8 +727,8 @@ local function stage_step(hero)
 	-- from him until he is out of reach.
 	local gate_open_now = DCSP.backstage_open()
 	local rs_npc, rs_pos, rs_dist = DCSP.plates.find_roshan_any(hero)
-	if gate_open_now and rs_npc and rs_dist <= 1100 then
-		local door = DCSP.run.arrow or DCSP.exit_spot(hero, true) or DCSP.hint_spot(hero)
+	if rs_npc and rs_dist <= (gate_open_now and 1400 or 1200) then
+		local door = gate_open_now and (DCSP.run.arrow or DCSP.exit_spot(hero, true) or DCSP.hint_spot(hero)) or nil
 		if door then
 			-- Direction from the arena side through the arch: stage start -> door.
 			local base = DCSP.run.safe or DCSP.run.stage_start_pos or pos
@@ -752,9 +752,8 @@ local function stage_step(hero)
 				return true
 			end
 		end
-	end
-	if rs_npc and rs_dist <= 900 and not gate_open_now and not DCSP.run.backstage_since
-		and not DCSP.run.in_vestibule then
+		-- No usable door (closed gate, or the open arrow is hidden): flee directly away from
+		-- R'shan. This must not depend on the exit state — his grab one-shots even a tank.
 		local z = pos.z
 		local dx, dy = pos.x - rs_pos.x, pos.y - rs_pos.y
 		local base = math.atan(dy, dx)

@@ -1155,7 +1155,13 @@ local function combat_step(hero, units, goal, pull, anchor, goal_final, exit_rus
 	end
 	-- Base-class override: a hero behavior may replace the generic attack positioning
 	-- (Axe dives into the densest pack while healthy, then yields to the shared cautious logic).
-	if not exit_rush and behavior and behavior.attack_step
+	-- Never let an aggressive behavior override a live R'shan window: his grab one-shots tanks.
+	local roshan_close = false
+	if DCSP.plates and DCSP.plates.find_roshan_any then
+		local _, _, rd = DCSP.plates.find_roshan_any(hero)
+		roshan_close = rd ~= nil and rd <= 1200
+	end
+	if not exit_rush and not roshan_close and behavior and behavior.attack_step
 		and behavior:attack_step(hero, units, target or nearest, HERO_STEP_API) then
 		return true
 	end

@@ -908,6 +908,7 @@ local function stage_step(hero)
 	local exit_reason
 	if not want_exit then
 		DCSP.run.exit_dec_sig = nil
+		DCSP.run.hold_log_sig = nil
 	else
 		local why = {}
 		if DCSP.run.arrow ~= nil then why[#why + 1] = "arrow" end
@@ -936,10 +937,14 @@ local function stage_step(hero)
 		DCSP.run.gate_hold_until, DCSP.run.gate_exit_goal = t_now + 2.5, exit_goal
 		-- Occupied the hold spot with enemies around: no loot runs at all. The door is where
 		-- every monster piles up, so stepping out for a coin is what gets the hero killed.
-		local hold_pt0 = DCSP.hold_spot(exit_goal, nil, true)
+		-- Ranged heroes hold a step back (the "bug" spot with line of sight to the door);
+		-- melee heroes hold the exit zone/arch line to body-block monsters.
+		local hero_ranged = NPC.IsRanged(hero) == true
+		local hold_arch = not hero_ranged
+		local hold_pt0 = DCSP.hold_spot(exit_goal, nil, hold_arch)
 		local near_foes = #DCSP.fight.enemies(hero, pos, 1800)
 		local close_foes = #DCSP.fight.enemies(hero, pos, 700)
-		local hold_guard = (not DCSP.run.gate_leave) and DCSP.hp_frac(hero) > 0.30 and not roshan_live
+		local hold_guard = (not DCSP.run.gate_leave) and DCSP.hp_frac(hero) > 0.40 and not roshan_live
 			and (near_foes >= 3 or close_foes > 0)
 		-- One line per distinct reason: explains every "why did he run to the exit?".
 		if exit_reason and DCSP.run.exit_dec_sig ~= exit_reason then
@@ -1029,10 +1034,24 @@ local function stage_step(hero)
 				tostring(DCSP.run.gate_leave ~= nil), hp_gate))
 		end
 		if not DCSP.run.gate_leave then
-			-- Survival first: hurt or R'shan at the gate -> commit to leaving immediately.
-			-- No debounce here: HP hovering around 30% used to reset the timer every frame
-			-- and the bot could never decide at the doorway.
-			if hp_gate <= 0.30 then
+			-- Leave the open door immediately only after a boss kill / minigame. On an ordinary
+			-- monster stage hold the exit zone and fight until HP < 40% or R'shan arrives.
+			local enc_now = (DCSP.run.encounter or ""):lower()
+			local phase_left = DCSP.phase_left()
+			local timer_done = phase_left ~= nil and phase_left <= 0
+			local is_minigame = enc_now:find("^bonus_", 1, true) ~= nil
+				or enc_now:find("^sideshow_", 1, true) ~= nil
+				or enc_now:find("^minigame_", 1, true) ~= nil
+			if is_minigame and (open or (gate_open and (timer_done
+				or (DCSP.run.objectives and DCSP.run.objectives.Survive == true)))) then
+				DCSP.run.gate_leave = t_now
+				DCSP.dev_log("exit: gate leave", "minigame",
+					string.format("enc=%s phase=%s", enc_now, tostring(phase_left)))
+			elseif DCSP.run.boss_killed then
+				DCSP.run.gate_leave = t_now
+				DCSP.dev_log("exit: gate leave", "boss_killed",
+					string.format("phase=%s near=%d close=%d", tostring(phase_left), near_foes, close_foes))
+			elseif hp_gate <= 0.40 then
 				DCSP.run.gate_leave = t_now
 				DCSP.dev_log("exit: gate leave", "low_hp",
 					string.format("hp=%.2f near=%d close=%d", hp_gate, near_foes, close_foes))
@@ -1046,7 +1065,6 @@ local function stage_step(hero)
 				-- Boss room: leave immediately after the KILL, not merely because a timed exit
 				-- opened while the boss was still alive or the stage once had a boss objective.
 				local boss_dead = DCSP.run.boss_killed or DCSP.run.boss_killed_at
-					or (DCSP.run.objectives and DCSP.run.objectives.DefeatBoss == true)
 				if boss_dead then
 					-- Give the freshly dropped boss coins one short extra beat to become
 					-- targetable instead of rushing out.
@@ -1066,7 +1084,14 @@ local function stage_step(hero)
 			DCSP.run.gate_hold_since = DCSP.run.gate_hold_since or t_now
 			-- Open gate: stand on the arch line (just before the zone that already counts as
 			-- "behind the exit"), not on the staging point picked while the door was closed.
-			local hold_pt = DCSP.hold_spot(exit_goal, nil, true)
+			local hold_pt = DCSP.hold_spot(exit_goal, nil, hold_arch)
+			if DCSP.run.hold_log_sig ~= (hero_ranged and "ranged" or "melee") then
+				DCSP.run.hold_log_sig = hero_ranged and "ranged" or "melee"
+				DCSP.dev_log("exit: holding at gate", hero_ranged and "ranged" or "melee",
+					string.format("pt=%.0f,%.0f hp=%.2f near=%d close=%d rosh=%s dR=%s",
+						hold_pt.x, hold_pt.y, hp_gate, near_foes, close_foes, tostring(roshan_live),
+						roshan_dist == math.huge and "inf" or string.format("%.0f", roshan_dist or -1)))
+			end
 			local hold_d = (hold_pt - pos):Length2D()
 			local exit_d = (exit_goal - pos):Length2D()
 			local line_d = (hold_pt - exit_goal):Length2D()

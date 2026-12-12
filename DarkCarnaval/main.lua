@@ -27,6 +27,9 @@ end
 -- NOTE: a true global on purpose — embedded modules and the main chunk are separate scopes
 -- in this file, and module locals are not visible across module boundaries.
 local __pchan = {sig = nil, since = 0, cf = nil, ch = nil, cv = false}
+-- Hero-specific permission to act while a channel-like ability is active (Crystal Maiden
+-- with Aghanim's Scepter during Freezing Field). main only checks; the hero module sets it.
+local __channel_override = {hero = nil, until_t = 0}
 
 function __reset_pchan()
 	__pchan.sig, __pchan.since = nil, 0
@@ -35,6 +38,7 @@ end
 
 function __hero_channel_like(hero)
 	if not hero then return false end
+	if hero == __channel_override.hero and os.clock() < __channel_override.until_t then return false end
 	local f = GlobalVars.GetFrameCount()
 	if __pchan.cf == f and __pchan.ch == hero then return __pchan.cv end
 	-- Native channels are always trustworthy.
@@ -94,6 +98,10 @@ local ENV = {
 	version = DC_VERSION,
 	reset_pchan = __reset_pchan,
 	hero_channel_like = __hero_channel_like,
+	channel_override = function(hero, seconds)
+		__channel_override.hero = hero
+		__channel_override.until_t = os.clock() + math.max(0.5, tonumber(seconds) or 1)
+	end,
 }
 
 

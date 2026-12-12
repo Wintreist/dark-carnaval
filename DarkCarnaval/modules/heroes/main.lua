@@ -7,6 +7,7 @@ local HERO_ORDER = {
 	"troll_warlord",
 	"venomancer",
 	"dark_seer",
+	"crystal_maiden",
 	"kunkka",
 	"axe",
 	"legion_commander",

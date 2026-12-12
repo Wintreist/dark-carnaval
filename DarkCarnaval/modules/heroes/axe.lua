@@ -69,20 +69,25 @@ return function(env)
 		end
 		if cap then return api.cast_target(ability, cap.npc) end
 
-		-- No boss/captain in range: spend the ultimate only on a real monster clump.
-		-- Single-target finishing is not worth it in this event; 7+ bodies is.
+		-- No boss in range: press the ultimate on a cluster of 5+ bodies, where a captain
+		-- counts as a body too (1 captain + 4 monsters is a 5-body cluster). A cluster of
+		-- 3+ captains is already handled above; bosses are separate targets, never fillers.
+		local function is_body(u)
+			return fight.is_monster_plus ~= nil and fight.is_monster_plus(u)
+				and not fight.is_boss_target(u)
+		end
 		local best, best_n, best_hp
 		for _, u in ipairs(ctx.units) do
-			if fight.is_monster(u) then
+			if is_body(u) then
 				local d = fight.dist(hx, hy, u.x, u.y)
 				if d <= reach_of(u) then
 					local n = 0
 					for _, v in ipairs(ctx.units) do
-						if fight.is_monster(v) and fight.dist(u.x, u.y, v.x, v.y) <= 340 then
+						if is_body(v) and fight.dist(u.x, u.y, v.x, v.y) <= 340 then
 							n = n + 1
 						end
 					end
-					if n >= 7 then
+					if n >= 5 then
 						local hp = Entity.GetHealth(u.npc) or math.huge
 						if not best_n or n > best_n or (n == best_n and hp < best_hp) then
 							best, best_n, best_hp = u, n, hp

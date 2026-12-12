@@ -14415,31 +14415,27 @@ local function stage_step(hero)
 		-- Occupied the hold spot with enemies around: no loot runs at all. The door is where
 		-- every monster piles up, so stepping out for a coin is what gets the hero killed.
 		local hold_pt0 = hold_spot(exit_goal)
-		local near_foes = #fight.enemies(hero, pos, 1800)
-		local close_foes = #fight.enemies(hero, pos, 700)
-		local hold_guard = (not run.gate_leave) and hp_frac(hero) > 0.30 and not roshan_live
-			and (near_foes >= 3 or close_foes > 0)
 		-- Post-kill boss coin sweep (controlled by UI toggle "Loot Boss Coins"):
-		-- grab dropped boss coins / bonus lives / affixes within 2200u right after boss death (up to 9.5s cap)
-		-- before rushing into the backstage exit! NEVER stop for coins if R'shan is alive!
+		-- grab dropped boss coins / bonus lives / affixes within 2200u right after boss death
+		-- BEFORE the boss-room auto-exit. NEVER stop for coins if a captain/boss is alive.
 		local boss_just_died = (not roshan_live) and (run.boss_killed or run.objectives.DefeatBoss == true)
 			and (ui.boss_coins and ui.boss_coins:Get())
 		if boss_just_died and not run.boss_killed_at then run.boss_killed_at = t_now end
-		if boss_just_died and finale_phase ~= 3 and not hold_guard
+		if boss_just_died and finale_phase ~= 3
 			and not captain_or_boss_alive(hero, 2400)
-			and (t_now - (run.boss_killed_at or t_now)) < 9.5 and hp_frac(hero) > 0.25 then
+			and (t_now - (run.boss_killed_at or t_now)) < 20 and hp_frac(hero) > 0.25 then
 			local b_coin, b_info = nearest_pickup(hero, 2200, {fast = true, coins_only = true, safe_only = true, include_physical = true})
 			-- A coin sitting safely inside the Puppet King's ring is fair game; nothing else is worth it while spotlighting
 			local in_spot_ok = (not spot.active) or (b_info and spot.point_inside(b_info.pos.x, b_info.pos.y, 44))
 			if b_coin and b_info and in_spot_ok then
 				local near_threat = fight.enemies(hero, pos, 420)
-				-- Even at high HP, do not walk through a surrounding pack just for coins.
-				if #near_threat == 0 or (hp_frac(hero) > 0.50 and #near_threat <= 2) then
+				-- Boss coins are worth a short detour even with a few remaining mobs.
+				if #near_threat == 0 or (hp_frac(hero) > 0.45 and #near_threat <= 4) then
 					if plates.approach_pickup(hero, b_coin, b_info, 3.2) then
 						return true
 					end
 				end
-			elseif (t_now - (run.boss_killed_at or t_now)) < 0.85 and run.last_boss_pos
+			elseif (t_now - (run.boss_killed_at or t_now)) < 2.0 and run.last_boss_pos
 				and (run.last_boss_pos - pos):Length2D() < 850 and #fight.enemies(hero, pos, 500) == 0 then
 				-- Short moment for boss death coin fountain to finish landing
 				run.next_pickup_scan = 0

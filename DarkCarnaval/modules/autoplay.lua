@@ -514,10 +514,9 @@ local function ticket_score(name)
 	return total
 end
 
--- Stable sort: when ticket farming is on, heroes whose ticket set we own less of go
--- first. Used both by the normal ticket order and inside the "Pick Diff 5+" roster.
+-- Stable sort by ticket deficit: the hero whose ticket set we own less of goes first.
+-- Pure helper: callers decide when ticket farming applies.
 local function sort_by_tickets(out)
-	if not (ui.farm_tickets and ui.farm_tickets:Get()) or not next(tickets.counts) then return out end
 	local scored = {}
 	for i, name in ipairs(out) do
 		scored[#scored + 1] = {name = name, score = ticket_score(name) or 1e9, idx = i}
@@ -531,38 +530,58 @@ local function sort_by_tickets(out)
 	return sorted
 end
 
--- "Pick Diff 5+ Heroes": the FULL event roster minus heroes that already beat
--- Difficulty 5+. Not the user's checked list. Returns the next hero to pick
--- (nil when every available hero is done) plus the full list for retries when a
--- teammate takes the first one. Ticket farming still ranks these candidates.
-local function diff5_pick_hero()
-	if not (ACH and ACH.mode_diff5_pick == true) then return nil end
-	-- This is an auto-pick mode: manual play keeps the normal order/planning.
-	if not (ui.auto_pick and ui.auto_pick:Get()) then return nil end
-	local out = {}
+-- Take a list of heroes and return the one with the least-owned ticket set.
+-- The sorted list is returned too, so auto-pick can keep the same order when the
+-- first hero is taken by a teammate.
+local function pick_scarce_ticket(list)
+	local sorted = sort_by_tickets(list or {})
+	return sorted[1], sorted
+end
+
+-- "Pick Diff 5+" has an effect only at Difficulty 5+ and with auto-pick enabled.
+local function diff5_pick_active()
+	if not (ACH and ACH.mode_diff5_pick == true) then return false end
+	if not (ui.auto_pick and ui.auto_pick:Get()) then return false end
+	local ok, d = pcall(function()
+		return STATS and STATS.read_difficulty and STATS.read_difficulty()
+	end)
+	return ok and (tonumber(d) or 0) >= 5
+end
+
+-- Candidate list for auto-pick:
+--   1) full event roster, locked heroes removed;
+--   2) "Pick Diff 5+" + current difficulty >= 5: remove heroes that already beat 5+;
+--      if nothing is left, fall back to the normal order;
+--   3) otherwise: only checked heroes, in the checked-list order (old auto-pick).
+local function autopick_candidates()
+	local unlocked = {}
 	for _, name in ipairs(ORDER) do
-		if HEROES[name] and not ACH.has_diff5(name) and is_unlocked(name) then
+		if HEROES[name] and is_unlocked(name) then unlocked[#unlocked + 1] = name end
+	end
+	if diff5_pick_active() then
+		local out = {}
+		for _, name in ipairs(unlocked) do
+			if not ACH.has_diff5(name) then out[#out + 1] = name end
+		end
+		if #out > 0 then return out end
+	end
+	local out, seen = {}, {}
+	for _, name in ipairs(hero_order()) do
+		if not seen[name] and HEROES[name] and is_unlocked(name) then
 			out[#out + 1] = name
+			seen[name] = true
 		end
 	end
-	out = sort_by_tickets(out)
-	return out[1], out
+	return out
 end
 
--- Same as hero_order, but when farming scarce tickets the checked heroes are
--- re-sorted: the hero whose ticket set is the least-owned goes first.
-local function ticket_pick_order()
-	return sort_by_tickets(hero_order())
-end
-
--- Unified auto-pick order:
---   1) "Pick Diff 5+"  -> full roster without already-cleared heroes;
---   2) ticket farming  -> checked heroes sorted by least-owned tickets;
---   3) otherwise       -> the user's checked list.
+-- Unified auto-pick order: candidate list, then (with ticket farming on) the
+-- least-owned-ticket hero first.
 local function pick_order()
-	local hero, d5 = diff5_pick_hero()
-	if hero then return d5 end
-	return ticket_pick_order()
+	local list = autopick_candidates()
+	if not (ui.farm_tickets and ui.farm_tickets:Get()) then return list end
+	local _, sorted = pick_scarce_ticket(list)
+	return sorted
 end
 
 -- First hero in the ticket order that can actually be picked (unlocked).
@@ -591,7 +610,7 @@ end
 local preview_hero, preview_at = nil, 0
 local function log_pick_preview()
 	local farm = ui.farm_tickets and ui.farm_tickets:Get()
-	local d5 = ACH and ACH.mode_diff5_pick == true and ui.auto_pick and ui.auto_pick:Get()
+	local d5 = diff5_pick_active()
 	if not farm and not d5 then return end
 	if farm and not next(tickets.counts) then return end
 	local t = os.time()
@@ -769,7 +788,7 @@ local function ticket_unlock_target()
 		if os.time() - (tickets.wait_since or os.time()) < 5 then return nil end
 		return nil
 	end
-	local top = ticket_pick_order()[1]
+	local top = pick_scarce_ticket(hero_order())
 	local hero = top and HEROES[top]
 	if hero and hero.unlock and gc.unlocked[hero.unlock] ~= true then
 		return top

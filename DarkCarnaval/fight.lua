@@ -648,14 +648,11 @@ function fight.spell_info(ability)
 		delay = Ability.GetCastPoint(ability, false) or Ability.GetCastPoint(ability, true) or 0,
 		range = Ability.GetCastRange(ability) or 0,
 	}
-	-- A hero module owns this exact ability: keep its shape available and let the
-	-- module's cast hook decide when/where to press it (never generic aiming).
-	local hook = ability_hook(ability_name)
-	if hook then
-		info.kind = "hook"
-		sc[idx] = {lvl = lvl, flags = flags, until_t = now_c + 0.45, info = info}
-		return info
-	end
+	-- A hero module owns this exact ability: its cast hook decides when/where to press it.
+	-- Keep deriving the generic kind as a fallback: hooks may decline (return nil) on a target
+	-- they do not want, and the generic caster must still be able to use the spell (e.g. an
+	-- ultimate on a boss when the kill-threshold rule does not apply).
+	if ability_hook(ability_name) then info.has_hook = true end
 	if ability_name:find("counter_helix", 1, true) and info.radius <= 0 then
 		info.radius = 275
 	end
@@ -774,6 +771,12 @@ function fight.spell_info(ability)
 	elseif has(flags, B_NO_TARGET) then
 		info.kind = info.radius > 0 and "around" or "buff"
 	else
+		if info.has_hook then
+			-- Hook-only ability (no generic target shape): let the hero module handle it.
+			info.kind = "hook"
+			sc[idx] = {lvl = lvl, flags = flags, until_t = now_c + 0.45, info = info}
+			return info
+		end
 		sc[idx] = {lvl = lvl, flags = flags, until_t = now_c + 0.45, info = false}
 		return nil
 	end

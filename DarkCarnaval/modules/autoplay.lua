@@ -356,6 +356,8 @@ local tickets = {
 local pick = {tried = {}, current = nil, since = 0, done = false, ready_sent = false, ready_at = 0,
 	selection_since = 0}
 local post = {in_match_since = nil, saw_in_progress = false, end_seen_at = nil, next_dc = 0, tries = 0, next_ui_scan = 0}
+-- Post-game/menu frame profiler (the in-game Self-Play profiler cannot see menu freezes).
+local menu_perf = {until_t = 0, next_t = 0, err_seen = {}}
 
 local function now() return os.clock() end
 
@@ -1164,7 +1166,7 @@ end
 local was_selecting = false
 local manual = false
 
-function autoplay.OnFrame()
+local function autoplay_frame_body()
 	local t = now()
 	-- Right after issuing our own disconnect the client is in the middle of the
 	-- network teardown: skip all engine calls for a few seconds.
@@ -1366,10 +1368,47 @@ function autoplay.OnFrame()
 	end
 end
 
+local function menu_perf_log(t0, ms)
+	if not (Log and Log.Write) then return end
+	local t = os.clock()
+	local ok_ig, ig = pcall(Engine.IsInGame)
+	local ok_st, st = pcall(GameRules.GetGameState)
+	local ok_mem, mem = pcall(collectgarbage, "count")
+	-- Always surface a visibly slow frame, even outside the post-game window.
+	if ms >= 120 then
+		Log.Write(string.format("[PerfMenu] SLOW %.0fms in_game=%s state=%s level=%s selecting=%s gc=%s unlock=%s tickets=%s",
+			ms, tostring(ok_ig and ig), tostring(ok_st and st), tostring(level_is_camp()),
+			tostring(was_selecting), tostring(gc.known), tostring(gc.need_unlock),
+			tostring(next(tickets.counts) ~= nil)))
+	end
+	if t >= menu_perf.until_t or t < menu_perf.next_t then return end
+	menu_perf.next_t = t + 3.0
+	Log.Write(string.format("[PerfMenu] frame %.0fms in_game=%s state=%s level=%s selecting=%s gc=%s unlock=%s tickets=%s mem=%sKB",
+		ms, tostring(ok_ig and ig), tostring(ok_st and st), tostring(level_is_camp()),
+		tostring(was_selecting), tostring(gc.known), tostring(gc.need_unlock),
+		tostring(next(tickets.counts) ~= nil), ok_mem and string.format("%.0f", mem) or "?"))
+end
+
+function autoplay.OnFrame()
+	local t0 = os.clock()
+	local ok, err = pcall(autoplay_frame_body)
+	local ms = (os.clock() - t0) * 1000
+	if not ok then
+		local key = tostring(err)
+		if not menu_perf.err_seen[key] then
+			menu_perf.err_seen[key] = true
+			if Log and Log.Write then Log.Write("[PerfMenu] OnFrame error: " .. key) end
+		end
+	end
+	menu_perf_log(t0, ms)
+end
+
 function autoplay.OnGameEnd()
 	reset_post()
 	post.match_id = nil
 	post.frame_next = nil
+	-- Keep the menu profiler running for a while after the match: the hard freezes happen here.
+	menu_perf.until_t, menu_perf.next_t = os.clock() + 180, 0
 	was_selecting = false
 	-- The just-finished match changed cogs/tickets: never re-use the pre-game snapshot.
 	gc.known, gc.saved = false, false

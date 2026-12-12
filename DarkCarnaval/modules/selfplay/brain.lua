@@ -2728,8 +2728,10 @@ local function perf_flush()
 	-- Use the latched kill time, not the live `killed` flag: HUD objective rows can flicker and
 	-- reset boss_killed for a tick right after the kill, which used to close the profiler window.
 	local boss_window = DCSP.run.boss_killed_at
-		and (DCSP.now() - DCSP.run.boss_killed_at <= 30)
-	if not boss_window or not (DCSP.dev_mode() or (DCSP.ui.debug and DCSP.ui.debug:Get())) then
+		and (DCSP.now() - DCSP.run.boss_killed_at <= 60)
+	-- Diagnostic builds intentionally log this short window even without Developer Mode: the
+	-- profiler kept being disabled by menu/dev-mode state, so the freeze could never be measured.
+	if not boss_window then
 		for k, p in pairs(DCSP.perf) do
 			if type(p) == "table" then p.sum, p.max, p.n = 0, 0, 0 end
 		end

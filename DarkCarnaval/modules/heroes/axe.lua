@@ -26,17 +26,34 @@ return function(env)
 		local radius = (info.radius and info.radius > 0) and info.radius or 350
 		local n = 0
 		for _, u in ipairs(ctx.units) do
-			if fight.dist(hx, hy, u.x, u.y) <= radius + (u.hull or 0) then n = n + 1 end
+			local d = fight.dist(hx, hy, u.x, u.y)
+			if d <= radius + (u.hull or 0) then
+				n = n + 1
+				-- Boss override: Call is allowed on a boss even if it stands alone.
+				if fight.is_boss_target(u) then return api.cast_self(ability) end
+			end
 		end
 		if n >= 3 then return api.cast_self(ability) end
 		return nil
 	end
 
 	local function cast_culling_blade(ability, ctx, info, api)
-		local threshold = special(ability, {"kill_threshold", "threshold", "kill_damage"})
-		if not threshold then return nil end
 		local hx, hy = fight.origin(ctx.hero)
 		local range = (info.range or 0) + NPC.GetCastRangeBonus(ctx.hero)
+		-- Boss override: any ability is allowed on a final boss. Culling Blade is used for
+		-- damage even when it cannot kill (the normal kill-threshold rule otherwise blocks it).
+		local boss, boss_hp
+		for _, u in ipairs(ctx.units) do
+			local d = fight.dist(hx, hy, u.x, u.y)
+			if d <= range + 40 and fight.is_boss_target(u) then
+				local hp = Entity.GetHealth(u.npc) or math.huge
+				if not boss_hp or hp < boss_hp then boss, boss_hp = u, hp end
+			end
+		end
+		if boss then return api.cast_target(ability, boss.npc) end
+
+		local threshold = special(ability, {"kill_threshold", "threshold", "kill_damage"})
+		if not threshold then return nil end
 		local best, best_hp
 		for _, u in ipairs(ctx.units) do
 			local d = fight.dist(hx, hy, u.x, u.y)

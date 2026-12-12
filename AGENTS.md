@@ -39,6 +39,7 @@ DarkCarnaval/
     heroes/                   -- герой-специфичная логика
       sniper.lua              -- Assassinate: шестерёнка у «Скилы в бою»
       arc_warden.lua          -- Flux/Magnetic Field/Spark Wraith/Runic Infusion + Tempest Double
+      troll_warlord.lua       -- Battle Trance только при HP < 40%
 docs/
   MODULES.md                  -- устройство модулей и updater
   UPSTREAM.md                 -- процесс обновления upstream

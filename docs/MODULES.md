@@ -19,7 +19,18 @@
     ach.lua                   -- достижения: сувениры/реликвии/Diff 5+
     update.lua                -- панель обновлений + MANIFEST_URL
     modules/
-      selfplay.lua
+      selfplay.lua                -- bootstrap: собирает DCSP и подключает под-модули
+      selfplay/
+        ui.lua                    -- тексты и меню Self-Play
+        state.lua                 -- run, now/log, perf, set_task
+        dodger.lua                -- координация со встроенным доджером Umbrella
+        orders.lua                -- ордера, move_to, walk_to, диалоги
+        hud.lua                   -- HUD-цели, события, level-up
+        world.lua                 -- сканы мира, A*, дроп, аванпосты, диалоги
+        combat.lua                -- боевой шаг, касты, додж, spotlight
+        objectives.lua            -- опциональные цели
+        sideshows.lua             -- Globe/Rope/Cannon/Brawl и сбор наград
+        brain.lua                 -- stage_step, think, питомцы, On*-колбэки
       autoplay.lua
       build.lua
       stats.lua
@@ -63,6 +74,43 @@ end
 ```
 
 `main.lua` создаёт общий `ENV` и подключает всё через `require`.
+
+## Self-Play и DCSP
+
+`modules/selfplay.lua` — тонкий загрузчик. Он создаёт таблицу `DCSP`, кладёт в неё
+общие библиотеки (`fight`, `shared`, `ui`, `PAGES`, …) и последовательно
+подключает под-модули из `modules/selfplay/`:
+
+```lua
+load("state")
+load("dodger")
+load("orders")
+load("hud")
+load("world")
+load("combat")
+load("objectives")
+load("sideshows")
+load("brain")
+```
+
+Каждый под-модуль — фабрика `function(env, DCSP)`. Всё, что нужно другим
+модулям, экспортируется в `DCSP` в конце модуля:
+
+```lua
+DCSP.run = run
+DCSP.now = now
+DCSP.combat_step = combat_step
+```
+
+Внутри модуля собственные функции остаются локальными и вызывают друг друга
+напрямую; обращения к чужим модулям идут через `DCSP.<name>`. Изменяемые
+разделяемые значения (`path_length`, `walk_to`, `fight_step`, `sustain`,
+`pick_skirt_detour`) пишутся и читаются только через `DCSP`, чтобы не
+рассинхронизировать локальную копию и `DCSP`.
+
+Порядок загрузки важен: модуль может пользоваться только тем, что уже
+экспортировали предыдущие модули. Новый под-модуль добавляется в конец списка
+`load(...)` и получает `DCSP` первым аргументом.
 
 ## Герой-модули
 

@@ -630,7 +630,7 @@ end
 
 local function chosen_hero()
 	if pick.current then return pick.current end
-	local o = hero_order()
+	local o = (ui.farm_tickets and ui.farm_tickets:Get()) and pick_order() or hero_order()
 	for _, name in ipairs(o) do
 		if is_unlocked(name) then return name end
 	end
@@ -784,7 +784,33 @@ local function has_unlocked_diff5_target()
 	return false
 end
 
+-- Farm Scarce Tickets: the top ticket hero must actually be pickable. If it is locked and we
+-- can afford the cog unlock, buy exactly that hero before auto-pick picks a worse unlocked one.
+local function ticket_unlock_target()
+	if not (ui.farm_tickets and ui.farm_tickets:Get()) then return nil end
+	if not gc.known then return nil end
+	if not next(tickets.counts) then
+		-- Wait up to 5s for the ticket inventory; never spend cogs on a guess.
+		if os.time() - (tickets.wait_since or os.time()) < 5 then return nil end
+		return nil
+	end
+	local top = pick_order()[1]
+	local hero = top and HEROES[top]
+	if hero and hero.unlock and gc.unlocked[hero.unlock] ~= true then
+		return top
+	end
+	return nil
+end
+
 local function next_unlock()
+	-- Ticket farming has priority: unlocking a random checked hero while the best ticket hero
+	-- stays locked would not improve the farm. Wait for the ticket inventory first (max 5s).
+	if ui.farm_tickets and ui.farm_tickets:Get() and not next(tickets.counts)
+		and os.time() - (tickets.wait_since or os.time()) < 5 then
+		return nil
+	end
+	local ft = ticket_unlock_target()
+	if ft then return ft end
 	local ord = hero_order()
 	-- When Diff 5+ rotation is active, prioritize unlocking locked heroes that haven't beaten Diff 5+ yet!
 	if ACH and ACH.diff5_mode and ACH.diff5_mode() then
@@ -819,11 +845,12 @@ local function upgrade_step()
 		return
 	end
 	local want_diff5_buy = ACH and ACH.diff5_mode and ACH.diff5_mode() and ACH.mode_diff5_autobuy and not has_unlocked_diff5_target()
-	if (ui.unlock:Get() or want_diff5_buy) and gc.cogs >= UNLOCK_COST then
+	local farm_buy = ticket_unlock_target() ~= nil
+	if (ui.unlock:Get() or want_diff5_buy or farm_buy) and gc.cogs >= UNLOCK_COST then
 		local name = next_unlock()
 		if name and HEROES[name] and (HEROES[name].id or 0) > 0 then
 			dev_log("[DCAutoplay] Покупаем героя " .. name
-				.. (want_diff5_buy and " (для 5+ сложности)" or ""))
+				.. (farm_buy and " (лучший по билетам)" or (want_diff5_buy and " (для 5+ сложности)" or "")))
 			pick.unlock_sent_at = now()
 			send_gc("CMsgClientToGCDarkCarnivalPurchaseHeroUnlock", {hero_id = HEROES[name].id}, MSG.unlock, MSG.unlock_reply)
 			return
@@ -1272,7 +1299,7 @@ function autoplay.OnFrame()
 	was_selecting = selecting
 	if not selecting then return end
 
-	if ui.apply:Get() or ui.buy_points:Get() or ui.unlock:Get() or (ACH and ACH.diff5_mode and ACH.diff5_mode() and ACH.mode_diff5_autobuy) then
+	if ui.apply:Get() or ui.buy_points:Get() or ui.unlock:Get() or (ui.farm_tickets and ui.farm_tickets:Get()) or (ACH and ACH.diff5_mode and ACH.diff5_mode() and ACH.mode_diff5_autobuy) then
 		upgrade_step()
 	end
 	-- When farming scarce tickets, wait briefly for the ticket inventory before
@@ -1285,8 +1312,11 @@ function autoplay.OnFrame()
 	end
 	-- Unlock purchases must finish BEFORE auto-pick: wait for cogs/unlocks, send the
 	-- purchase, then wait for the fresh points reply that lists the new hero.
+	local farm_unlock_pending = (ui.farm_tickets and ui.farm_tickets:Get())
+		and (not gc.known or ticket_unlock_target() ~= nil)
 	local want_unlock = ui.unlock:Get()
 		or (ACH and ACH.diff5_mode and ACH.diff5_mode() and ACH.mode_diff5_autobuy)
+		or farm_unlock_pending
 	local unlock_busy = false
 	if pick.unlock_sent_at then
 		if gc.pending == MSG.unlock or not gc.known then

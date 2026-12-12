@@ -219,6 +219,7 @@ local function read_hud()
 		DCSP.run.backstage_open = true
 	elseif DCSP.run.had_boss_obj and out.DefeatBoss == nil and out.Survive == nil and out.GetBackstage == false then
 		-- Boss objective row was replaced by GetBackstage after boss kill: gate is OPEN!
+		if not DCSP.run.boss_killed then DCSP.run.boss_killed_at = DCSP.now() end
 		DCSP.run.boss_killed = true
 		DCSP.run.backstage_open = true
 	elseif DCSP.run.had_survive_obj and out.Survive == nil and out.DefeatBoss == nil and out.GetBackstage == false then

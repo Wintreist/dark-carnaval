@@ -2695,7 +2695,11 @@ end
 
 local function count_tbl(t)
 	local n = 0
-	if t then for _ in pairs(t) do n = n + 1 end end
+	if type(t) == "table" then
+		for _k in pairs(t) do
+			n = n + 1
+		end
+	end
 	return n
 end
 
@@ -2703,10 +2707,14 @@ local function perf_flush()
 	local t = os.clock()
 	if t < (DCSP.perf.next or 0) then return end
 	DCSP.perf.next = t + 2.0
-	-- Only around a boss kill, so normal play does not spam the log.
-	local boss_window = DCSP.run.boss_room
-		and (DCSP.run.boss_killed or (DCSP.run.objectives and DCSP.run.objectives.DefeatBoss == true))
-		and DCSP.run.boss_killed_at
+	-- Only around a boss kill, so normal play does not spam the log. Derive the kill time here
+	-- as well: the final boss objective row can disappear without ever reporting DefeatBoss=true,
+	-- which left boss_killed_at nil and silently disabled the profiler.
+	local killed = DCSP.run.boss_killed or (DCSP.run.objectives and DCSP.run.objectives.DefeatBoss == true)
+	if killed and not DCSP.run.boss_killed_at then DCSP.run.boss_killed_at = DCSP.now() end
+	-- Use the latched kill time, not the live `killed` flag: HUD objective rows can flicker and
+	-- reset boss_killed for a tick right after the kill, which used to close the profiler window.
+	local boss_window = DCSP.run.boss_killed_at
 		and (DCSP.now() - DCSP.run.boss_killed_at <= 30)
 	if not boss_window or not (DCSP.dev_mode() or (DCSP.ui.debug and DCSP.ui.debug:Get())) then
 		for k, p in pairs(DCSP.perf) do
@@ -2728,11 +2736,14 @@ local function perf_flush()
 		local l = DCSP.fight.entities()
 		if type(l) == "table" then ents = #l end
 	end
-	Log.Write(string.format(
+	local line = string.format(
 		"[Perf] upd %s | draw %s | hud %s | pickupAll %s | pickupScan %s | sideScan %s | spot %s | particles %s | particleMs %s | npcs %d ents %d rew %d haz %d fx %d",
 		get("upd"), get("draw"), get("hud"), get("pickup_all"), get("pickup_scan"),
 		get("side_scan"), get("spot_scan"), get("particle"), get("particle_ms"), npcs, ents,
-		count_tbl(DCSP.side.rewards), count_tbl(DCSP.side.hazards), count_tbl(DCSP.spot.particles)))
+		count_tbl(DCSP.side.rewards), count_tbl(DCSP.side.hazards), count_tbl(DCSP.spot.particles))
+	Log.Write(line)
+	-- Also keep it in the F8 bug-report buffer; the console may not be open during the lag.
+	if DCSP.shared and DCSP.shared.push_log then DCSP.shared.push_log(line) end
 	for k, p in pairs(DCSP.perf) do
 		if type(p) == "table" then p.sum, p.max, p.n = 0, 0, 0 end
 	end

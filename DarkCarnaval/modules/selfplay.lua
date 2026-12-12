@@ -8512,6 +8512,12 @@ local function optional_step(hero)
 			set_task("optional", "channel")
 			return true
 		end
+		-- A dodge/order interruption can leave a stale "attempt" that never started a channel.
+		-- Drop it so its try counter cannot permanently mark a live outpost as captured.
+		if run.channel_wait and not run.channel_wait.was_chan and run.channel_wait.npc
+			and now() > (run.channel_wait.until_t or 0) + 2.0 then
+			run.channel_wait = nil
+		end
 		if run.channel_wait and run.channel_wait.was_chan and run.channel_wait.npc then
 			local cw_prev = run.channel_wait
 			local chan_dur = now() - (cw_prev.chan_start or now())
@@ -8533,29 +8539,37 @@ local function optional_step(hero)
 			if not op_done(op) then inc_ops[#inc_ops + 1] = op end
 		end
 		if #inc_ops == 0 then run.outpost_goal = nil end
-		local free = nil
-		-- If we're standing right next to an UNATTENDED incomplete outpost (<= 480u, no ally within 260u), grab it ourselves!
-		local near_empty = closest(hero, inc_ops, function(npc) return held(npc, 260, hero) end)
-		if near_empty and (Entity.GetAbsOrigin(near_empty) - pos):Length2D() <= 480 then
-			free = near_empty
-		elseif party_on and #inc_ops > 0 then
-			local my_op = spot.assign_pads(hero, inc_ops, 200, 2600)
-			if my_op then
-				free = my_op
-			else
-				-- Only guard if teammates are actually near every outpost; otherwise grab the closest empty one!
-				if near_empty then
-					free = near_empty
+		-- Remember the outpost we were capturing before a dodge/interrupt. Returning to it has
+		-- priority over picking a different (nearer) one.
+		local goal = run.outpost_goal
+		if goal and (not Entity.IsEntity(goal) or not Entity.IsAlive(goal) or op_done(goal)) then
+			goal, run.outpost_goal = nil, nil
+		end
+		local free = goal
+		if not free then
+			-- If we're standing right next to an UNATTENDED incomplete outpost (<= 480u, no ally within 260u), grab it ourselves!
+			local near_empty = closest(hero, inc_ops, function(npc) return held(npc, 260, hero) end)
+			if near_empty and (Entity.GetAbsOrigin(near_empty) - pos):Length2D() <= 480 then
+				free = near_empty
+			elseif party_on and #inc_ops > 0 then
+				local my_op = spot.assign_pads(hero, inc_ops, 200, 2600)
+				if my_op then
+					free = my_op
 				else
-					local g_op = closest(hero, inc_ops)
-					if g_op then
-						run.outpost_goal = g_op
-						return spot.guard_perimeter(hero, Entity.GetAbsOrigin(g_op), 210, 460, "guard")
+					-- Only guard if teammates are actually near every outpost; otherwise grab the closest empty one!
+					if near_empty then
+						free = near_empty
+					else
+						local g_op = closest(hero, inc_ops)
+						if g_op then
+							run.outpost_goal = g_op
+							return spot.guard_perimeter(hero, Entity.GetAbsOrigin(g_op), 210, 460, "guard")
+						end
 					end
 				end
+			else
+				free = closest(hero, inc_ops, function(npc) return held(npc, 200, hero) end) or closest(hero, inc_ops)
 			end
-		else
-			free = closest(hero, inc_ops, function(npc) return held(npc, 200, hero) end) or closest(hero, inc_ops)
 		end
 		if free then
 			run.outpost_goal = free
@@ -8589,17 +8603,17 @@ local function optional_step(hero)
 			-- Right-clicking sends DOTA_UNIT_ORDER_ATTACK_TARGET: never MOVE_TO_TARGET (walked up forever, d=121, try=19),
 			-- and skip_clip so the hazard rewriter can't downgrade it into a plain move either.
 			local tries = (cw and cw.npc == free and cw.tries or 0) + 1
-			-- Fail-safe (user report: stood at the outpost for a whole minute, teammate had captured it,
-			-- no completion modifier ever appeared, bot re-issued interact 35 times and never left):
-			-- after 5 attempts with zero completion signal, treat the outpost as done for this run.
+			-- Fail-safe: only trust a real completion signal. If the attempts were interrupted
+			-- (dodger/stun) the outpost is still live — reset the counter and keep returning to it.
 			if tries >= 5 then
-				run.obj_done = run.obj_done or {}
-				run.obj_done[free] = true
+				if outpost_done(free) then
+					run.channel_wait = nil
+					run.outpost_goal = nil
+					set_task("optional", "outpost")
+					return true
+				end
+				tries = 0
 				run.channel_wait = nil
-				run.outpost_goal = nil
-				Log.Write(string.format("[SelfPlay] outpost: %d попыток без сигнала завершения — считаем захваченным, идём дальше", tries))
-				set_task("optional", "outpost")
-				return true
 			end
 			local can_spell = spell ~= nil and Ability.IsCastable(spell, NPC.GetMana(hero))
 			if can_spell and (tries % 3 == 0) then
@@ -14415,27 +14429,32 @@ local function stage_step(hero)
 		-- Occupied the hold spot with enemies around: no loot runs at all. The door is where
 		-- every monster piles up, so stepping out for a coin is what gets the hero killed.
 		local hold_pt0 = hold_spot(exit_goal)
+		local near_foes = #fight.enemies(hero, pos, 1800)
+		local close_foes = #fight.enemies(hero, pos, 700)
+		local hold_guard = (not run.gate_leave) and hp_frac(hero) > 0.30 and not roshan_live
+			and (near_foes >= 3 or close_foes > 0)
 		-- Post-kill boss coin sweep (controlled by UI toggle "Loot Boss Coins"):
-		-- grab dropped boss coins / bonus lives / affixes within 2200u right after boss death
-		-- BEFORE the boss-room auto-exit. NEVER stop for coins if a captain/boss is alive.
+		-- grab dropped boss coins / bonus lives / affixes within 2200u right after boss death (up to 9.5s cap)
+		-- before rushing into the backstage exit! NEVER stop for coins if R'shan is alive!
 		local boss_just_died = (not roshan_live) and (run.boss_killed or run.objectives.DefeatBoss == true)
 			and (ui.boss_coins and ui.boss_coins:Get())
 		if boss_just_died and not run.boss_killed_at then run.boss_killed_at = t_now end
-		if boss_just_died and finale_phase ~= 3
+		if boss_just_died and finale_phase ~= 3 and not hold_guard
 			and not captain_or_boss_alive(hero, 2400)
-			and (t_now - (run.boss_killed_at or t_now)) < 20 and hp_frac(hero) > 0.25 then
+			and (t_now - (run.boss_killed_at or t_now)) < 9.5 and hp_frac(hero) > 0.25 then
+			-- The boss just died: the pickup scan cache may still be from before the drop.
+			run.next_pickup_scan = 0
 			local b_coin, b_info = nearest_pickup(hero, 2200, {fast = true, coins_only = true, safe_only = true, include_physical = true})
 			-- A coin sitting safely inside the Puppet King's ring is fair game; nothing else is worth it while spotlighting
 			local in_spot_ok = (not spot.active) or (b_info and spot.point_inside(b_info.pos.x, b_info.pos.y, 44))
 			if b_coin and b_info and in_spot_ok then
 				local near_threat = fight.enemies(hero, pos, 420)
-				-- Boss coins are worth a short detour even with a few remaining mobs.
-				if #near_threat == 0 or (hp_frac(hero) > 0.45 and #near_threat <= 4) then
+				if #near_threat == 0 or hp_frac(hero) > 0.50 then
 					if plates.approach_pickup(hero, b_coin, b_info, 3.2) then
 						return true
 					end
 				end
-			elseif (t_now - (run.boss_killed_at or t_now)) < 2.0 and run.last_boss_pos
+			elseif (t_now - (run.boss_killed_at or t_now)) < 0.85 and run.last_boss_pos
 				and (run.last_boss_pos - pos):Length2D() < 850 and #fight.enemies(hero, pos, 500) == 0 then
 				-- Short moment for boss death coin fountain to finish landing
 				run.next_pickup_scan = 0
@@ -14486,12 +14505,15 @@ local function stage_step(hero)
 				run.gate_leave = t_now
 				log("gate hold: R'shan close, leaving")
 			elseif run.boss_room then
-				-- Boss room: the gate is open, so either the boss is dead or the
-				-- timer expired with it still alive. In both cases leave the doorway
-				-- (fight the boss on the way out; R'shan/low HP still force it above).
-				run.gate_leave = t_now
-				log((run.boss_killed or run.objectives.DefeatBoss == true)
-					and "gate hold: boss defeated, leaving" or "gate hold: boss alive, going out")
+				-- Boss room: leave immediately after the kill, but give the freshly dropped
+				-- boss coins one short extra beat to become targetable instead of rushing out.
+				local coin_grace = boss_just_died and (t_now - (run.boss_killed_at or t_now)) < 2.0
+					and not captain_or_boss_alive(hero, 2400)
+				if not coin_grace then
+					run.gate_leave = t_now
+					log((run.boss_killed or run.objectives.DefeatBoss == true)
+						and "gate hold: boss defeated, leaving" or "gate hold: boss alive, going out")
+				end
 			end
 		end
 		-- Hold as long as possible: only HP or R'shan makes us leave the door.

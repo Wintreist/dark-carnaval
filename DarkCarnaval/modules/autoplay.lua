@@ -15,6 +15,7 @@ if not ok_js then JSON_MOD = JSON end
 local PAGES = __require("assets.menu")
 local STATS = __require("assets.stats")
 local ACH = __require("assets.ach")
+local shared = __require("assets.shared")
 
 --#region Text
 local TEXT = {
@@ -1370,20 +1371,24 @@ end
 
 local function menu_perf_log(t0, ms)
 	if not (Log and Log.Write) then return end
+	local function write(line)
+		Log.Write(line)
+		if shared and shared.push_log then shared.push_log(line) end
+	end
 	local t = os.clock()
 	local ok_ig, ig = pcall(Engine.IsInGame)
 	local ok_st, st = pcall(GameRules.GetGameState)
 	local ok_mem, mem = pcall(collectgarbage, "count")
 	-- Always surface a visibly slow frame, even outside the post-game window.
 	if ms >= 120 then
-		Log.Write(string.format("[PerfMenu] SLOW %.0fms in_game=%s state=%s level=%s selecting=%s gc=%s unlock=%s tickets=%s",
+		write(string.format("[PerfMenu] SLOW %.0fms in_game=%s state=%s level=%s selecting=%s gc=%s unlock=%s tickets=%s",
 			ms, tostring(ok_ig and ig), tostring(ok_st and st), tostring(level_is_camp()),
 			tostring(was_selecting), tostring(gc.known), tostring(gc.need_unlock),
 			tostring(next(tickets.counts) ~= nil)))
 	end
 	if t >= menu_perf.until_t or t < menu_perf.next_t then return end
 	menu_perf.next_t = t + 3.0
-	Log.Write(string.format("[PerfMenu] frame %.0fms in_game=%s state=%s level=%s selecting=%s gc=%s unlock=%s tickets=%s mem=%sKB",
+	write(string.format("[PerfMenu] frame %.0fms in_game=%s state=%s level=%s selecting=%s gc=%s unlock=%s tickets=%s mem=%sKB",
 		ms, tostring(ok_ig and ig), tostring(ok_st and st), tostring(level_is_camp()),
 		tostring(was_selecting), tostring(gc.known), tostring(gc.need_unlock),
 		tostring(next(tickets.counts) ~= nil), ok_mem and string.format("%.0f", mem) or "?"))

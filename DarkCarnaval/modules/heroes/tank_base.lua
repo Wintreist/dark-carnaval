@@ -49,7 +49,49 @@ return function(env)
 		local hx, hy = hpos.x, hpos.y
 		local attack_range = (NPC.GetAttackRange(hero) or 150) + 90
 
-		-- Densest pack wins; captains/heroes/bosses get a strong priority bonus.
+		-- Never interrupt an attack wind-up: a fresh move/attack order restarts the swing and the
+		-- hero visibly winds up and cancels forever. This is the attack clock the generic combat
+		-- code already tracks from OnUnitAnimation.
+		local run = DCSP and DCSP.run
+		local anim = run and run.anim
+		if type(anim) == "table" and type(anim.t) == "number"
+			and t < anim.t + (anim.point or 0.3) + 0.03 then
+			return true
+		end
+
+		-- Targets inside our attack range take precedence over running into a farther pack:
+		-- moving away while a swing is pending is exactly how attacks get cancelled.
+		-- The current target is sticky so a re-order goes only when the target changes or the
+		-- hero actually stands idle with the order lost.
+		local reach_cap, reach_cap_hp, reach_any, reach_any_hp, keep
+		for _, u in ipairs(units) do
+			if Entity.IsAlive(u.npc) and not Entity.IsDormant(u.npc) then
+				local d = fight.dist(hx, hy, u.x, u.y)
+				if d <= attack_range + 100 then
+					local ehp = Entity.GetHealth(u.npc) or math.huge
+					if fight.is_captain_or_above(u) then
+						if not reach_cap_hp or ehp < reach_cap_hp then reach_cap, reach_cap_hp = u, ehp end
+					else
+						if not reach_any_hp or ehp < reach_any_hp then reach_any, reach_any_hp = u, ehp end
+					end
+					if u.npc == self._target then keep = u end
+				end
+			end
+		end
+		local pick = reach_cap or keep or reach_any
+		if pick then
+			local same = (self._target == pick.npc)
+			local idle = not NPC.IsAttacking(hero) and not NPC.IsRunning(hero)
+			self._last_pos, self._last_move_at = hpos, t
+			if not same or (idle and t - (self._last_order or 0) > 0.12) then
+				self._target, self._last_order = pick.npc, t
+				if api and api.attack then api.attack(pick.npc) end
+			end
+			return true
+		end
+
+		-- Nothing in reach: dive into the densest pack. Captains/heroes/bosses get a strong
+		-- priority bonus over ordinary creeps.
 		local best, best_sc
 		for _, u in ipairs(units) do
 			if Entity.IsAlive(u.npc) and not Entity.IsDormant(u.npc) then
@@ -65,43 +107,20 @@ return function(env)
 				if not best_sc or sc > best_sc then best, best_sc = u, sc end
 			end
 		end
-		if not best then return false end
-
-		local best_d = fight.dist(hx, hy, best.x, best.y)
-		if best_d > attack_range then
-			-- Yield to the shared pathing if the dive has not moved us for a while.
-			self._last_move_at = self._last_move_at or t
-			if self._last_pos and fight.dist(hpos.x, hpos.y, self._last_pos.x, self._last_pos.y) > 55 then
-				self._last_move_at = t
-			end
-			self._last_pos = hpos
-			if t - self._last_move_at > 2.5 then
-				self._target = nil
-				return false
-			end
-			if api and api.move_to then api.move_to(Vector(best.x, best.y, hpos.z), true) end
-			return true
+		if not best then
+			self._target = nil
+			return false
 		end
 
-		-- In the pack: captains first, then the lowest-HP target in reach.
-		local pick_cap, pick_cap_hp, pick_creep, pick_creep_hp
-		for _, u in ipairs(units) do
-			local d = fight.dist(hx, hy, u.x, u.y)
-			if d <= attack_range + 100 then
-				local ehp = Entity.GetHealth(u.npc) or math.huge
-				if fight.is_captain_or_above(u) then
-					if not pick_cap_hp or ehp < pick_cap_hp then pick_cap, pick_cap_hp = u, ehp end
-				else
-					if not pick_creep_hp or ehp < pick_creep_hp then pick_creep, pick_creep_hp = u, ehp end
-				end
-			end
+		-- Yield to the shared pathing if the dive has not moved us for a while.
+		self._target = nil
+		self._last_move_at = self._last_move_at or t
+		if self._last_pos and fight.dist(hpos.x, hpos.y, self._last_pos.x, self._last_pos.y) > 55 then
+			self._last_move_at = t
 		end
-		local pick = pick_cap or pick_creep or best
-		self._last_pos, self._last_move_at = hpos, t
-		if api and api.attack and (self._target ~= pick.npc or t - (self._last_order or 0) > 0.8) then
-			self._target, self._last_order = pick.npc, t
-			api.attack(pick.npc)
-		end
+		self._last_pos = hpos
+		if t - self._last_move_at > 2.5 then return false end
+		if api and api.move_to then api.move_to(Vector(best.x, best.y, hpos.z), true) end
 		return true
 	end
 

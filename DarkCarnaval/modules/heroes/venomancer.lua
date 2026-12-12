@@ -64,19 +64,24 @@ return function(env)
 		return false
 	end
 
-	-- 2) Snakekiss: heal an allied hero below 50% HP. Never waste it on a healthy ally.
+	-- 2) Snakekiss: heal any friendly hero below 50% HP, including ourselves.
 	local function hurt_ally(hero, hx, hy, range)
-		local team = Entity.GetTeamNum(hero)
-		local ok, allies = pcall(Heroes.InRadius, Vector(hx, hy, 0), math.max(range, 300) + 80,
-			team, Enum.TeamType.TEAM_FRIEND, true, true)
-		if not ok or type(allies) ~= "table" then return nil end
 		local best, best_hp
-		for _, a in ipairs(allies) do
-			if a ~= hero and Entity.IsAlive(a) and not NPC.IsIllusion(a) and NPC.IsHero(a) then
+		local function consider(a)
+			if a and Entity.IsAlive(a) and not NPC.IsIllusion(a) and NPC.IsHero(a) then
 				local hp = Entity.GetHealth(a) / math.max(1, Entity.GetMaxHealth(a))
 				if hp < 0.50 and not has_snakekiss(a) and (not best_hp or hp < best_hp) then
 					best, best_hp = a, hp
 				end
+			end
+		end
+		consider(hero)
+		local team = Entity.GetTeamNum(hero)
+		local ok, allies = pcall(Heroes.InRadius, Vector(hx, hy, 0), math.max(range, 300) + 80,
+			team, Enum.TeamType.TEAM_FRIEND, true, true)
+		if ok and type(allies) == "table" then
+			for _, a in ipairs(allies) do
+				if a ~= hero then consider(a) end
 			end
 		end
 		return best

@@ -3355,10 +3355,15 @@ function B.pair_upgrade_info(name, counts, v)
 		for k, cnt in pairs(counts) do if cnt > 0 then rem[k] = cnt end end
 		local matched_self = false
 		local has_real_sib, best_sib, best_sib_c = false, nil, 0
-		local missing_other, has_recipe = 0, false
+		local missing_other, has_recipe, recipe_owned = 0, false, true
 		for _, p in ipairs(d.parts) do
 			if p:find("^item_recipe_") then
 				has_recipe = true
+				local rk = nil
+				for ok, ocnt in pairs(rem) do
+					if ocnt > 0 and B.same_item(ok, p) then rk = ok; break end
+				end
+				if rk then rem[rk] = rem[rk] - 1 else recipe_owned = false end
 			elseif not matched_self and B.same_item(p, name) then
 				matched_self = true
 			else
@@ -3381,7 +3386,8 @@ function B.pair_upgrade_info(name, counts, v)
 		if not (matched_self and has_real_sib) then return false end
 		-- For raw sibling components, require it to be the FINAL missing non-recipe piece (no hoarding raw parts!)
 		if is_raw and missing_other > 0 then return false end
-		local auto_comb = (missing_other == 0) and (not has_recipe)
+		-- A recipe already owned means the last missing part combines instantly (0 extra slots).
+		local auto_comb = (missing_other == 0) and ((not has_recipe) or recipe_owned)
 		return true, auto_comb, best_sib, missing_other, (d.c or B.item_cost(cname, 0)), best_sib_c
 	end
 	local has_brain = v and v.data and (v.data.games or 0) >= 20
@@ -3428,7 +3434,11 @@ function B.pair_upgrade_info(name, counts, v)
 			local pc = (pd and pd.c) or 0
 			if pd and pd.parts and pc >= 3400 and not (B.SUPPORT_AURA[cname] and not (v and v.path and B.path_step(v, cname))) then
 				local ok, auto_comb, sib, miss, _, sib_c = eval_parent(cname)
-				if ok and (auto_comb or (miss == 0 and (sib_c or 0) >= 1200 and pc >= (sib_c or 0) + 1200)) then
+				-- One-piece-away recipe pairs must also be recognized without replay stats:
+				-- Dragon Lance + Specialists Array -> Hydra's Breath (only Orb of Venom + recipe left).
+				if ok and (auto_comb
+					or (miss == 0 and (sib_c or 0) >= 1200 and pc >= (sib_c or 0) + 1200)
+					or (miss == 1 and (sib_c or 0) >= 1800 and pc >= (sib_c or 0) + 2500)) then
 					consider(cname, 1000)
 				end
 			end
@@ -4528,6 +4538,12 @@ end
 local function slot_change(item, consumed, state, prof, v, fallback_cost, is_pinned)
 	local c = B.item_cost(item, fallback_cost)
 	local bw = item_worth(item, prof, state.counts[item], c)
+	-- Moon Shard is a slotless permanent buff once the 6-item build is finished: buy it into the
+	-- free slot/backpack and consume it for the permanent attack speed. It must not be scored as
+	-- a 7th item.
+	local moon_eat = item == "item_moon_shard" and prof and prof.attacker == true
+		and (state.free + state.bp_free) > 0 and not state.moon_bought and B.build_phase(state, v) == "affixes"
+	if moon_eat and not bw then bw = c * 0.90 end
 	if not bw then
 		-- Unknown custom mode item: only consider if replay stats show players buy it
 		if v and ((v.path and v.path[item]) or (v.items and v.items[item])) and c > 0 then
@@ -4581,9 +4597,20 @@ local function slot_change(item, consumed, state, prof, v, fallback_cost, is_pin
 	-- parent with at most ONE missing piece (e.g. Dragon Lance -> Hydra's Breath: Specialists Array owned,
 	-- only Orb of Venom + recipe missing). These are bought to PROGRESS the build, not for raw stats.
 	local guided_tight = (c_parent ~= nil and c_depth == 1) or (c_pair ~= nil and (pair_miss or 99) <= 1)
+	-- A one-piece-away recipe sibling is build progress, not a random 7th item. Keep its
+	-- multiplier at the stage-sibling floor even when replay stats/HERO_PLAN do not list the
+	-- parent (e.g. Dragon Lance + Specialists Array -> Hydra's Breath).
+	if is_stage_sibling and (mult or 0) < 0.74 and not B.EARLY_JUNK[item] and not B.NEVER_BUY[item] then
+		mult = 0.74
+	end
+	if moon_eat then
+		-- Bypass the duplicate/copy penalty: the copy is eaten immediately, not equipped.
+		mult = math.max(mult or 0, 1.0)
+		tag = "moon_eat"
+	end
 	local is_ach_r = ACH.is_target_relic(item) and B.count_owned(item) == 0
 	local ach_rp, ach_rp_sib = B.target_relic_part(item, state.counts)
-	if not is_ach_r and not B.cap_allows(item, used_n, state, is_core, c, c_pair ~= nil, is_pinned) then
+	if not is_ach_r and not moon_eat and not B.cap_allows(item, used_n, state, is_core, c, c_pair ~= nil, is_pinned) then
 		return -9999, bw * mult, nil, used_eq, used_bp, nil, mult, tag .. "+cap", is_core, used_n
 	end
 
@@ -4591,6 +4618,7 @@ local function slot_change(item, consumed, state, prof, v, fallback_cost, is_pin
 	-- Achievement target relics and their crafting parts bypass EARLY_JUNK and low-mult rejection!
 	local min_mult = ((used_n > 0 or is_instant_combine) and not B.EARLY_JUNK[item] and not B.NEVER_BUY[item]) and 0.68
 		or (is_stage_sibling and not B.EARLY_JUNK[item] and not B.NEVER_BUY[item] and 0.74 or 0.78)
+	if moon_eat then min_mult = 0.0 end
 	if is_ach_r then
 		min_mult = 0.0
 		if mult < 0.85 then mult = 0.85 end
@@ -4615,7 +4643,9 @@ local function slot_change(item, consumed, state, prof, v, fallback_cost, is_pin
 		local sc_sib = pair_sib and B.item_cost(pair_sib, 0) or 0
 		eff_bw = math.max(eff_bw, pw - sc_sib * 0.88, c * 0.96)
 	elseif is_stage_sibling then
-		eff_bw = math.max(eff_bw, c * 0.90)
+		-- A real recipe sibling (not just a free backpack stat stick) is one purchase away from
+		-- consuming the owned component; value it close to its own price.
+		eff_bw = math.max(eff_bw, c * 0.98)
 	end
 	local worth = eff_bw * mult
 
@@ -4635,7 +4665,7 @@ local function slot_change(item, consumed, state, prof, v, fallback_cost, is_pin
 	-- Instant auto-combine (e.g. Soul Booster merging into Veil of Discord -> Bloodstone) keeps 6/6 slots;
 	-- staging 1 final recipe sibling or a guided component (Dragon Lance -> Hydra's Breath) in a free
 	-- backpack slot doesn't evict an equipped endgame item!
-	local bypass_full = is_instant_combine
+	local bypass_full = moon_eat or is_instant_combine
 		or (is_stage_sibling and (state.bp_free + bp_freed) >= 1 and (state.cap_items or 0) <= B.max_items_cap())
 		or (guided_tight and (state.bp_free + bp_freed) >= 1)
 		or ((is_ach_r or (ach_rp ~= nil and (ach_rp_sib or 0) > 0)) and (state.bp_free + bp_freed) >= 1)
@@ -4698,7 +4728,7 @@ local function slot_change(item, consumed, state, prof, v, fallback_cost, is_pin
 			upg_bonus = upg_bonus + (late_maxing and 1300 or 920)
 		elseif is_stage_sibling then
 			-- Final sibling component waiting only on the recipe bar (e.g. Arcane Boots + Mek -> Greaves)
-			upg_bonus = upg_bonus + (late_maxing and 680 or 460)
+			upg_bonus = upg_bonus + (late_maxing and 900 or 650)
 		else
 			upg_bonus = upg_bonus + (late_maxing and 460 or 340)
 		end
@@ -4745,28 +4775,36 @@ local function apply_purchase(item, consumed, state, prof, v, fallback_cost)
 	end
 	local c = B.item_cost(item, fallback_cost)
 	local d = ITEM_DATA[item]
-	local entry = {
-		slot = #kept_eq,
-		name = item,
-		cost = c,
-		base = worth / math.max(mult or 1, 0.35),
-		mult = mult or 1,
-		value = worth,
-		boots = d and d.boots == true or false,
-		survival = B.SURVIVAL[item] == true,
-		raw = B.is_semi_component(item),
-	}
-	kept_eq[#kept_eq + 1] = entry
-	state.counts[item] = (state.counts[item] or 0) + 1
+	local moon_eat = item == "item_moon_shard" and prof and prof.attacker == true
+		and (state.free + state.bp_free) > 0 and B.build_phase(state, v) == "affixes"
+	if not moon_eat then
+		local entry = {
+			slot = #kept_eq,
+			name = item,
+			cost = c,
+			base = worth / math.max(mult or 1, 0.35),
+			mult = mult or 1,
+			value = worth,
+			boots = d and d.boots == true or false,
+			survival = B.SURVIVAL[item] == true,
+			raw = B.is_semi_component(item),
+		}
+		kept_eq[#kept_eq + 1] = entry
+		state.counts[item] = (state.counts[item] or 0) + 1
+	else
+		state.moon_bought = true
+	end
 	state.equipped, state.backpack = kept_eq, kept_bp
 	state.free = math.max(0, 6 - #kept_eq)
 	state.bp_free = math.max(0, 3 - #kept_bp)
 	local cap_n = 0
 	for _, e in ipairs(kept_eq) do if B.is_cap_item(e.name) then cap_n = cap_n + 1 end end
 	state.cap_items = cap_n
-	if entry.survival and c >= 1400 then state.surv_owned = (state.surv_owned or 0) + 1 end
-	if c >= 1200 and not B.EARLY_JUNK[item] and not B.is_raw_component(item) then
-		state.real_items = (state.real_items or 0) + 1
+	if not moon_eat then
+		if B.SURVIVAL[item] and c >= 1400 then state.surv_owned = (state.surv_owned or 0) + 1 end
+		if c >= 1200 and not B.EARLY_JUNK[item] and not B.is_raw_component(item) then
+			state.real_items = (state.real_items or 0) + 1
+		end
 	end
 end
 
@@ -4972,10 +5010,13 @@ local function card_option(offer, prof, v, init_state)
 	offer.cost, offer.aug_total, offer.aug_fit = cost, aug_pos + aug_neg, best_fit
 	offer.worth = function(state)
 		local gain, _, replaced, _, _, _, mult, tag, is_core, used_n = slot_change(offer.item, consumed, state, prof, v, cost, offer.pinned)
-		local pair_p_co, pair_auto_co = B.pair_upgrade_info(offer.item, state and state.counts, v)
+		local pair_p_co, pair_auto_co, pair_sib_co, pair_miss_co = B.pair_upgrade_info(offer.item, state and state.counts, v)
 		offer.tag, offer.mult, offer.is_core = tag, mult, is_core
 		offer.pair_target = pair_p_co
+		-- A one-piece-away sibling (Dragon Lance -> Hydra with Specialists Array owned) is an
+		-- upgrade step too: without this it was valued as a brand-new 7th item and skipped at 6/6.
 		offer.is_upgrade = (used_n or 0) > 0 or pair_auto_co == true
+			or (pair_p_co ~= nil and pair_sib_co ~= nil and (pair_miss_co or 99) <= 1)
 		offer.is_boots_upgrade = offer.is_upgrade and ((ITEM_DATA[offer.item] and ITEM_DATA[offer.item].boots == true) or (pair_p_co ~= nil and ITEM_DATA[pair_p_co] and ITEM_DATA[pair_p_co].boots == true) or false)
 		local min_m = offer.is_upgrade and 0.68 or (has_great_aug and 0.74 or 0.78)
 		local ach_relic = ACH.is_target_relic(offer.item) and offer.aug_fit ~= "curse" and B.count_owned(offer.item) == 0
@@ -6952,6 +6993,16 @@ function B.try_swap_backpack()
 
 	local v = B.stats_view()
 	local prof = hero_profile(v)
+	-- A Moon Shard sitting in the backpack at a finished build is waiting to be consumed: pull it
+	-- into an active slot in a safe moment, then B.consume_moon_shard() eats it and frees the slot.
+	local moon_wanted = false
+	if prof and prof.attacker then
+		local pos_m = Entity.GetAbsOrigin(hero)
+		if not pos_m or #fight.enemies(hero, pos_m, 900) == 0 then
+			local st_m = inventory_state(prof, v)
+			moon_wanted = B.build_phase(st_m, v) == "affixes"
+		end
+	end
 
 	local boots_main = 0
 	for slot = 0, 5 do
@@ -6978,6 +7029,7 @@ function B.try_swap_backpack()
 	local best_bp
 	for _, bc in ipairs(bp_cands) do
 		local k = B.keep_score(bc.name, prof, v, nil) + (sock_bonus[bc.slot] or 0)
+		if moon_wanted and bc.name == "item_moon_shard" then k = k + 100000 end
 		if not best_bp or k > best_bp.keep then
 			best_bp = {slot = bc.slot, item = bc.item, name = bc.name, keep = k, boots = ITEM_DATA[bc.name] and ITEM_DATA[bc.name].boots == true}
 		end
@@ -7023,6 +7075,38 @@ function B.try_swap_backpack()
 	if ok_js then
 		B.pending_swap = {dst = worst_main.slot, idx = item_idx, bp_name = best_bp.name, old_name = worst_main.name}
 	end
+end
+
+-- Moon Shard is slotless value after the 6-item build is finished: hold it only long enough to
+-- consume it for the permanent attack-speed bonus, freeing the slot for the next purchase/affix.
+function B.consume_moon_shard()
+	if not selfplay_on() then return false end
+	local hero = Heroes.GetLocal()
+	if not (hero and Entity.IsAlive(hero)) then return false end
+	local t = os.clock()
+	if t < (B.moon_next or 0) then return false end
+	B.moon_next = t + 2.0
+	local item = NPC.GetItem(hero, "item_moon_shard", true)
+	if not item then return false end
+	-- Only an active (0..5) Moon Shard can be cast; backpack actives are disabled.
+	local active = false
+	for slot = 0, 5 do
+		local it = NPC.GetItemByIndex(hero, slot)
+		if it and Entity.GetIndex(it) == Entity.GetIndex(item) then active = true break end
+	end
+	if not active then return false end
+	local v = B.stats_view()
+	local prof = hero_profile(v)
+	if not (prof and prof.attacker) then return false end
+	local state = inventory_state(prof, v)
+	if B.build_phase(state, v) ~= "affixes" then return false end
+	-- Don't burn the consume while a pack is already on top of us; between waves/shops is enough.
+	local pos = Entity.GetAbsOrigin(hero)
+	if pos and #fight.enemies(hero, pos, 700) > 0 then return false end
+	local ok, castable = pcall(Ability.IsCastable, item, NPC.GetMana(hero))
+	if ok and castable == false then return false end
+	Ability.CastNoTarget(item, false, false, true, "dc_build")
+	return true
 end
 
 B.REROLL_JS_1 = [[
@@ -9708,6 +9792,7 @@ function build.OnUpdate()
 	B._upd_next = t_upd + (active_b and 0.08 or 0.14)
 	shop.profile_enabled = ui.profile:Get()
 	recover_dialog()
+	B.consume_moon_shard()
 	update_sockets()
 	local is_shop = shop_open()
 	if not (dialog and is_shop) then publish_npc_pick() end

@@ -8,7 +8,8 @@ scripts/script_updater.lua     -- универсальный updater
 scripts/DarkCarnaval/
   main.lua                     -- bootstrap
   menu.lua, shared.lua, net.lua, item_ids.lua, hero_plan.lua, fight.lua, stats.lua, ach.lua, update.lua
-  modules/selfplay.lua, autoplay.lua, build.lua, stats.lua, achievements.lua, tg_party.lua, first_run.lua
+  modules/selfplay/main.lua, selfplay/state.lua, selfplay/world.lua, selfplay/brain.lua, ...
+  modules/autoplay.lua, build.lua, stats.lua, achievements.lua, tg_party.lua, first_run.lua
   modules/heroes/sniper.lua, arc_warden.lua, troll_warlord.lua, venomancer.lua, kunkka.lua
 ```
 
@@ -56,7 +57,7 @@ tools\update-upstream.cmd dark-carnival-v2.5.6
    | планы героев | `DarkCarnaval/hero_plan.lua` |
    | бой, касты, предметы | `DarkCarnaval/fight.lua` |
    | статистика dc-build-brain | `DarkCarnaval/stats.lua` |
-   | Self-Play | `DarkCarnaval/modules/selfplay.lua` |
+   | Self-Play | `DarkCarnaval/modules/selfplay/` (main.lua + под-модули) |
    | выбор героя, Ready, билеты, выход | `DarkCarnaval/modules/autoplay.lua` |
    | Sniper / Assassinate капитанов | `DarkCarnaval/modules/heroes/sniper.lua` (шестерёнка у «Скилы в бою») |
    | Arc Warden | `DarkCarnaval/modules/heroes/arc_warden.lua` |

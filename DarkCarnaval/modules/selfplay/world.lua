@@ -2984,19 +2984,24 @@ end
 
 -- Where to wait for the exit to open: a reachable walkable staging point on our side of the closed door
 -- (handles multi-island rooms where straight-line offsets toward run.safe may fall into water/chasms).
-local function hold_spot(exit, hero_pos)
+-- With `arch` set (gate is already open) the point hugs the doorway line: just before the zone that
+-- counts as "behind the exit". Standing on that line keeps the hero under the arch, while the monsters'
+-- allowed area ends slightly earlier, so they cannot reach the hero there.
+local function hold_spot(exit, hero_pos, arch)
 	local over = DCSP.run.hold_override
-	if over and DCSP.now() < over.until_t then return over.pos end
+	if over and DCSP.now() < over.until_t and not arch then return over.pos end
 	local cached = DCSP.run.hold
-	if cached and (cached.exit - exit):Length2D() < 50 then return cached.pos end
+	if cached and (cached.exit - exit):Length2D() < 50 and (cached.arch == true) == (arch == true) then return cached.pos end
 	local from = hero_pos or DCSP.run.safe or exit
 	local dx, dy = from.x - exit.x, from.y - exit.y
 	local len = math.sqrt(dx * dx + dy * dy)
 	local base_a = len > 1 and math.atan(dy, dx) or 0
 	local spot = nil
+	-- Arch mode tries the closest valid point to the 145u "inside the exit" boundary first.
+	local dists = arch and {150, 170, 190, 210, 240, 270, 300, 340, 380, 430, 500} or {420, 280, 160, 540}
 	-- First try direct straight-line offsets toward our side
 	if len > 1 then
-		for _, d in ipairs({420, 280, 160, 540}) do
+		for _, d in ipairs(dists) do
 			local p = Vector(exit.x + dx / len * d, exit.y + dy / len * d, exit.z)
 			if GridNav.IsTraversable(p) and clear_line(exit, p) and (not hero_pos or DCSP.plates.path_ok(hero_pos, p)) then
 				spot = p
@@ -3007,7 +3012,8 @@ local function hold_spot(exit, hero_pos)
 	-- Fallback radial search (for island bridges / angled entrances where straight line hits water)
 	if not spot then
 		local best_p, best_sc = nil, math.huge
-		for _, d in ipairs({300, 460, 620}) do
+		local radial = arch and {160, 210, 260, 320, 380, 460, 620} or {300, 460, 620}
+		for _, d in ipairs(radial) do
 			for k = 0, 7 do
 				local ang = base_a + (k == 0 and 0 or ((k % 2 == 1 and 1 or -1) * math.ceil(k / 2) * 0.78539816))
 				local p = Vector(exit.x + math.cos(ang) * d, exit.y + math.sin(ang) * d, exit.z)
@@ -3023,7 +3029,7 @@ local function hold_spot(exit, hero_pos)
 		end
 		spot = best_p or snap_goal_traversable(from, exit, 480)
 	end
-	DCSP.run.hold = {exit = exit, pos = spot}
+	DCSP.run.hold = {exit = exit, pos = spot, arch = arch == true}
 	return spot
 end
 

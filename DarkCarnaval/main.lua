@@ -116,7 +116,7 @@ __loaders["assets.ach"] = function() return require("DarkCarnaval.ach")(ENV) end
 
 local __modules = {}
 
-__modules[#__modules + 1] = {"selfplay", require("DarkCarnaval.modules.selfplay")(ENV)}
+__modules[#__modules + 1] = {"selfplay", require("DarkCarnaval.modules.selfplay.main")(ENV)}
 
 __modules[#__modules + 1] = {"autoplay", require("DarkCarnaval.modules.autoplay")(ENV)}
 

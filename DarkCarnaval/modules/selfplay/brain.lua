@@ -881,10 +881,15 @@ local function stage_step(hero)
 	local roshan_live = roshan_pos ~= nil
 	-- Latch "the exit was open this stage": the HUD class flickers, and without the latch the
 	-- leave decision kept falling back to "hold" (the bot could not decide at the doorway).
-	if open and not DCSP.run.gate_open_at then DCSP.run.gate_open_at = DCSP.now() end
+	-- The pre-open staging cache is dropped here: once the gate is open we hold on the arch line,
+	-- not on the point the bot picked while the door was still closed.
+	if open and not DCSP.run.gate_open_at then
+		DCSP.run.gate_open_at = DCSP.now()
+		DCSP.run.hold, DCSP.run.hold_override = nil, nil
+	end
 	local gate_open = open or DCSP.run.gate_open_at ~= nil
-	local want_exit = DCSP.ui.objectives:Get() and (gate_open or roshan_live)
-		and (roshan_live or DCSP.wants("GetBackstage") or DCSP.run.backstage_open or DCSP.run.boss_killed
+	local want_exit = DCSP.ui.objectives:Get() and gate_open
+		and (DCSP.wants("GetBackstage") or DCSP.run.backstage_open or DCSP.run.boss_killed
 			or DCSP.run.objectives.Survive == true or DCSP.run.objectives.DefeatBoss == true or DCSP.run.arrow ~= nil)
 	-- Sticky gate context: the "open" HUD class and objective flags can flicker for a frame.
 	-- Without this, one flicker drops us out of the hold branch into the generic exit walker,
@@ -911,7 +916,7 @@ local function stage_step(hero)
 		DCSP.run.gate_hold_until, DCSP.run.gate_exit_goal = t_now + 2.5, exit_goal
 		-- Occupied the hold spot with enemies around: no loot runs at all. The door is where
 		-- every monster piles up, so stepping out for a coin is what gets the hero killed.
-		local hold_pt0 = DCSP.hold_spot(exit_goal)
+		local hold_pt0 = DCSP.hold_spot(exit_goal, nil, true)
 		local near_foes = #DCSP.fight.enemies(hero, pos, 1800)
 		local close_foes = #DCSP.fight.enemies(hero, pos, 700)
 		local hold_guard = (not DCSP.run.gate_leave) and DCSP.hp_frac(hero) > 0.30 and not roshan_live
@@ -1007,8 +1012,22 @@ local function stage_step(hero)
 		-- (No "2 allies crossed" and no "room clear" auto-leave.)
 		if not DCSP.run.gate_leave and not DCSP.run.in_vestibule then
 			DCSP.run.gate_hold_since = DCSP.run.gate_hold_since or t_now
-			local hold_pt = DCSP.hold_spot(exit_goal)
-			local at_hold = (hold_pt - pos):Length2D() <= 200
+			-- Open gate: stand on the arch line (just before the zone that already counts as
+			-- "behind the exit"), not on the staging point picked while the door was closed.
+			local hold_pt = DCSP.hold_spot(exit_goal, nil, true)
+			local hold_d = (hold_pt - pos):Length2D()
+			local exit_d = (exit_goal - pos):Length2D()
+			local line_d = (hold_pt - exit_goal):Length2D()
+			-- The dodger pushed the hero under/past the arch: go back to the hold line. The
+			-- monsters' walkable area ends just before it, so this is the safe "tank the door" spot.
+			if exit_d + 20 < line_d then
+				DCSP.run.gate_attack_target = nil
+				DCSP.sustain(hero)
+				DCSP.set_task("backstage", "guard")
+				DCSP.walk_to(hold_pt, false)
+				return true
+			end
+			local at_hold = hold_d <= 90
 			if at_hold and #guard_units > 0 then
 				-- Position occupied and enemies around: do not move at all. Attack only what is
 				-- already within reach; monsters will come to the door on their own.
@@ -1047,8 +1066,10 @@ local function stage_step(hero)
 				DCSP.combat_step(hero, list, DCSP.waypoint(pos, hold_pt), 1.9, hold_pt, hold_pt)
 			else
 				DCSP.sustain(hero)
-				if (hold_pt - pos):Length2D() > 140 then
-					DCSP.walk_to(hold_pt)
+				-- Small threshold on the arch line: a dodger nudge is corrected immediately,
+				-- while normal attack-range shuffling does not jitter the hero.
+				if hold_d > 90 then
+					DCSP.walk_to(hold_pt, false)
 				else
 					local poke = DCSP.ui.fight:Get() and DCSP.fight.enemies(hero, hold_pt, 900) or {}
 					if #poke > 0 then DCSP.fight_step(hero, poke, true, true, {kiting = true, max_cp = 0.20}) end

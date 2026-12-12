@@ -19,18 +19,18 @@
     ach.lua                   -- достижения: сувениры/реликвии/Diff 5+
     update.lua                -- панель обновлений + MANIFEST_URL
     modules/
-      selfplay.lua                -- bootstrap: собирает DCSP и подключает под-модули
       selfplay/
-        ui.lua                    -- тексты и меню Self-Play
-        state.lua                 -- run, now/log, perf, set_task
-        dodger.lua                -- координация со встроенным доджером Umbrella
-        orders.lua                -- ордера, move_to, walk_to, диалоги
-        hud.lua                   -- HUD-цели, события, level-up
-        world.lua                 -- сканы мира, A*, дроп, аванпосты, диалоги
-        combat.lua                -- боевой шаг, касты, додж, spotlight
-        objectives.lua            -- опциональные цели
-        sideshows.lua             -- Globe/Rope/Cannon/Brawl и сбор наград
-        brain.lua                 -- stage_step, think, питомцы, On*-колбэки
+        main.lua                    -- bootstrap: собирает DCSP и подключает под-модули
+        ui.lua                      -- тексты и меню Self-Play
+        state.lua                   -- run, now/log, perf, set_task
+        dodger.lua                  -- координация со встроенным доджером Umbrella
+        orders.lua                  -- ордера, move_to, walk_to, диалоги
+        hud.lua                     -- HUD-цели, события, level-up
+        world.lua                   -- сканы мира, A*, дроп, аванпосты, диалоги
+        combat.lua                  -- боевой шаг, касты, додж, spotlight
+        objectives.lua              -- опциональные цели
+        sideshows.lua               -- Globe/Rope/Cannon/Brawl и сбор наград
+        brain.lua                   -- stage_step, think, питомцы, On*-колбэки
       autoplay.lua
       build.lua
       stats.lua
@@ -77,7 +77,7 @@ end
 
 ## Self-Play и DCSP
 
-`modules/selfplay.lua` — тонкий загрузчик. Он создаёт таблицу `DCSP`, кладёт в неё
+`modules/selfplay/main.lua` — тонкий загрузчик. Он создаёт таблицу `DCSP`, кладёт в неё
 общие библиотеки (`fight`, `shared`, `ui`, `PAGES`, …) и последовательно
 подключает под-модули из `modules/selfplay/`:
 

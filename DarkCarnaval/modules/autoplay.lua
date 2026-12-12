@@ -1267,9 +1267,10 @@ function autoplay.OnFrame()
 	local waited = now() - (pick.selection_since or now())
 	local initial_wait = not gc.known and waited < 4
 	if state == STATE_HERO_SELECTION and ui.auto_pick:Get() and farm_ready
-		and not initial_wait
+		and not initial_wait and not pick.done
 		and (gc.known or t - gc.asked_at > 4) then
-		ask_tickets(false) -- before auto-pick: refresh if the act changed
+		-- The act/ticket inventory was already refreshed on entering hero select.
+		-- Do not request it every frame while the pick is being confirmed.
 		try_pick()
 	end
 	if ui.ready:Get() and selected_hero_id() > 0 then

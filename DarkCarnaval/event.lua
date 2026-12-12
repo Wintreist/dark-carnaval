@@ -224,6 +224,16 @@ return function(env)
 		local ow = M.overworld_id()
 		if not ow then return false end
 		local t = now()
+		-- Coalesce: same act already fetched recently, or a request for it is still in
+		-- flight. Without this the hero-select loop could request the inventory every 0.5 s.
+		if not state.tickets_dirty and state.tickets.ow == ow
+			and t - (state.tickets.at or 0) < 5 then
+			return false
+		end
+		if not state.tickets_dirty and state.pending_ow == ow
+			and t - state.ow_sent_at < 5 then
+			return false
+		end
 		if not state.tickets_dirty and t - state.ow_sent_at < 0.5 then return false end
 		state.tickets_dirty = false
 		state.ow_sent_at = t
@@ -304,6 +314,7 @@ return function(env)
 		end
 		state.tickets.counts = counts
 		state.tickets.ow = state.pending_ow or M.overworld_id()
+		state.pending_ow = nil
 		state.tickets.season = state.season
 		state.tickets.at = now()
 		state.ow_retry_at, state.ow_retries = 0, 0

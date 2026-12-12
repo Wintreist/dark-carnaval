@@ -54,19 +54,43 @@ return function(env)
 		if boss then return api.cast_target(ability, boss.npc) end
 
 		local threshold = special(ability, {"kill_threshold", "threshold", "kill_damage"})
-		if not threshold then return nil end
+		-- Standard Culling Blade kill thresholds; some custom/renamed variants do not expose
+		-- the special value, and without a fallback the hook silently never fired (which is
+		-- exactly why captains were never finished with the ult).
+		if not threshold then
+			local lvl = math.max(1, Ability.GetLevel(ability) or 1)
+			threshold = lvl >= 3 and 400 or (lvl == 2 and 325 or 250)
+		end
 		local best, best_hp
 		for _, u in ipairs(ctx.units) do
 			local d = fight.dist(hx, hy, u.x, u.y)
 			if d <= reach_of(u) then
 				local hp = Entity.GetHealth(u.npc) or math.huge
-				local armor = NPC.GetArmorDamageMultiplier(u.npc) or 1
-				if hp <= threshold * armor * 0.95 and (not best_hp or hp < best_hp) then
+				-- The kill check is "current HP below the threshold": armor does not reduce it.
+				if hp <= threshold and (not best_hp or hp < best_hp) then
 					best, best_hp = u, hp
 				end
 			end
 		end
 		if best then return api.cast_target(ability, best.npc) end
+
+		-- Captains share the boss priority: once a captain is meaningfully hurt, use Culling
+		-- Blade as damage even if it cannot kill (a full-HP captain is not worth the ult).
+		local cap, cap_frac
+		for _, u in ipairs(ctx.units) do
+			if fight.is_captain_or_above(u) and not fight.is_boss_target(u) then
+				local d = fight.dist(hx, hy, u.x, u.y)
+				local mx = Entity.GetMaxHealth(u.npc) or 0
+				if d <= reach_of(u) and mx > 0 then
+					local hp = Entity.GetHealth(u.npc) or math.huge
+					local frac = hp / mx
+					if frac <= 0.60 and (not cap_frac or frac < cap_frac) then
+						cap, cap_frac = u, frac
+					end
+				end
+			end
+		end
+		if cap then return api.cast_target(ability, cap.npc) end
 		return nil
 	end
 

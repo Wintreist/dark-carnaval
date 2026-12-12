@@ -4888,6 +4888,20 @@ end
 --#endregion
 
 --#region Shop
+-- Diagnostics follow the project rule: only under Developer Mode.
+local _dev_widget
+local function dev_mode()
+	if _dev_widget == nil then
+		local ok, w = pcall(function()
+			return Menu and Menu.Find and Menu.Find("SettingsHidden", "", "", "", "Main", "Developer Mode")
+		end)
+		_dev_widget = (ok and w) or false
+		if not _dev_widget then return false end
+	end
+	local ok, on = pcall(function() return _dev_widget:Get() end)
+	return ok and on == true
+end
+
 local shop = {offers = {}, specials = {scrolls = {}, offers = {}}, next = 0, money = 0, lines = {}, profile_enabled = false,
 	profile = {report_at = 0, read_total = 0, read_peak = 0, read_count = 0, draw_total = 0, draw_peak = 0, draw_count = 0}}
 
@@ -4909,9 +4923,11 @@ do
 		local now = os.clock()
 		if now >= profile.report_at then
 			local reads, draws = math.max(profile.read_count, 1), math.max(profile.draw_count, 1)
-			print(string.format("[Build Helper Perf] read avg %.2f max %.2f ms (%d), draw avg %.2f max %.2f ms (%d)",
-				profile.read_total / reads * 1000, profile.read_peak * 1000, profile.read_count,
-				profile.draw_total / draws * 1000, profile.draw_peak * 1000, profile.draw_count))
+			if dev_mode() then
+				print(string.format("[Build Helper Perf] read avg %.2f max %.2f ms (%d), draw avg %.2f max %.2f ms (%d)",
+					profile.read_total / reads * 1000, profile.read_peak * 1000, profile.read_count,
+					profile.draw_total / draws * 1000, profile.draw_peak * 1000, profile.draw_count))
+			end
 			profile.report_at = now + 5
 			profile.read_total, profile.read_peak, profile.read_count = 0, 0, 0
 			profile.draw_total, profile.draw_peak, profile.draw_count = 0, 0, 0
@@ -9850,7 +9866,7 @@ local function refresh_shop()
 	local profile_started = shop.profile_start()
 	read_shop()
 	shop.profile_finish("read", profile_started)
-	if opened and shop.profile_enabled then
+	if opened and shop.profile_enabled and dev_mode() then
 		shop.opens = (shop.opens or 0) + 1
 		local mem = select(2, pcall(collectgarbage, "count"))
 		Log.Write(string.format(

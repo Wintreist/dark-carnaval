@@ -16,7 +16,6 @@
     hero_plan.lua             -- планы героев
     fight.lua                 -- общий бой/касты/предметы
     stats.lua                 -- dc-build-brain
-    ach.lua                   -- достижения: сувениры/реликвии/Diff 5+
     update.lua                -- панель обновлений + MANIFEST_URL
     modules/
       selfplay/
@@ -34,10 +33,17 @@
       autoplay.lua
       build.lua
       stats.lua
-      achievements.lua        -- ачивки/сувениры/реликвии
+      achievements/           -- ачивки: состояние, трекер, Dashboard-скан, меню
+        store.lua             -- состояние + кэш dc_ach_cache.json
+        tracker.lua           -- сувениры/реликвии/Diff 5+
+        dashboard.lua         -- сканы Dashboard и (i)-тултипов
+        data.lua              -- сборка assets.ach
+        ui.lua                -- меню, статусы, очередь тултипов
+        main.lua              -- OnGCMessage/OnFrame/OnUpdate/OnGameEnd
       tg_party.lua            -- Telegram и пати
       first_run.lua           -- стартовые настройки Umbrella
       heroes/                 -- герой-специфичная логика
+        main.lua              -- реестр героев, подключается одним модулем из main.lua
         base.lua              -- базовый класс поведения героя (общие методы + переопределения)
         tank_base.lua         -- базовый класс танков: врыв в толпу, приоритет капитанов
         sniper.lua            -- Assassinate: шестерёнка у «Скилы в бою»

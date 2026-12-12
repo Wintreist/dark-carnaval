@@ -2580,9 +2580,7 @@ local function selfplay_on_update_body()
 		DCSP.spot.scan(hero, t)
 		local sms = (os.clock() - s0) * 1000
 		DCSP.perf_add("spot_scan", sms)
-		local pn = 0
-		if DCSP.spot.particles then for _ in pairs(DCSP.spot.particles) do pn = pn + 1 end end
-		DCSP.hot_log("spot_scan", string.format("ms=%.1f particles=%d", sms, pn), sms)
+		DCSP.hot_log("spot_scan", string.format("ms=%.1f", sms), sms)
 	else
 		DCSP.spot.active, DCSP.spot.aim, DCSP.spot.best = false, nil, nil
 	end

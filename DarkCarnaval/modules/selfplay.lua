@@ -14529,6 +14529,8 @@ local function stage_step(hero)
 					else
 						run.gate_attack_target = nil
 					end
+					-- Standing at the open gate must still fire spells/items; only movement is banned.
+					fight_step(hero, guard_units, true, true, {kiting = true, max_cp = 0.30})
 				end
 				sustain(hero)
 				set_task("backstage", "guard")
@@ -14957,8 +14959,9 @@ local function stage_step(hero)
 			anchor_pull = left <= 7 and 1.75 or 0.75
 		end
 	end
-	-- Near the end of a Survive clock the exit hold beats any "approach the boss" task.
-	local hold_urgent = hold ~= nil and (open or (hold_left ~= nil and hold_left <= 12))
+	-- Open exit / last seconds of a Survive clock: holding the exit beats any "approach" task.
+	-- (At exactly 0s the gate opens and the ordinary hold branch may have no `hold` value yet.)
+	local hold_urgent = open or (hold ~= nil and hold_left ~= nil and hold_left <= 12)
 	-- optional objective first, unless something is already on top of us
 	if not hold and ui.optional:Get() and wants("Survive") and optional_safe(hero) and optional_step(hero) then return true end
 	-- On non-timed gauntlet/corridor stages (no Survive / DefeatBoss), keep advancing toward exit/hint while fighting

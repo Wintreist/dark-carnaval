@@ -15,6 +15,7 @@ if not ok_js then JSON_MOD = JSON end
 local PAGES = __require("assets.menu")
 local STATS = __require("assets.stats")
 local ACH = __require("assets.ach")
+local shared = __require("assets.shared")
 
 --#region Text
 local TEXT = {
@@ -487,6 +488,7 @@ local function ask_tickets(force)
 		dev_log(string.format("[Tickets] request points (event=%s account=set)",
 			tostring(req.event_id)))
 		send_gc_plain("CMsgDOTAGetEventPoints", req, MSG.points)
+		gc.asked_at = now()
 	end
 	local season = gc.season
 	local ow = season and SEASON_OVERWORLD[season]
@@ -879,6 +881,7 @@ end
 
 local function read_points(response)
 	if response.event_id ~= EVENT_ID then return end
+	local prev_level, prev_cogs = gc.level, gc.cogs
 	local season = response.active_season_id
 	if season ~= nil and season ~= gc.season then
 		gc.season = season
@@ -903,9 +906,19 @@ local function read_points(response)
 	gc.cogs = granted - spent
 	gc.known = true
 	tickets.retry_step, tickets.retry_at = 0, 0
-	dev_log(string.format("[DCAutoplay] " .. S.status_points, math.floor(gc.level), math.floor(gc.cogs)))
-	dev_log(string.format("[Tickets] points reply: event=%s season=%s actions=%d",
-		tostring(response.event_id), tostring(response.active_season_id), #(response.completed_actions or {})))
+	-- GC has no push notifications: a reply is the only way to learn about a change.
+	-- Share the timestamp so other modules can piggyback instead of polling on their own.
+	if shared then shared.last_points_reply_at = now() end
+	local changed = (prev_level ~= gc.level) or (prev_cogs ~= gc.cogs)
+	if changed then
+		dev_log(string.format("[DCAutoplay] " .. S.status_points, math.floor(gc.level), math.floor(gc.cogs)))
+	end
+	-- Log a reply only when it actually carries news or answers our own question
+	-- (the achievements refresh asks every few minutes; identical replies are noise).
+	if changed or (now() - (gc.asked_at or -100)) <= 5 then
+		dev_log(string.format("[Tickets] points reply: event=%s season=%s actions=%d",
+			tostring(response.event_id), tostring(response.active_season_id), #(response.completed_actions or {})))
+	end
 	-- Chain the overworld (ticket inventory) request for the act we just learned.
 	-- Do it from OnFrame, never from inside OnGCMessage: sending a GC message
 	-- re-entrantly from its own callback can crash the network layer.

@@ -10,6 +10,10 @@ return function(env)
 	local UI = require("DarkCarnaval.achievements.ui")(env, ACH)
 
 	local next_scan_t, next_tip_t, next_inv_t, next_gc_ask_t = 0, 0, 0, 0
+	-- GC has no push: only a reply to our request can bring new data. Ask once at start,
+	-- once after every match (see OnGameEnd) and keep a rare fallback instead of polling
+	-- every minute — autoplay's own replies are fed into ACH.on_gc_event_points anyway.
+	local GC_ASK_FALLBACK = 300
 
 	function ach_mod.OnGCMessage(msg)
 		if not (msg and msg.binary_buffer_recv and msg.msg_type == 7388 and protobuf and protobuf.decodeToJSON) then
@@ -24,6 +28,11 @@ return function(env)
 			end
 		end
 		return true
+	end
+
+	-- A finished match changes cogs/tickets and Diff 5 progress: refresh once in the menu.
+	function ach_mod.OnGameEnd()
+		next_gc_ask_t = 0
 	end
 
 	function ach_mod.OnFrame()
@@ -48,8 +57,15 @@ return function(env)
 		next_scan_t = t + 1.0
 		UI.sync_modes()
 		if not in_game and t >= next_gc_ask_t then
-			next_gc_ask_t = t + 60.0
-			UI.ask_gc_event_points()
+			-- Do not duplicate a reply that just arrived (autoplay asks on match end,
+			-- hero select and toggle), then wait for the rare fallback.
+			local last = (shared and shared.last_points_reply_at) or 0
+			if last == 0 or (t - last) >= 20 then
+				next_gc_ask_t = t + GC_ASK_FALLBACK
+				UI.ask_gc_event_points()
+			else
+				next_gc_ask_t = t + 10
+			end
 		end
 		UI.refresh_status()
 	end

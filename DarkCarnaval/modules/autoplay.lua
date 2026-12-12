@@ -822,9 +822,8 @@ local function upgrade_step()
 	if (ui.unlock:Get() or want_diff5_buy) and gc.cogs >= UNLOCK_COST then
 		local name = next_unlock()
 		if name and HEROES[name] and (HEROES[name].id or 0) > 0 then
-			if want_diff5_buy then
-				dev_log("[DCAutoplay] Нет оставшихся открытых героев для 5+ — покупаем " .. name .. " за 100 шестерёнок!")
-			end
+			dev_log("[DCAutoplay] Покупаем героя " .. name
+				.. (want_diff5_buy and " (для 5+ сложности)" or ""))
 			pick.unlock_sent_at = now()
 			send_gc("CMsgClientToGCDarkCarnivalPurchaseHeroUnlock", {hero_id = HEROES[name].id}, MSG.unlock, MSG.unlock_reply)
 			return
@@ -906,9 +905,7 @@ function autoplay.OnGCMessage(msg)
 		gc.pending, gc.known = nil, false
 		if r then dev_log("[DCAutoplay] buy points: " .. tostring(r.result) .. " level " .. tostring(r.blessing_level)) end
 	elseif t == MSG.unlock_reply then
-		local r = decode("CMsgClientToGCDarkCarnivalPurchaseHeroUnlockResponse", msg)
 		gc.pending, gc.known, gc.need_points = nil, false, true
-		if r then dev_log("[DCAutoplay] unlock: " .. tostring(r.result)) end
 	elseif t == MSG.save_reply then
 		local r = decode("CMsgClientToGCDarkCarnivalSaveActivatedBlessingsResponse", msg)
 		gc.pending, gc.saved = nil, true
@@ -946,6 +943,14 @@ local function selected_hero_id()
 	if not player then return 0 end
 	local ok, td = pcall(Player.GetTeamData, player)
 	return (ok and td and td.selected_hero_id) or 0
+end
+
+local function hero_name_by_id(id)
+	id = tonumber(id) or 0
+	if id <= 0 then return nil end
+	for name, hero in pairs(HEROES) do
+		if hero.id == id then return name end
+	end
 end
 
 local function teammate_picked_ids()
@@ -1315,7 +1320,8 @@ function autoplay.OnFrame()
 				pick.ready_sent = true
 				pick.ready_at = t
 				pick.ready_tries = 1
-				dev_log("[DCAutoplay] Герой выбран — жмём Ready Up (skip_into_game + UI).")
+				dev_log("[DCAutoplay] Герой выбран: " .. (hero_name_by_id(selected_hero_id()) or pick.current or "?")
+					.. " — жмём Ready Up (skip_into_game + UI).")
 				send_ready()
 			elseif (pick.ready_tries or 0) < 8 and t - (pick.ready_at or 0) >= 3.0 then
 				pick.ready_at = t

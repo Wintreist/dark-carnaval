@@ -350,7 +350,7 @@ function side.reward_value(s)
 	if s:find("gold_bag", 1, true) or s:find("bag_of_gold", 1, true) or s:find("big_gold", 1, true) then return 95 end
 	if s:find("rolling_globe_drop", 1, true) or s:find("globe_drop", 1, true) then return 72 end
 	if s:find("gold", 1, true) or s:find("star", 1, true) or s:find("gem", 1, true) or s:find("ticket", 1, true) or s:find("crown", 1, true) or s:find("trophy", 1, true) or s:find("cog", 1, true) then return 62 end
-	if s:find("xp_pickup", 1, true) or s:find("_xp", 1, true) or s:find("xp_", 1, true) or s:find("wisdom", 1, true) or s:find("rune", 1, true) then return 55 end
+	if s:find("xp_pickup", 1, true) or s:find("_xp", 1, true) or s:find("xp_", 1, true) or s:find("wisdom", 1, true) then return 55 end
 	if s:find("boost", 1, true) or s:find("turbo", 1, true) or s:find("speed_pad", 1, true) or s:find("magnet", 1, true) or s:find("shield_pick", 1, true) then return 46 end
 	if s:find("coin", 1, true) or s:find("ring", 1, true) or s:find("pickup", 1, true) or s:find("candy", 1, true) or s:find("prize", 1, true) or s:find("reward", 1, true) or s:find("loot", 1, true) or s:find("gift", 1, true) or s:find("present", 1, true) or s:find("bag", 1, true) or s:find("_drop", 1, true) or s:find("checkpoint", 1, true) then return 42 end
 	return 0
@@ -372,8 +372,6 @@ end
 function side.scan_pickups_and_hazards(hero, pos, max_r)
 	local p0 = os.clock()
 	local t = DCSP.now()
-	local hp_pct = Entity.GetHealth(hero) / math.max(1, Entity.GetMaxHealth(hero))
-	local mp_pct = NPC.GetMana(hero) / math.max(1, NPC.GetMaxMana(hero))
 	-- Short-lived reuse of the previous scan (position-and-encounter bound): halves the per-frame NPC sweep cost.
 	local sc = side.scan_cache
 	if sc and (t - sc.t) < 0.12 and (pos.x - sc.px) ^ 2 + (pos.y - sc.py) ^ 2 < 70 * 70
@@ -445,7 +443,6 @@ function side.scan_pickups_and_hazards(hero, pos, max_r)
 			local lcn = cn:lower()
 			if cn == "CDOTA_DarkCarnival_Pickup" or cn == "C_DOTA_DarkCarnival_Pickup"
 				or cn == "CDOTA_Item_Physical" or cn == "C_DOTA_Item_Physical"
-				or cn == "CDOTA_Item_Rune" or cn == "C_DOTA_Item_Rune"
 				or lcn:find("pickup", 1, true) or lcn:find("goldbag", 1, true)
 				or lcn:find("globedrop", 1, true) or lcn:find("treasure", 1, true)
 				or lcn:find("banana", 1, true) or lcn:find("hazard", 1, true) then
@@ -549,29 +546,6 @@ function side.scan_pickups_and_hazards(hero, pos, max_r)
 							hazards[#hazards + 1] = {pos = o, vx = 0, vy = 0, r = 155, tag = nm ~= "" and nm or "phys_haz"}
 						else
 							side_add_reward(rewards, o, rv, tag)
-						end
-					end
-				end
-			end
-		end
-	end
-	if Runes and Runes.GetAll then
-		local ok_rn, rlist = pcall(Runes.GetAll)
-		if ok_rn and type(rlist) == "table" then
-			-- Regeneration runes are emergency healing: only detour for them below 50% HP/mana.
-			-- Every other rune (haste, illusion, damage, shield, XP, arcane, custom buffs) is auto-picked.
-			local regen_type = Enum and Enum.RuneType and Enum.RuneType.DOTA_RUNE_REGENERATION or 4
-			for _, rn in ipairs(rlist) do
-				if rn and not Entity.IsDormant(rn) then
-					local o = Entity.GetAbsOrigin(rn)
-					if o and (o - pos):Length2D() <= max_r and math.abs((o.z or pos.z) - pos.z) <= 380 then
-						local is_regen = false
-						if Rune and Rune.GetRuneType then
-							local ok_rt, rt = pcall(Rune.GetRuneType, rn)
-							is_regen = ok_rt and rt == regen_type
-						end
-						if not (is_regen and hp_pct >= 0.5 and mp_pct >= 0.5) then
-							side_add_reward(rewards, o, is_regen and 72 or 68, "rune")
 						end
 					end
 				end

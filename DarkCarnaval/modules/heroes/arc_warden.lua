@@ -201,8 +201,17 @@ return function(env)
 		-- The clone outlives the main hero: keep anchoring on its own position then.
 		local hpos = (Entity.IsAlive(hero) and Entity.GetAbsOrigin(hero)) or upos
 		local idx = Entity.GetIndex(unit)
-		local enemies = fight.enemies(unit, upos, 1150)
+		local enemies = fight.enemies(unit, upos, 1500)
 		local nearest = fight.nearest(upos.x, upos.y, enemies)
+		-- No enemy near the clone: look for the fight around the main hero and go help.
+		-- Without this the double just stood still after the first pack died.
+		if not nearest and Entity.IsAlive(hero) then
+			local hero_enemies = fight.enemies(hero, hpos, 1700)
+			local tgt = fight.nearest(upos.x, upos.y, hero_enemies)
+			if tgt and fight.dist(hpos.x, hpos.y, tgt.x, tgt.y) <= 1600 then
+				enemies, nearest = hero_enemies, tgt
+			end
+		end
 
 		-- 1) Step out of ground hazards (sawblades, pools, telegraphs).
 		if shared.danger_at and (shared.danger_at(upos.x, upos.y) or 0) > 0 then
@@ -282,15 +291,16 @@ return function(env)
 			if acted then return true end
 		end
 
-		-- 3) Safe enough: hit the closest enemy from our own attack range, never chase deep.
+		-- 3) Safe enough: hit the closest enemy. If it is still a bit away, walk to it —
+		-- the attack order stops at our own range, so the double does not body-block the pack.
 		if nearest then
 			local d = fight.dist(upos.x, upos.y, nearest.x, nearest.y)
-			if d <= (NPC.GetAttackRange(unit) or 500) + 150 then
+			if d <= 1800 then
 				return issue(unit, idx, "attack", nearest.npc, nil)
 			end
 		end
 
-		-- 4) Nothing useful in reach: regroup on the hero instead of walking into a pack.
+		-- 4) No fight anywhere: regroup on the hero instead of standing alone.
 		if (upos - hpos):Length2D() > 420 then
 			return issue(unit, idx, "move", nil, hpos)
 		end

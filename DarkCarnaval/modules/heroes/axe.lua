@@ -64,6 +64,7 @@ return function(env)
 		local attack_range = (NPC.GetAttackRange(hero) or 150) + 90
 
 		-- Pick the densest pack (weight of enemies inside 340u), not the closest single creep.
+		-- Captains/heroes/bosses get a strong priority bonus over ordinary creeps.
 		local best, best_sc
 		for _, u in ipairs(units) do
 			if Entity.IsAlive(u.npc) and not Entity.IsDormant(u.npc) then
@@ -75,7 +76,7 @@ return function(env)
 				end
 				local d = fight.dist(hx, hy, u.x, u.y)
 				local sc = weight * 1000 - d
-				if fight.is_captain_or_above(u) then sc = sc + 800 end
+				if fight.is_captain_or_above(u) then sc = sc + 5000 end
 				if not best_sc or sc > best_sc then best, best_sc = u, sc end
 			end
 		end
@@ -97,16 +98,21 @@ return function(env)
 			return true
 		end
 
-		-- In the pack: finish the lowest-HP enemy in reach instead of the lone straggler.
-		local pick, pick_hp
+		-- In the pack: captains/heroes/bosses take priority over ordinary creeps; among the
+		-- same class, finish the lowest-HP target in reach.
+		local pick_cap, pick_cap_hp, pick_creep, pick_creep_hp
 		for _, u in ipairs(units) do
 			local d = fight.dist(hx, hy, u.x, u.y)
 			if d <= attack_range + 100 then
 				local ehp = Entity.GetHealth(u.npc) or math.huge
-				if not pick_hp or ehp < pick_hp then pick, pick_hp = u, ehp end
+				if fight.is_captain_or_above(u) then
+					if not pick_cap_hp or ehp < pick_cap_hp then pick_cap, pick_cap_hp = u, ehp end
+				else
+					if not pick_creep_hp or ehp < pick_creep_hp then pick_creep, pick_creep_hp = u, ehp end
+				end
 			end
 		end
-		pick = pick or best
+		local pick = pick_cap or pick_creep or best
 		state.last_pos, state.last_move_at = hpos, t
 		if api and api.attack and (state.target ~= pick.npc or t - state.last_order > 0.8) then
 			state.target, state.last_order = pick.npc, t

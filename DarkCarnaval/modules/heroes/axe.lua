@@ -96,16 +96,21 @@ return function(env)
 		end
 		if cap then return cast_on(ability, api, cap) end
 
-		-- No boss/captain target: spend the ultimate on a real monster clump — 7+ monsters
-		-- within the AoE. Captains have their own 3+ rule above and do not fill this count.
+		-- No boss target: spend the ultimate on a clump of 7+ bodies, where a captain counts
+		-- as a body too (7+ "monsters+" in the AoE). Bosses are separate targets and never
+		-- fill this count; the 3+ captain rule above still fires on its own.
+		local function is_body(u)
+			return fight.is_monster_plus ~= nil and fight.is_monster_plus(u)
+				and not fight.is_boss_target(u)
+		end
 		local best, best_n, best_hp
 		for _, u in ipairs(ctx.units) do
-			if fight.is_monster(u) then
+			if is_body(u) then
 				local d = fight.dist(hx, hy, u.x, u.y)
 				if d <= reach_of(u) then
 					local n = 0
 					for _, v in ipairs(ctx.units) do
-						if fight.is_monster(v) and fight.dist(u.x, u.y, v.x, v.y) <= 340 then
+						if is_body(v) and fight.dist(u.x, u.y, v.x, v.y) <= 340 then
 							n = n + 1
 						end
 					end

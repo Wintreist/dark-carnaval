@@ -2545,6 +2545,13 @@ local function selfplay_on_update_body()
 	local hms = (os.clock() - h0) * 1000
 	DCSP.perf_add("hud", hms)
 	DCSP.hot_log("hud", string.format("ms=%.1f", hms), hms)
+	-- Expired sideshow reward/hazard records must be pruned even when no sideshow step runs:
+	-- the particle/destroy handlers pay for these tables on every single event, and they are
+	-- left behind after a minigame ends (huge bursts around the boss death and match teardown).
+	if t >= (DCSP.run.side_prune_at or 0) then
+		DCSP.run.side_prune_at = t + 1.0
+		if DCSP.side and DCSP.side.prune_fx then DCSP.side.prune_fx(t) end
+	end
 	-- State heartbeat: makes a stuck state visible in the log (task names from the status bar).
 	if DCSP.ui.debug:Get() and (not DCSP.run.dbg_state_at or t - DCSP.run.dbg_state_at >= 5) then
 		DCSP.run.dbg_state_at = t

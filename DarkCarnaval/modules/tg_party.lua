@@ -1628,6 +1628,8 @@ function tg.OnFrame()
 		return
 	end
 	if match.logged or not match.saw_in_progress then return end
+	-- Match-log UI parsing is pointless when logging is disabled / Telegram is not configured.
+	if not (ui.log_matches:Get() == true and get_tg_key() ~= "" and get_base_url() ~= "") then return end
 	if t < match.next_post_scan then return end
 	match.next_post_scan = t + 0.35
 	if not (Engine and Engine.IsInGame and Engine.IsInGame() and Engine.GetLevelNameShort() == "camp") then return end
@@ -1824,7 +1826,11 @@ function tg.OnUpdateEx()
 end
 
 function tg.OnGameEnd()
-	if match.saw_in_progress and not match.logged then
+	-- The post-game UI scan walks the whole DotaDashboard tree for several seconds. It only
+	-- exists to fill the Telegram match log, so skip it entirely when that log is off or the
+	-- bot is not configured — otherwise every player pays for a feature they don't use.
+	local can_log = ui.log_matches:Get() == true and get_tg_key() ~= "" and get_base_url() ~= ""
+	if match.saw_in_progress and not match.logged and can_log then
 		-- Snapshot match telemetry and wait up to 3.2s in Main Menu so DotaDashboard post-game screen can be read!
 		local snap = {
 			match_id = match.match_id,

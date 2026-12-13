@@ -4578,6 +4578,8 @@ end
 fight.dist = dist
 fight.origin = origin
 fight.motion = motion
+fight.item_is_active = item_is_active
+fight.item_charges = item_charges
 --#endregion
 return fight
 end

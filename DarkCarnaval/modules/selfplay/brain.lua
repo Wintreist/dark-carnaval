@@ -2628,6 +2628,14 @@ local function selfplay_on_update_body()
 		DCSP.run._is_invoker = hkl:find("invoker", 1, true) ~= nil
 		DCSP.run._is_bex = hkl:find("bex", 1, true) ~= nil
 	end
+	if not combo_held() and DCSP.fight.reactive_defense_tick then
+		-- Frame-accurate saves: dispels, anti-oneshot, team anti-wipe, smart toggle-off.
+		-- Runs before the 0.1s think gate and even while the dodger owns movement.
+		pcall(DCSP.fight.reactive_defense_tick, hero, DCSP.TAG, DCSP.ext.enabled(), {
+			items = DCSP.ui.items:Get(),
+			in_airlock = DCSP.run.in_airlock == true,
+		})
+	end
 	if Entity.IsAlive(hero) and not combo_held() then
 		if DCSP.run._is_largo and DCSP.fight.largo_beat_tick then
 			DCSP.fight.largo_beat_tick(hero, DCSP.TAG, DCSP.ext.enabled())

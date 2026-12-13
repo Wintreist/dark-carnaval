@@ -3042,6 +3042,20 @@ B = {
 	sockets_full_sig = nil,
 }
 
+-- Components that combine into the Kaya-family pairs. Buying one of them while a pair/Trident is
+-- already owned makes the engine auto-combine a duplicate pair (2x Yasha & Kaya / Kaya & Sange),
+-- which wastes a whole slot. One pair is enough.
+local KAYA_PAIR_PARTS = {item_yasha = true, item_kaya = true, item_sange = true}
+
+function B.pair_family_blocked(name, counts)
+	if not (name and counts) then return false end
+	if not (B.NO_DUPLICATE[name] or KAYA_PAIR_PARTS[name]) then return false end
+	for n in pairs(B.NO_DUPLICATE) do
+		if (counts[n] or 0) > 0 then return true end
+	end
+	return false
+end
+
 function B.clamp(x, lo, hi)
 	if x < lo then return lo end
 	if x > hi then return hi end
@@ -3485,10 +3499,11 @@ function B.build_mult(name, v, counts, free_slots, surv_owned, prof, fallback_co
 		if B.NO_DUPLICATE[name] then return 0, "copy", false end
 		return 0.25, "copy", false
 	end
-	-- A completed Yasha & Kaya already consumed one Yasha+Kaya pair. Do not buy a fresh
-	-- Yasha next to it (the engine would recipe-less-combine a second Y&K).
-	if name == "item_yasha" and B.same_count(counts, "item_yasha_and_kaya") > 0 then
-		return 0, "yasha_pair_blocked", false
+	-- A completed Kaya-family pair already consumed its Yasha/Kaya/Sange. Never buy the same pair
+	-- again and never buy a fresh base part next to it: Yasha+Kaya / Kaya+Sange auto-combine into
+	-- a second Yasha & Kaya / Kaya & Sange and eat a slot for nothing.
+	if B.pair_family_blocked(name, counts) then
+		return 0, "kaya_family", false
 	end
 	-- Training Scope (Sniper only): Aghanim's Scepter is a core Assassinate upgrade even
 	-- though replay stats usually don't list it for Sniper.
@@ -4611,6 +4626,12 @@ local function slot_change(item, consumed, state, prof, v, fallback_cost, is_pin
 	local eff_free = state.free + main_freed
 	local mult, tag, is_core = B.build_mult(item, v, state.counts, eff_free, state.surv_owned, prof, c, main_freed > 0 or bp_freed > 0, consumed_max_c, bw)
 
+	-- Hard bans (banned/copy/duplicate Kaya family) must never be resurrected by the
+	-- achievement-part bonuses further down: that is exactly how a second Yasha & Kaya got built.
+	if (mult or 0) <= 0 and not moon_eat then
+		return -9999, 0, nil, {}, {}, nil, 0, tag or "banned", false, used_n
+	end
+
 	-- Enforce MAX ITEMS CAP (6 core slots): once capped, allow direct upgrades AND sibling components
 	-- that auto-combine (e.g. Soul Booster + owned Veil -> Bloodstone) or stage in 1 free backpack slot!
 	local c_parent, _, c_depth, c_boot_parent = B.core_part_of(item, v, state.counts)
@@ -5120,8 +5141,9 @@ local function card_option(offer, prof, v, init_state)
 		offer.is_boots_upgrade = offer.is_upgrade and ((ITEM_DATA[offer.item] and ITEM_DATA[offer.item].boots == true) or (pair_p_co ~= nil and ITEM_DATA[pair_p_co] and ITEM_DATA[pair_p_co].boots == true) or false)
 		local min_m = offer.is_upgrade and 0.68 or (has_great_aug and 0.74 or 0.78)
 		local ach_relic = ACH.is_target_relic(offer.item) and offer.aug_fit ~= "curse" and B.count_owned(offer.item) == 0
+			and not B.pair_family_blocked(offer.item, state and state.counts)
 		local ach_rp, ach_rp_sib = nil, 0
-		if not ach_relic and offer.aug_fit ~= "curse" then
+		if not ach_relic and offer.aug_fit ~= "curse" and not B.pair_family_blocked(offer.item, state and state.counts) then
 			ach_rp, ach_rp_sib = B.target_relic_part(offer.item, state and state.counts)
 		end
 		offer.is_ach_relic = ach_relic
@@ -5317,8 +5339,9 @@ local function lto_option(entry, prof, v, is_bot)
 		entry.worth = function(state)
 			local gain, _, replaced, _, _, _, mult, tag, is_core = slot_change(item, {}, state, prof, v, entry.price)
 			local lto_ach_r = ACH.is_target_relic(item) and B.count_owned(item) == 0 and aug_neg >= 0
+				and not B.pair_family_blocked(item, state and state.counts)
 			local lto_ach_p, lto_ach_sib = nil, 0
-			if not lto_ach_r and aug_neg >= 0 then
+			if not lto_ach_r and aug_neg >= 0 and not B.pair_family_blocked(item, state and state.counts) then
 				lto_ach_p, lto_ach_sib = B.target_relic_part(item, state and state.counts)
 			end
 			entry.is_ach_relic = lto_ach_r
@@ -7631,8 +7654,9 @@ function B.manage_pins(money)
 			local is_guided_boot = o.is_boots_upgrade and (o.is_core or c_boot_p or (o.mult or 0) >= 1.0)
 			local started_craft = owned_real > 0 or buyer.crafted_items[o.item] == true
 			local is_ach_relic = ACH.is_target_relic(o.item) and (o.aug_fit ~= "curse") and (not already_have)
+				and not B.pair_family_blocked(o.item, counts)
 			local ach_rp_pin, ach_rp_sib_pin = nil, 0
-			if not is_ach_relic and o.aug_fit ~= "curse" then
+			if not is_ach_relic and o.aug_fit ~= "curse" and not B.pair_family_blocked(o.item, counts) then
 				ach_rp_pin, ach_rp_sib_pin = B.target_relic_part(o.item, counts)
 			end
 			local is_ach_part = ach_rp_pin ~= nil

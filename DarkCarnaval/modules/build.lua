@@ -13,6 +13,7 @@ local STATS = __require("assets.stats_data")
 local fight = __require("assets.fight")
 local ACH = __require("assets.ach")
 local DEV = __require("assets.dev")
+local affix_set
 
 --#region Text
 local TEXT = {
@@ -4177,10 +4178,225 @@ function B.build_mult(name, v, counts, free_slots, surv_owned, prof, fallback_co
 			mult = mult * 1.04
 		end
 	end
+	-- Team synergy (co-op only; no-op in solo): dedup non-stacking auras, boost a missing
+	-- high-impact aura on Diff 3+, EHP checkpoint and run-souvenir synergy.
+	if B.team_aura_adjust then mult, tag, is_core = B.team_aura_adjust(name, mult, tag, is_core, parent, prof, counts) end
+	if B.ehp_survival_boost then mult, tag = B.ehp_survival_boost(name, mult, tag, surv_owned) end
+	if B.run_synergy_mult then mult = B.run_synergy_mult(name, mult) end
 	return mult, tag, is_core
 end
 
 ---@return number? worth, number? stats, number? effect  clamped base gold value this hero gets out of the item
+--#region Team synergy
+B.TEAM = __require("assets.team")
+
+B.TEAM_AURAS = {
+	item_pipe = {dup = 0.55, need_role = "SUPPORT_HEAL", also_role = "TANK_AURA", core_diff3 = true},
+	item_crimson_guard = {dup = 0.55, need_role = "TANK_AURA", also_role = "SUPPORT_HEAL", core_diff3 = true},
+	item_vladmir = {dup = 0.56, need_role = "SUPPORT_HEAL", also_role = "TANK_AURA", core_diff3 = true},
+	item_guardian_greaves = {dup = 0.58, need_role = "SUPPORT_HEAL", core_diff3 = true, boots = true},
+	item_assault = {dup = 0.62, need_role = "TANK_AURA", core_diff3 = true},
+	item_shivas_guard = {dup = 0.66},
+	item_veil_of_discord = {dup = 0.60, part_exempt = "item_bloodstone"},
+	item_desolator = {dup = 0.64},
+	item_ristuls_devotion = {dup = 0.64},
+	item_boots_of_bearing = {dup = 0.62, family = "bearing"},
+	item_dc_boots_of_bearing = {dup = 0.62, family = "bearing"},
+	item_wraith_pact = {dup = 0.56, need_role = "SUPPORT_HEAL"},
+}
+
+B.SYNERGY_ITEMS = {
+	spell = {
+		item_octarine_core = true, item_kaya_and_sange = true, item_yasha_and_kaya = true,
+		item_dc_trident = true, item_bloodstone = true, item_shivas_guard = true,
+		item_ethereal_blade = true, item_refresher = true, item_ultimate_scepter = true,
+		item_crellas_crozier = true, item_parasma = true, item_dagon_5 = true,
+		item_dagon_4 = true, item_dagon_3 = true, item_veil_of_discord = true,
+	},
+	phys = {
+		item_greater_crit = true, item_satanic = true, item_butterfly = true,
+		item_mjollnir = true, item_bloodthorn = true, item_monkey_king_bar = true,
+		item_skadi = true, item_assault = true, item_desolator = true,
+		item_nullifier = true, item_silver_edge = true, item_berserkers_sabatons = true,
+		item_treads_of_ermacor = true, item_slippers_of_the_abyss = true, item_swift_blink = true,
+	},
+	tank = {
+		item_heart = true, item_shivas_guard = true, item_crimson_guard = true,
+		item_pipe = true, item_eternal_shroud = true, item_blade_mail = true,
+		item_assault = true, item_satanic = true, item_bloodstone = true,
+		item_dc_giants_ring = true, item_ristuls_devotion = true, item_black_king_bar = true,
+	},
+	summon = {
+		item_vladmir = true, item_assault = true, item_boots_of_bearing = true,
+		item_dc_boots_of_bearing = true, item_octarine_core = true, item_refresher = true,
+		item_conjurers_catalyst = true, item_dc_conjurers_catalyst = true,
+		item_necronomicon_4 = true, item_necronomicon_3 = true, item_dc_ofrenda = true,
+	},
+}
+
+function B.match_difficulty()
+	return tonumber(STATS and STATS.read_difficulty and STATS.read_difficulty()) or 1
+end
+
+-- Scan teammates' inventories (0..8) for non-stacking auras (cached 1.0s).
+function B.scan_ally_auras()
+	local t = os.clock()
+	local c = B._ally_aura_c
+	if c and t < c.until_t then return c.has, c.team_size end
+	local hero = Heroes.GetLocal()
+	local has_map, team_sz = {}, 1
+	if hero and Entity.IsEntity(hero) then
+		local my_team = Entity.GetTeamNum(hero)
+		local ok_h, all_h = pcall(Heroes.GetAll)
+		if ok_h and type(all_h) == "table" then
+			for hi = 1, #all_h do
+				local h = all_h[hi]
+				if h and h ~= hero and Entity.IsEntity(h) and not NPC.IsIllusion(h) and Entity.GetTeamNum(h) == my_team then
+					team_sz = team_sz + 1
+					for slot = 0, 8 do
+						local it = NPC.GetItemByIndex(h, slot)
+						if it and (not Entity.IsAbility or (pcall(Entity.IsAbility, it) and Entity.IsAbility(it))) then
+							local ok_n, inm = pcall(Ability.GetName, it)
+							if ok_n and type(inm) == "string" and inm ~= "" then
+								has_map[inm] = (has_map[inm] or 0) + 1
+								local spec = B.TEAM_AURAS[inm]
+								if spec and spec.family == "bearing" then
+									has_map["item_boots_of_bearing"] = (has_map["item_boots_of_bearing"] or 0) + 1
+									has_map["item_dc_boots_of_bearing"] = (has_map["item_dc_boots_of_bearing"] or 0) + 1
+								elseif inm == "item_mekansm" then
+									has_map["item_guardian_greaves"] = (has_map["item_guardian_greaves"] or 0) + 1
+								end
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+	B._ally_aura_c = {until_t = t + 1.0, has = has_map, team_size = team_sz}
+	return has_map, team_sz
+end
+
+-- True when THIS hero is the designated Diff 3+ carrier for a missing team aura.
+function B.team_aura_wanted(name, prof, counts)
+	local spec = B.TEAM_AURAS[name]
+	if not (spec and spec.core_diff3) then return false end
+	if B.match_difficulty() < 3 then return false end
+	local hero = Heroes.GetLocal()
+	if not hero then return false end
+	local ally_has, team_sz = B.scan_ally_auras()
+	if team_sz < 2 or ally_has[name] or B.same_count(counts, name) > 0 then return false end
+	if spec.boots then
+		if prof and prof.attacker then return false end
+		local branch = B.owned_boot_branch(counts)
+		if branch and branch ~= "greaves" then return false end
+	end
+	if name == "item_assault" and prof and not prof.attacker and NPC.IsRanged(hero) then return false end
+	local my_role, _, by_role = B.TEAM.roles(hero)
+	if my_role == spec.need_role then return true end
+	if spec.also_role and my_role == spec.also_role and not by_role[spec.need_role] then return true end
+	return false
+end
+
+function B.team_aura_adjust(name, mult, tag, is_core, parent, prof, counts)
+	local spec = B.TEAM_AURAS[name]
+	if not spec then return mult, tag, is_core end
+	local ally_has, team_sz = B.scan_ally_auras()
+	if team_sz < 2 then return mult, tag, is_core end
+	if ally_has[name] then
+		if spec.part_exempt and parent == spec.part_exempt then return mult, tag, is_core end
+		return mult * spec.dup, tag .. "+ally_dup", false
+	end
+	if B.team_aura_wanted(name, prof, counts) then
+		local boosted = math.min(1.75, math.max(mult, 1.04) + 0.40)
+		return boosted, tag .. "+team_aura", true
+	end
+	return mult, tag, is_core
+end
+
+-- Dynamic run vector from collected souvenirs (hero modifiers) + inserted augments (cached 1.5s).
+function B.run_vector()
+	local t = os.clock()
+	local c = B._run_vec_c
+	if c and t < c.until_t then return c.vec end
+	local vec = {spell = 0, phys = 0, tank = 0, summon = 0}
+	local hero = Heroes.GetLocal()
+	if hero and Entity.IsEntity(hero) then
+		local function classify_text(s)
+			if not s or s == "" then return end
+			local ls = s:lower()
+			if ls:find("spell", 1, true) or ls:find("magic", 1, true) or ls:find("cooldown", 1, true)
+				or ls:find("cdr", 1, true) or ls:find("cast_range", 1, true) or ls:find("aoe", 1, true)
+				or ls:find("mana", 1, true) or ls:find("arcane", 1, true) or ls:find("octarine", 1, true)
+				or ls:find("kaya", 1, true) or ls:find("int", 1, true) then
+				vec.spell = vec.spell + 1
+			end
+			if ls:find("attack", 1, true) or ls:find("crit", 1, true) or ls:find("cleave", 1, true)
+				or ls:find("damage", 1, true) or ls:find("lifesteal", 1, true) or ls:find("agi", 1, true)
+				or ls:find("physical", 1, true) or ls:find("flak", 1, true) or ls:find("marksman", 1, true) then
+				vec.phys = vec.phys + 1
+			end
+			if ls:find("armor", 1, true) or ls:find("health", 1, true) or ls:find("hp_", 1, true)
+				or ls:find("reflect", 1, true) or ls:find("shield", 1, true) or ls:find("resist", 1, true)
+				or ls:find("regen", 1, true) or ls:find("tank", 1, true) or ls:find("block", 1, true)
+				or ls:find("counter_helix", 1, true) or ls:find("berserkers_call", 1, true) then
+				vec.tank = vec.tank + 1
+			end
+			if ls:find("ward", 1, true) or ls:find("summon", 1, true) or ls:find("totem", 1, true)
+				or ls:find("illusion", 1, true) or ls:find("clone", 1, true) or ls:find("golem", 1, true)
+				or ls:find("forge_spirit", 1, true) or ls:find("plague_ward", 1, true) or ls:find("eidolon", 1, true) then
+				vec.summon = vec.summon + 1
+			end
+		end
+		local mods = NPC.GetModifiers(hero)
+		if type(mods) == "table" then
+			for mi = 1, #mods do
+				local m = mods[mi]
+				local mn = (Modifier.GetName(m) or ""):lower()
+				if mn:find("relic", 1, true) or mn:find("souvenir", 1, true) or mn:find("dark_carnival_buff", 1, true) then
+					classify_text(mn)
+				end
+			end
+		end
+		local hk = hero_key():lower()
+		local hp_pref = hk ~= "" and ("item_dark_carnival_affix_" .. hk .. "_") or nil
+		for _, nm in pairs(affix_set()) do
+			if (hp_pref and nm:sub(1, #hp_pref) == hp_pref) or nm:find("^item_dark_carnival_affix_item_") then
+				classify_text(nm)
+			end
+		end
+	end
+	B._run_vec_c = {until_t = t + 1.5, vec = vec}
+	return vec
+end
+
+function B.run_synergy_mult(name, mult)
+	if not name or mult < 0.90 then return mult end
+	local vec = B.run_vector()
+	local best_k, best_v = nil, 1
+	for k, v in pairs(vec) do
+		if v > best_v then best_k, best_v = k, v end
+	end
+	if not best_k or best_v < 2 then return mult end
+	local tbl = B.SYNERGY_ITEMS[best_k]
+	if tbl and tbl[name] then
+		local bonus = math.min(0.14, 0.04 + (best_v - 2) * 0.025)
+		return mult * (1 + bonus)
+	end
+	return mult
+end
+
+-- Diff 3+ EHP checkpoint: require at least one real survival/sustain slot by round 4-5.
+function B.ehp_survival_boost(name, mult, tag, surv_owned)
+	if not name or not B.SURVIVAL[name] or mult < 0.85 then return mult, tag end
+	if (surv_owned or 0) > 0 then return mult, tag end
+	if B.match_difficulty() < 3 then return mult, tag end
+	local rnd = B.current_round and B.current_round() or 0
+	if rnd >= 4 then return mult + 0.30, tag .. "+ehp_chk" end
+	return mult, tag
+end
+--#endregion
+
 local function item_worth(item, prof, copies, fallback_cost)
 	if not item or B.NEVER_BUY[item] then return 0, 0, 0 end
 	local data = ITEM_DATA[item]
@@ -7336,9 +7552,11 @@ try {
 
 -- a bought scroll's augment is whichever index wasn't there before
 -- Stores lowercased affix name as value (truthy for all set checks) so callers don't re-scan Abilities.GetAll().
-local function affix_set()
+function affix_set()
 	local set = {}
-	for _, ab in ipairs(Abilities.GetAll()) do
+	local list = Abilities.GetAll() or {}
+	for i = 1, #list do
+		local ab = list[i]
 		local name = Ability.GetName(ab) or ""
 		if name:find("^item_dark_carnival_affix_") then set[Entity.GetIndex(ab)] = name:lower() end
 	end

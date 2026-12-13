@@ -115,6 +115,8 @@ __loaders["assets.item_ids"] = function() return require("DarkCarnaval.item_ids"
 
 __loaders["assets.hero_plan"] = function() return require("DarkCarnaval.hero_plan")(ENV) end
 
+__loaders["assets.team"] = function() return require("DarkCarnaval.team")(ENV) end
+
 __loaders["assets.fight"] = function() return require("DarkCarnaval.fight")(ENV) end
 
 __loaders["assets.hero_brains"] = function() return require("DarkCarnaval.hero_brains")(ENV) end

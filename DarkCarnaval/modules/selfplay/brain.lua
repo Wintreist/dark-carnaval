@@ -1196,6 +1196,7 @@ local function stage_step(hero)
 		end
 		local hp = DCSP.hp_frac(hero)
 		local exit_wp = DCSP.waypoint(pos, exit_goal)
+		local through_pt = (DCSP.plates.door_through_pt and DCSP.plates.door_through_pt(hero, exit_goal, DCSP.run.door_sweep or 0)) or exit_goal
 		DCSP.shared.goal = {x = exit_wp.x, y = exit_wp.y, until_t = t_now + 2.5}
 		-- Pop Phase Boots / Bearings / Drums / Striders while rushing the open door to slip past mobs & reach exit faster
 		if DCSP.ui.items:Get() and dist_exit > 140 then
@@ -1257,7 +1258,10 @@ local function stage_step(hero)
 			end
 			if t_now - ep.chk_t <= 1.3 then
 				DCSP.set_task("backstage")
-				DCSP.move_to(exit_goal, false)
+				if open and DCSP.plates.use_door_mobility then
+					DCSP.plates.use_door_mobility(hero, pos, through_pt, dist_exit, DCSP.stalled(pos, exit_goal, 1.1))
+				end
+				DCSP.move_to(through_pt, false)
 				return true
 			end
 			-- Direct push stuck (real wall in between): let A*/skirt logic handle it for a while
@@ -1271,7 +1275,7 @@ local function stage_step(hero)
 			if dist_exit > 1250 then DCSP.run.in_vestibule = nil end
 			if roshan_close and dist_exit > 145 and not DCSP.run.in_vestibule then
 				DCSP.set_task("backstage")
-				DCSP.walk_to(exit_goal, false)
+				DCSP.walk_to(through_pt, false)
 				return true
 			end
 			-- If we already crossed the open curtain before HUD toggles HasClass("Airlock"),

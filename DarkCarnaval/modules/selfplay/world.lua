@@ -2061,6 +2061,79 @@ function DCSP.plates.find_roshan(hero)
 	return nil, nil, math.huge
 end
 
+-- Compute a point 160-240u PAST the exit arch center, with a small deterministic per-hero
+-- lateral offset so 4 bots do not jam on the same pixel outside GetBackstage trigger volume.
+function DCSP.plates.door_through_pt(hero, exit_goal, sweep_step)
+	if not (hero and exit_goal) then return exit_goal end
+	local hpos = Entity.GetAbsOrigin(hero)
+	local anchor = DCSP.run.safe or DCSP.run.stage_start_pos or hpos
+	if (anchor - exit_goal):Length2D() < 260 then anchor = hpos end
+	local dx, dy = exit_goal.x - anchor.x, exit_goal.y - anchor.y
+	local len = math.sqrt(dx * dx + dy * dy)
+	if len < 1 then return exit_goal end
+	local ix, iy = dx / len, dy / len
+	local px, py = -iy, ix
+	local lane = ((Entity.GetIndex(hero) % 3) - 1) * 50
+	local fwd_opts = (sweep_step == 1 and {260, 200, 140})
+		or (sweep_step == 2 and {220, 160, 100})
+		or {185, 240, 120}
+	local lat_off = (sweep_step == 2 and (lane >= 0 and -85 or 85)) or lane
+	for _, fd in ipairs(fwd_opts) do
+		local cand = Vector(exit_goal.x + ix * fd + px * lat_off, exit_goal.y + iy * fd + py * lat_off, exit_goal.z)
+		if not GridNav.IsTraversable or GridNav.IsTraversable(cand) then return cand end
+	end
+	for _, fd in ipairs(fwd_opts) do
+		local cand = Vector(exit_goal.x + ix * fd, exit_goal.y + iy * fd, exit_goal.z)
+		if not GridNav.IsTraversable or GridNav.IsTraversable(cand) then return cand end
+	end
+	return exit_goal
+end
+
+-- Uses speed/phase/mobility items to break through crowds and enter an open door fast.
+function DCSP.plates.use_door_mobility(hero, pos, through_pt, dist_exit, is_stalled)
+	if not (hero and Entity.IsAlive(hero) and not NPC.IsStunned(hero)) then return false end
+	local mana_now = NPC.GetMana(hero) or 0
+	local cb = DCSP.ext.enabled()
+	if DCSP.ui.items:Get() and not NPC.HasState(hero, Enum.ModifierState.MODIFIER_STATE_MUTED) then
+		if dist_exit >= 320 and dist_exit <= 1150 and through_pt then
+			for _, bnm in ipairs({"item_blink", "item_overwhelming_blink", "item_swift_blink", "item_arcane_blink"}) do
+				local bl = NPC.GetItem(hero, bnm, true)
+				if bl and Ability.IsCastable(bl, mana_now) and (Ability.GetCooldown(bl) or 0) <= 0.05 then
+					Ability.CastPosition(bl, through_pt, false, cb, true, DCSP.TAG)
+					return true
+				end
+			end
+		end
+		if dist_exit > 120 or is_stalled then
+			for _, spd_name in ipairs({"item_phase_boots", "item_dc_boots_of_bearing", "item_boots_of_bearing",
+				"item_ancient_janggo", "item_dc_mistwoods_striders", "item_spider_legs"}) do
+				local sb = NPC.GetItem(hero, spd_name, true)
+				if sb and not (Ability.IsPassive and Ability.IsPassive(sb)) and Ability.IsCastable(sb, mana_now) then
+					Ability.CastNoTarget(sb, false, cb, true, DCSP.TAG)
+					break
+				end
+			end
+			if dist_exit >= 280 and (is_stalled or dist_exit >= 500) then
+				local fb = NPC.GetItem(hero, "item_dc_force_boots", true) or NPC.GetItem(hero, "item_force_boots", true)
+				if fb and Ability.IsCastable(fb, mana_now) and through_pt then
+					local ok_r, rot = pcall(Entity.GetRotation, hero)
+					local fwd = ok_r and rot and rot.GetForward and rot:GetForward() or nil
+					if fwd then
+						local dx, dy = through_pt.x - pos.x, through_pt.y - pos.y
+						local dl = math.max(1, math.sqrt(dx * dx + dy * dy))
+						local fl = math.max(0.001, math.sqrt(fwd.x * fwd.x + fwd.y * fwd.y))
+						if (dx * fwd.x + dy * fwd.y) / (dl * fl) >= 0.82 then
+							Ability.CastNoTarget(fb, false, cb, true, DCSP.TAG)
+							return true
+						end
+					end
+				end
+			end
+		end
+	end
+	return false
+end
+
 -- R'shan (npc_dota_cosmic_roshan) can be dormant/invulnerable while he is already approaching,
 -- and find_roshan skips dormant units. This exact-name scan (short cache) never misses him.
 function DCSP.plates.find_roshan_any(hero)

@@ -1048,9 +1048,16 @@ local function stage_step(hero)
 				DCSP.dev_log("exit: gate leave", "minigame",
 					string.format("enc=%s phase=%s", enc_now, tostring(phase_left)))
 			elseif DCSP.run.boss_killed then
-				DCSP.run.gate_leave = t_now
-				DCSP.dev_log("exit: gate leave", "boss_killed",
-					string.format("phase=%s near=%d close=%d", tostring(phase_left), near_foes, close_foes))
+				-- Give freshly dropped boss coins a short beat to spawn/land before
+				-- committing to the exit. The post-kill sweep above returns early
+				-- whenever a coin is actually found.
+				local coin_grace = boss_just_died and (t_now - (DCSP.run.boss_killed_at or t_now)) < 3.0
+					and not DCSP.captain_or_boss_alive(hero, 2400)
+				if not coin_grace then
+					DCSP.run.gate_leave = t_now
+					DCSP.dev_log("exit: gate leave", "boss_killed",
+						string.format("phase=%s near=%d close=%d", tostring(phase_left), near_foes, close_foes))
+				end
 			elseif hp_gate <= 0.40 then
 				DCSP.run.gate_leave = t_now
 				DCSP.dev_log("exit: gate leave", "low_hp",

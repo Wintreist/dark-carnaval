@@ -19,6 +19,12 @@ return function(env)
 		end
 	end)
 
+	-- Authoritative GC snapshot (9144): souvenirs/antiques, no Panorama parsing needed.
+	INFO.on_stats(function(raw)
+		ACH.on_gc_player_stats(raw)
+		UI.refresh_status()
+	end)
+
 	function ach_mod.OnFrame()
 		local t = os.clock()
 		if not UI.probe_active() and t < next_tip_t and t < next_scan_t then return end

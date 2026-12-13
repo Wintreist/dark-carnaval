@@ -22,6 +22,7 @@ return function(env)
 		buy_level = 9131, buy_level_reply = 9132,
 		save = 9133, save_reply = 9134,
 		unlock = 9139, unlock_reply = 9140,
+		stats = 9143, stats_reply = 9144,
 		ow_get = 8944, ow_get_reply = 8945,
 	}
 	M.SEASON_OVERWORLD = {[1] = 11, [2] = 12}
@@ -70,13 +71,18 @@ return function(env)
 		points_sent_at = -100,
 		points_retry_at = 0,
 		points_retries = 0,
+		stats_sent_at = -100,
+		stats_retry_at = 0,
+		stats_retries = 0,
+		stats_raw = nil,
+		need_stats = false,
 		ow_sent_at = -100,
 		ow_retry_at = 0,
 		ow_retries = 0,
 		pending_ow = nil,
 	}
 
-	local points_subs, ticket_subs = {}, {}
+	local points_subs, ticket_subs, stats_subs = {}, {}, {}
 
 	-- Remember the last act immediately: the points reply corrects it if the player
 	-- switched acts, and the overworld request can start before the reply arrives.
@@ -163,6 +169,15 @@ return function(env)
 		if type(fn) == "function" then ticket_subs[#ticket_subs + 1] = fn end
 	end
 
+	-- Authoritative GC achievements snapshot (9144): souvenirs, antiques and career stats.
+	function M.on_stats(fn)
+		if type(fn) == "function" then stats_subs[#stats_subs + 1] = fn end
+	end
+
+	function M.stats_raw()
+		return state.stats_raw
+	end
+
 	-- Ticket counts are only useful while "Farm Scarce Tickets" is on.
 	function M.set_want_tickets(on)
 		state.want_tickets = on ~= false
@@ -238,6 +253,20 @@ return function(env)
 		return send("CMsgClientToGCOverworldGetUserData", {overworld_id = ow}, M.MSG.ow_get)
 	end
 
+	--- Ask the GC for the authoritative achievements snapshot (souvenirs, antiques, stats).
+	function M.request_stats(reason)
+		if not protobuf then return false end
+		local t = now()
+		if t - state.stats_sent_at < 1.0 then return false end
+		state.stats_sent_at = t
+		state.stats_retry_at, state.stats_retries = t + 4.0, 0
+		local req = {}
+		local acc = account_id()
+		if acc then req.account_id = acc end
+		dev_log(string.format("[Tickets] request stats (9143%s)", reason and (", reason=" .. tostring(reason)) or ""))
+		return send("CMsgClientToGCDarkCarnivalGetPlayerStats", req, M.MSG.stats)
+	end
+
 	--#endregion
 	--#region Reply handling
 
@@ -291,6 +320,9 @@ return function(env)
 		local changed = (prev_level ~= state.level) or (prev_cogs ~= state.cogs) or (prev_season ~= state.season)
 		local snap = M.points()
 		for _, fn in ipairs(points_subs) do pcall(fn, snap, changed) end
+		-- Any fresh event reply is a good moment to refresh the authoritative achievements
+		-- snapshot as well (start, hero select, match end, purchase) — no polling.
+		state.need_stats = true
 
 		-- Chain the ticket inventory for the act we just learned. Never send a GC message
 		-- from inside its own callback (network layer re-entrancy): let OnFrame flush it.
@@ -322,6 +354,16 @@ return function(env)
 		for _, fn in ipairs(ticket_subs) do pcall(fn, snap) end
 	end
 
+	local function apply_stats(response)
+		if type(response) ~= "table" then return end
+		local acc = account_id()
+		local resp_acc = tonumber(response.account_id)
+		if acc and resp_acc and resp_acc ~= acc then return end
+		state.stats_raw = response
+		state.stats_retry_at, state.stats_retries = 0, 0
+		for _, fn in ipairs(stats_subs) do pcall(fn, response) end
+	end
+
 	function M.OnGCMessage(msg)
 		-- Every GC message is also processed by the game itself. Never report "not handled"
 		-- from a script callback: a falsey result made GC replies (StartFindingMatchResponse,
@@ -338,6 +380,12 @@ return function(env)
 			local r = decode("CMsgClientToGCOverworldGetUserDataResponse", msg)
 			if r then
 				apply_tickets(r)
+				return true
+			end
+		elseif t == M.MSG.stats_reply then
+			local r = decode("CMsgClientToGCDarkCarnivalGetPlayerStatsResponse", msg)
+			if r then
+				apply_stats(r)
 				return true
 			end
 		end
@@ -365,6 +413,17 @@ return function(env)
 			if state.points_retries < 2 then
 				state.points_retries = state.points_retries + 1
 				M.request_points("retry")
+			end
+		end
+		if state.need_stats then
+			state.need_stats = false
+			M.request_stats("points_reply")
+		end
+		if state.stats_retry_at > 0 and t >= state.stats_retry_at then
+			state.stats_retry_at = 0
+			if state.stats_retries < 2 then
+				state.stats_retries = state.stats_retries + 1
+				M.request_stats("retry")
 			end
 		end
 		if state.need_tickets then

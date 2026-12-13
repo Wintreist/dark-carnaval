@@ -19,6 +19,27 @@ return function(env, M)
 		return ok_acc and tonumber(acc) or nil
 	end
 
+	local function sets_equal(a, b)
+		for k, v in pairs(a) do if v and not b[k] then return false end end
+		for k, v in pairs(b) do if v and not a[k] then return false end end
+		return true
+	end
+
+	local ID_TO_ITEM = nil
+	local function id_to_item()
+		if ID_TO_ITEM then return ID_TO_ITEM end
+		ID_TO_ITEM = {}
+		local ok, ids = pcall(env.require, "assets.item_ids")
+		if ok and type(ids) == "table" then
+			for iname, iid in pairs(ids) do
+				local n = tonumber(iid)
+				if n and type(iname) == "string" and not ID_TO_ITEM[n] then ID_TO_ITEM[n] = iname end
+			end
+		end
+		for iid, iname in pairs(M.GC_ANTIQUE_ID or {}) do ID_TO_ITEM[iid] = iname end
+		return ID_TO_ITEM
+	end
+
 	local function clean_souvenir_key(key)
 		if not key or key == "" then return "" end
 		return tostring(key)
@@ -143,5 +164,57 @@ return function(env, M)
 			end
 		end
 		if changed then M.save() end
+	end
+
+	-- Authoritative achievements snapshot from CMsgClientToGCDarkCarnivalGetPlayerStats (9144).
+	function M.on_gc_player_stats(response)
+		if type(response) ~= "table" then return end
+		local my_acc = my_account_id() or M.account_id
+		local resp_acc = tonumber(response.account_id)
+		if my_acc and resp_acc and resp_acc ~= my_acc then return end
+		if resp_acc and not M.account_id then M.account_id = resp_acc end
+
+		local raw_sv = type(response.collected_souvenir_ids) == "table" and response.collected_souvenir_ids or {}
+		local raw_rl = type(response.collected_antique_ids) == "table" and response.collected_antique_ids or {}
+		local gp = type(response.stat_values) == "table" and (tonumber(response.stat_values[1]) or 0) or nil
+		-- Empty transient response must not wipe a verified non-empty cache for this account.
+		if #raw_sv == 0 and #raw_rl == 0 and (gp == nil or gp > 0)
+			and (next(M.souvenirs) ~= nil or next(M.relics) ~= nil) then
+			return
+		end
+
+		local ids = id_to_item()
+		local fresh_sv = {}
+		for _, raw_id in ipairs(raw_sv) do
+			local nid = tonumber(raw_id)
+			if nid then
+				local iname = ids[nid]
+				local key = iname and clean_souvenir_key(iname) or ("id_" .. tostring(nid))
+				if key ~= "" then fresh_sv[key] = true end
+			end
+		end
+		local fresh_rl = {}
+		for _, raw_id in ipairs(raw_rl) do
+			local nid = tonumber(raw_id)
+			local iname = nid and (M.GC_ANTIQUE_ID or {})[nid] or nil
+			if iname then fresh_rl[iname] = true end
+		end
+
+		local changed = false
+		if not sets_equal(fresh_sv, M.souvenirs) then M.souvenirs = fresh_sv; changed = true end
+		if not sets_equal(fresh_rl, M.relics) then M.relics = fresh_rl; changed = true end
+		if type(response.stat_values) == "table" then
+			local st = {}
+			local names = M.GC_STAT_NAMES or {"games_played", "games_beaten", "second_form_defeats", "total_kills",
+				"most_kills_in_run", "total_damage", "most_damage_in_run", "most_damage_in_beaten_run",
+				"highest_ability_level", "total_healing", "total_gold"}
+			for i, nm in ipairs(names) do st[nm] = tonumber(response.stat_values[i]) or 0 end
+			M.gc_stats = st
+		end
+		if changed then
+			M.save()
+			local sv, rl, h5 = M.counts()
+			Log.Write(string.format("[DC-Ach] GC 9144 синк: сувениры %d/186, реликвии %d/22, 5+ герои %d/31", sv, rl, h5))
+		end
 	end
 end

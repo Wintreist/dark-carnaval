@@ -748,17 +748,16 @@ local function optional_step(hero)
 			-- Right-clicking sends DOTA_UNIT_ORDER_ATTACK_TARGET: never MOVE_TO_TARGET (walked up forever, d=121, try=19),
 			-- and skip_clip so the hazard rewriter can't downgrade it into a plain move either.
 			local tries = (cw and cw.npc == free and cw.tries or 0) + 1
-			-- Fail-safe: only trust a real completion signal. If the attempts were interrupted
-			-- (dodger/stun) the outpost is still live — reset the counter and keep returning to it.
-			if tries >= 5 then
-				if outpost_done(free) then
-					DCSP.run.channel_wait = nil
-					DCSP.run.outpost_goal = nil
-					DCSP.set_task("optional", "outpost")
-					return true
-				end
-				tries = 0
+			-- Give up after several delivery modes produced no completion signal (dead/consumed
+			-- server object or a teammate already finished it) instead of retrying forever.
+			if tries >= 7 then
+				DCSP.run.obj_done = DCSP.run.obj_done or {}
+				DCSP.run.obj_done[free] = true
 				DCSP.run.channel_wait = nil
+				DCSP.run.outpost_goal = nil
+				DCSP.log(string.format("outpost: %d попыток без сигнала завершения — идём дальше", tries - 1))
+				DCSP.set_task("optional", "outpost")
+				return true
 			end
 			local can_spell = spell ~= nil and Ability.IsCastable(spell, NPC.GetMana(hero))
 			if can_spell and (tries % 3 == 0) then

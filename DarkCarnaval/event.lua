@@ -75,6 +75,10 @@ return function(env)
 		stats_retry_at = 0,
 		stats_retries = 0,
 		stats_raw = nil,
+		stats_at = 0,
+		stats_ok = false,
+		stats_fail = 0,
+		stats_disabled = false,
 		need_stats = false,
 		ow_sent_at = -100,
 		ow_retry_at = 0,
@@ -254,17 +258,28 @@ return function(env)
 	end
 
 	--- Ask the GC for the authoritative achievements snapshot (souvenirs, antiques, stats).
-	function M.request_stats(reason)
+	function M.request_stats(reason, force)
 		if not protobuf then return false end
+		if state.stats_disabled and not force then return false end
 		local t = now()
-		if t - state.stats_sent_at < 1.0 then return false end
+		-- The snapshot rarely changes: do not re-request it on every Event 54 reply.
+		if not force and state.stats_ok and (t - state.stats_at) < 300 then return false end
+		if t - state.stats_sent_at < 5 then return false end
 		state.stats_sent_at = t
-		state.stats_retry_at, state.stats_retries = t + 4.0, 0
 		local req = {}
 		local acc = account_id()
 		if acc then req.account_id = acc end
 		dev_log(string.format("[Tickets] request stats (9143%s)", reason and (", reason=" .. tostring(reason)) or ""))
-		return send("CMsgClientToGCDarkCarnivalGetPlayerStats", req, M.MSG.stats)
+		local ok = send("CMsgClientToGCDarkCarnivalGetPlayerStats", req, M.MSG.stats)
+		if not ok then
+			-- Encoding/transport failed: retrying in a tight loop only spams the GC.
+			state.stats_fail = (state.stats_fail or 0) + 1
+			if state.stats_fail >= 3 then state.stats_disabled = true end
+			state.stats_retry_at = 0
+			return false
+		end
+		state.stats_retry_at = t + 5.0
+		return true
 	end
 
 	--#endregion
@@ -321,8 +336,11 @@ return function(env)
 		local snap = M.points()
 		for _, fn in ipairs(points_subs) do pcall(fn, snap, changed) end
 		-- Any fresh event reply is a good moment to refresh the authoritative achievements
-		-- snapshot as well (start, hero select, match end, purchase) — no polling.
-		state.need_stats = true
+		-- snapshot as well, but only when the cached one is missing or older than 5 minutes.
+		if not state.stats_disabled and (not state.stats_ok or (now() - state.stats_at) > 300) then
+			state.need_stats = true
+			state.stats_retries = 0
+		end
 
 		-- Chain the ticket inventory for the act we just learned. Never send a GC message
 		-- from inside its own callback (network layer re-entrancy): let OnFrame flush it.
@@ -360,6 +378,10 @@ return function(env)
 		local resp_acc = tonumber(response.account_id)
 		if acc and resp_acc and resp_acc ~= acc then return end
 		state.stats_raw = response
+		state.stats_at = now()
+		state.stats_ok = true
+		state.stats_fail = 0
+		state.stats_disabled = false
 		state.stats_retry_at, state.stats_retries = 0, 0
 		for _, fn in ipairs(stats_subs) do pcall(fn, response) end
 	end

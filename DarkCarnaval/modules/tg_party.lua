@@ -30,6 +30,7 @@ local TEXT = {
 	en = {
 		tg_grp = "Telegram & Party",
 		key = "TG Key", key_tip = "Get your personal key in @CarnivalScriptbot via /key and paste it here.\nVerifies automatically or via the button below.",
+	server = "API Server URL", server_tip = "Optional. HTTP(S) address of a relay that forwards /api/* to the developer worker.\nMTProto/Telegram proxies do NOT work here: this integration uses plain HTTPS requests.\nEmpty = built-in server. Example: http://127.0.0.1:8080",
 		apply = "Verify Key",
 		logs = "Match Logs to TG", logs_tip = "Sends Win/Loss, duration, damage dealt, healing and difficulty to Telegram after each match.",
 		test = "Send Test Log",
@@ -63,6 +64,7 @@ local TEXT = {
 	ru = {
 		tg_grp = "Telegram и пати",
 		key = "ТГ-ключ", key_tip = "Возьмите личный ключ в @CarnivalScriptbot командой /key и вставьте сюда.\nПроверяется автоматически или кнопкой ниже.",
+	server = "URL API-сервера", server_tip = "Необязательно. HTTP(S)-адрес релея, который проксирует /api/* на воркер разработчика.\nMTProto/Telegram-прокси здесь НЕ работают: интеграция ходит обычными HTTPS-запросами.\nПусто = встроенный сервер. Пример: http://127.0.0.1:8080",
 		apply = "Проверить ключ",
 		logs = "Итоги матчей в ТГ", logs_tip = "Отправляет в Telegram итог игры (Победа/Поражение, время, урон, лечение, сложность).",
 		test = "Отправить тест в ТГ",
@@ -121,6 +123,12 @@ ui.key = grp:Find("TG Key") or grp:Input("TG Key", saved_key, "\u{f084}")
 ui.key:ForceLocalization(S.key)
 ui.key:ToolTip(S.key_tip)
 if saved_key ~= "" and (ui.key:Get() or "") == "" then ui.key:Set(saved_key) end
+
+local saved_server = Config.ReadString(CFG, "server_url", "")
+ui.server_url = grp:Find("API Server URL") or grp:Input("API Server URL", saved_server, "\u{f0ac}")
+ui.server_url:ForceLocalization(S.server)
+ui.server_url:ToolTip(S.server_tip)
+if saved_server ~= "" and (ui.server_url:Get() or "") == "" then ui.server_url:Set(saved_server) end
 
 -- Hide legacy Custom Server URL / Verify Key inside gear on hot-reload
 do
@@ -211,7 +219,11 @@ local function trim(s)
 end
 
 local function get_base_url()
-	return DEFAULT_SERVER_URL
+	local u = ui.server_url and trim(ui.server_url:Get() or "") or ""
+	if u == "" then u = trim(Config.ReadString(CFG, "server_url", "")) end
+	u = u:gsub("/+$", "")
+	if u == "" then return DEFAULT_SERVER_URL end
+	return u
 end
 
 local function get_tg_key()
@@ -223,6 +235,9 @@ end
 local function save_creds()
 	local k = trim(ui.key:Get() or ""):upper()
 	Config.WriteString(CFG, "tg_key", k)
+	if ui.server_url then
+		Config.WriteString(CFG, "server_url", trim(ui.server_url:Get() or ""))
+	end
 end
 
 local function get_steam_info()
@@ -265,6 +280,9 @@ local function post_json(path, payload, cb, tag)
 	}, function(res)
 		local code = tonumber(res and res.code) or 0
 		local data = j_decode(res and res.response)
+		if code == 0 and type(data) ~= "table" then
+			data = {error = tostring((res and res.error_message) or "timeout")}
+		end
 		if cb then cb(code >= 200 and code < 300 and type(data) == "table" and data.ok == true, data, code) end
 	end, tag or "dc_tg")
 	if not ok or sent == false then
@@ -1989,6 +2007,14 @@ ui.key:SetCallback(function()
 	save_creds()
 	key_debounce_t = os.clock() + 0.65
 end)
+if ui.server_url then
+	ui.server_url:SetCallback(function()
+		save_creds()
+		auth.verified = false
+		auth.last_key = ""
+		key_debounce_t = os.clock() + 0.8
+	end)
+end
 if ui.bug_btn then ui.bug_btn:SetCallback(function() send_bug_report("button") end) end
 ui.party_on:SetCallback(function()
 	auth.ui_override = true

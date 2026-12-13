@@ -4746,6 +4746,24 @@ local function inventory_state(prof, v)
 	return state
 end
 
+-- plan_shop simulates purchases by mutating the state it is given. Always hand it a copy so
+-- the live inventory snapshot (auto_buy/manage_pins/can_reroll) is not corrupted by items
+-- that were only planned but not bought yet (otherwise the inventory reads as a fake 6/6).
+function B.sim_state_copy(state, money)
+	state = state or {}
+	local copy = {
+		equipped = {}, backpack = {}, counts = {},
+		free = state.free, bp_free = state.bp_free,
+		surv_owned = state.surv_owned, real_items = state.real_items,
+		cap_items = state.cap_items, empty_sockets = state.empty_sockets,
+		money = money or state.money, moon_bought = state.moon_bought,
+	}
+	for i, e in ipairs(state.equipped or {}) do copy.equipped[i] = e end
+	for i, e in ipairs(state.backpack or {}) do copy.backpack[i] = e end
+	for k, n in pairs(state.counts or {}) do copy.counts[k] = n end
+	return copy
+end
+
 local function slot_tax(free_after)
 	if free_after >= 4 then return 120 end
 	if free_after == 3 then return 260 end
@@ -5929,7 +5947,10 @@ local function read_shop()
 
 	-- Plan-time helpers (cap fallback, rarity gate) must see THIS shop's cards, not the previous read.
 	shop.offers, shop.specials = offers, specials
-	local picked, left, lam = plan_shop(options, shop.money, state, prof)
+	-- plan_shop simulates purchases by mutating the state it is given. Pass a clone so the real
+	-- inventory snapshot stays intact for auto_buy/manage_pins/can_reroll; otherwise the planned
+	-- items already look bought and the inventory reads as a fake 6/6 right after the first read.
+	local picked, left, lam = plan_shop(options, shop.money, B.sim_state_copy(state, shop.money), prof)
 	local t_plan = os.clock() - p0 - t_stats - t_cards - t_specials
 	shop.offers, shop.specials, shop.picked, shop.left, shop.lambda = offers, specials, picked, left, lam
 	shop.read_split = {

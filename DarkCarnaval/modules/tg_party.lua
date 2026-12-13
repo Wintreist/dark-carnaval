@@ -1487,12 +1487,25 @@ function tg.OnEntityHurt(data)
 	local hero = match.local_hero
 	if not hero then return end
 	local src = data.source
-	local mine = (src == hero)
-	if not mine and Entity.IsEntity(src) then
-		local ok_o, owner = pcall(Entity.GetOwner, src)
-		if ok_o and owner == hero then mine = true end
+	-- Walk owner hops (summon -> summon -> hero) so Necronomicon/illusions still credit us.
+	local mine, cur = false, src
+	for _ = 1, 3 do
+		if cur == hero then mine = true break end
+		if not (cur and Entity.IsEntity(cur)) then break end
+		local ok_o, owner = pcall(Entity.GetOwner, cur)
+		if not (ok_o and owner) then break end
+		if owner == hero then mine = true break end
+		cur = owner
 	end
 	if mine then
+		-- Never count friendly fire (heals/shields on same team are not damage dealt).
+		local victim = nil
+		if data.entindex and Entity.Get then
+			local ok_v, v = pcall(Entity.Get, data.entindex)
+			if ok_v then victim = v end
+		end
+		victim = victim or data.target
+		if victim and Entity.IsEntity(victim) and Entity.GetTeamNum(victim) == Entity.GetTeamNum(hero) then return end
 		match.hurt_dmg = (match.hurt_dmg or 0) + data.damage
 	end
 end

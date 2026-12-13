@@ -3081,6 +3081,160 @@ function B.pair_assembly_blocked(name, counts)
 	return false
 end
 
+--#region Combine lock
+-- The engine auto-assembles recipe-less pairs. DOTA_UNIT_ORDER_SET_ITEM_COMBINE_LOCK (the same
+-- order the inventory right-click "Lock item" uses) lets us lock the owned partner, buy the
+-- component for ANOTHER item, then unlock once that item is assembled.
+local combine_locks = {}
+
+local function owned_item(name)
+	local hero = Heroes.GetLocal()
+	if not hero or not name then return nil end
+	for slot = 0, 8 do
+		local it = NPC.GetItemByIndex(hero, slot)
+		if it and Ability.GetName(it) == name then return it end
+	end
+	return nil
+end
+
+local function pair_name(a, b)
+	if not (a and b) then return nil end
+	if (a == "item_yasha" and b == "item_kaya") or (a == "item_kaya" and b == "item_yasha") then
+		return "item_yasha_and_kaya"
+	end
+	if (a == "item_kaya" and b == "item_sange") or (a == "item_sange" and b == "item_kaya") then
+		return "item_kaya_and_sange"
+	end
+	if (a == "item_sange" and b == "item_yasha") or (a == "item_yasha" and b == "item_sange") then
+		return "item_sange_and_yasha"
+	end
+	return nil
+end
+
+function B.set_combine_lock(item, locked)
+	if not item then return false end
+	local hero = Heroes.GetLocal()
+	local player = Players.GetLocal()
+	if not (hero and player) then return false end
+	local order = Enum and Enum.UnitOrder and Enum.UnitOrder.DOTA_UNIT_ORDER_SET_ITEM_COMBINE_LOCK
+	local issuer = Enum and Enum.PlayerOrderIssuer and Enum.PlayerOrderIssuer.DOTA_ORDER_ISSUER_PASSED_UNIT_ONLY
+	local ok = false
+	if order and issuer then
+		-- Target index is a boolean: 1 = lock, 0 = unlock (same encoding as the game UI).
+		ok = pcall(Player.PrepareUnitOrders, player, order, locked and 1 or 0, Vector(0, 0, 0),
+			item, issuer, hero)
+	end
+	if not ok and Entity.SetField then
+		-- Fallback: the client item schema field.
+		ok = pcall(Entity.SetField, item, "m_bCombineLocked", locked == true)
+	end
+	return ok
+end
+
+function B.combine_lock(name, target)
+	if not name then return false end
+	local it = owned_item(name)
+	if not it then return false end
+	combine_locks[name] = {target = target, until_t = os.clock() + 900}
+	if Item.IsCombineLocked then
+		local ok, is_locked = pcall(Item.IsCombineLocked, it)
+		if ok and is_locked then return true end
+	end
+	return B.set_combine_lock(it, true)
+end
+
+function B.combine_unlock(name)
+	combine_locks[name] = nil
+	local it = owned_item(name)
+	if not it then return true end
+	if Item.IsCombineLocked then
+		local ok, is_locked = pcall(Item.IsCombineLocked, it)
+		if ok and not is_locked then return true end
+	end
+	return B.set_combine_lock(it, false)
+end
+
+function B.release_locks_for_target(target)
+	if not target then return false end
+	local any = false
+	for name, rec in pairs(combine_locks) do
+		if rec.target == target then
+			B.combine_unlock(name)
+			any = true
+		end
+	end
+	return any
+end
+
+-- Unlock every owned component of an explicit recipe/craft job (Y&K, K&S, Trident), so the
+-- final purchase can consume them even if they were locked for another target earlier.
+function B.release_locks_for_item_parts(item)
+	local d = ITEM_DATA[item]
+	local any = false
+	for _, p in ipairs((d and d.parts) or {}) do
+		if combine_locks[p] then
+			B.combine_unlock(p)
+			any = true
+		end
+	end
+	return any
+end
+
+function B.clear_combine_locks()
+	combine_locks = {}
+end
+
+function B.update_combine_locks()
+	if next(combine_locks) == nil then return end
+	local now = os.clock()
+	for name, rec in pairs(combine_locks) do
+		local it = owned_item(name)
+		local done = (not it) or (rec.target and B.count_owned(rec.target) > 0)
+			or (rec.target and ACH and ACH.is_relic and ACH.is_relic(rec.target)
+				and ACH.has_relic and ACH.has_relic(rec.target))
+			or now > (rec.until_t or 0)
+		if done then B.combine_unlock(name) end
+	end
+end
+
+-- Decide which owned Kaya-family partners must be locked/unlocked for this purchase.
+-- Pure decision table (no orders sent) so the shop plan can be reasoned about and tested.
+function B.combine_lock_plan(pick_item, part_item, purpose, counts)
+	local part_name = part_item
+	if pick_item and KAYA_PAIR_PARTNERS[pick_item] then part_name = pick_item end
+	local plan = {part = part_name, lock = {}, unlock = {}}
+	if not (purpose and part_name and KAYA_PAIR_PARTNERS[part_name]) then return plan end
+	for _, other in ipairs(KAYA_PAIR_PARTNERS[part_name]) do
+		if (counts and (counts[other] or 0) > 0) then
+			local pair = pair_name(part_name, other)
+			if pair == purpose then
+				-- We want this pair now: clear a stale lock from an earlier other target.
+				if combine_locks[other] and combine_locks[other].target ~= purpose then
+					plan.unlock[#plan.unlock + 1] = other
+				end
+			elseif pair then
+				plan.lock[#plan.lock + 1] = other
+			end
+		end
+	end
+	return plan
+end
+
+-- Lock every owned Kaya-family partner that would auto-assemble a pair other than the target.
+-- Returns true when at least one lock order was sent.
+function B.ensure_combine_lock(pick, part, counts)
+	local purpose = pick and pick.purpose_item
+	if not purpose then return false end
+	local plan = B.combine_lock_plan(pick.item, part and part.item, purpose, counts)
+	for _, name in ipairs(plan.unlock) do B.combine_unlock(name) end
+	local locked = false
+	for _, name in ipairs(plan.lock) do
+		if B.combine_lock(name, purpose) then locked = true end
+	end
+	return locked
+end
+--#endregion
+
 function B.clamp(x, lo, hi)
 	if x < lo then return lo end
 	if x > hi then return hi end
@@ -3516,7 +3670,7 @@ function B.recipe_ready(recipe_item, counts)
 end
 
 -- Replay-driven multiplier aligning auto-buy with dc-build-brain advice + HERO_PLAN + survivability
-function B.build_mult(name, v, counts, free_slots, surv_owned, prof, fallback_cost, is_upgrade, consumed_max_c, base_worth)
+function B.build_mult(name, v, counts, free_slots, surv_owned, prof, fallback_cost, is_upgrade, consumed_max_c, base_worth, allow_assembly)
 	if not name or B.NEVER_BUY[name] then return 0, "banned", false end
 	if prof and not prof.attacker and (name == "item_mask_of_madness" or name == "item_morbid_mask") then
 		return 0, "banned_caster", false end
@@ -3525,8 +3679,9 @@ function B.build_mult(name, v, counts, free_slots, surv_owned, prof, fallback_co
 		return 0.25, "copy", false
 	end
 	-- A completed Kaya-family pair already consumed its Yasha/Kaya/Sange. Never buy the same pair
-	-- again; for base components block only the purchase that would assemble a duplicate pair.
-	if B.pair_assembly_blocked(name, counts) then
+	-- again; for base components block only the purchase that would assemble a duplicate pair,
+	-- unless the card is bought for another item (we lock the partner for that purchase instead).
+	if B.pair_assembly_blocked(name, counts) and not allow_assembly then
 		return 0, "kaya_family", false
 	end
 	-- Training Scope (Sniper only): Aghanim's Scepter is a core Assassinate upgrade even
@@ -4598,7 +4753,7 @@ local function slot_tax(free_after)
 end
 
 -- Build-aware gain of `item` minus consumed parts, slot tax, and replaced weak slot
-local function slot_change(item, consumed, state, prof, v, fallback_cost, is_pinned)
+local function slot_change(item, consumed, state, prof, v, fallback_cost, is_pinned, allow_assembly)
 	local c = B.item_cost(item, fallback_cost)
 	local bw = item_worth(item, prof, state.counts[item], c)
 	-- Moon Shard is a slotless permanent buff: buy it into a free slot/backpack and consume it
@@ -4648,7 +4803,7 @@ local function slot_change(item, consumed, state, prof, v, fallback_cost, is_pin
 	end
 
 	local eff_free = state.free + main_freed
-	local mult, tag, is_core = B.build_mult(item, v, state.counts, eff_free, state.surv_owned, prof, c, main_freed > 0 or bp_freed > 0, consumed_max_c, bw)
+	local mult, tag, is_core = B.build_mult(item, v, state.counts, eff_free, state.surv_owned, prof, c, main_freed > 0 or bp_freed > 0, consumed_max_c, bw, allow_assembly)
 
 	-- Hard bans (banned/copy/duplicate Kaya family) must never be resurrected by the
 	-- achievement-part bonuses further down: that is exactly how a second Yasha & Kaya got built.
@@ -4854,8 +5009,8 @@ local function slot_change(item, consumed, state, prof, v, fallback_cost, is_pin
 	return gain, worth, replaced, used_eq, used_bp, out, mult, tag, is_core, used_n
 end
 
-local function apply_purchase(item, consumed, state, prof, v, fallback_cost)
-	local _, worth, _, used_eq, used_bp, out, mult = slot_change(item, consumed, state, prof, v, fallback_cost)
+local function apply_purchase(item, consumed, state, prof, v, fallback_cost, allow_assembly)
+	local _, worth, _, used_eq, used_bp, out, mult = slot_change(item, consumed, state, prof, v, fallback_cost, nil, allow_assembly)
 	local kept_eq, kept_bp = {}, {}
 	for i, e in ipairs(state.equipped) do
 		if used_eq[i] then
@@ -5154,8 +5309,21 @@ local function card_option(offer, prof, v, init_state)
 	end
 	offer.cost, offer.aug_total, offer.aug_fit = cost, aug_pos + aug_neg, best_fit
 	offer.worth = function(state)
-		local gain, _, replaced, _, _, _, mult, tag, is_core, used_n = slot_change(offer.item, consumed, state, prof, v, cost, offer.pinned)
-		local pair_p_co, pair_auto_co, pair_sib_co, pair_miss_co = B.pair_upgrade_info(offer.item, state and state.counts, v)
+		local counts_now = state and state.counts
+		-- Purpose of this card: an achievement relic target first (standalone Kaya bought for
+		-- Trident/Catalyst), otherwise the pair/guided parent it feeds. It drives both the value
+		-- and the combine-lock: the component is allowed while its owned partner is locked.
+		local ach_relic = ACH.is_target_relic(offer.item) and offer.aug_fit ~= "curse" and B.count_owned(offer.item) == 0
+		local ach_rp, ach_rp_sib = nil, 0
+		if not ach_relic and offer.aug_fit ~= "curse" then
+			ach_rp, ach_rp_sib = B.target_relic_part(offer.item, counts_now)
+		end
+		local pair_p_co, pair_auto_co, pair_sib_co, pair_miss_co = B.pair_upgrade_info(offer.item, counts_now, v)
+		local purpose = (ach_relic and offer.item) or ach_rp or pair_p_co or offer.item
+		local allow_assembly = (ach_relic or ach_rp ~= nil)
+			or (purpose ~= offer.item and not B.NO_DUPLICATE[purpose])
+		offer.purpose_item, offer.allow_assembly = purpose, allow_assembly
+		local gain, _, replaced, _, _, _, mult, tag, is_core, used_n = slot_change(offer.item, consumed, state, prof, v, cost, offer.pinned, allow_assembly)
 		offer.tag, offer.mult, offer.is_core = tag, mult, is_core
 		offer.pair_target = pair_p_co
 		-- A one-piece-away sibling (Dragon Lance -> Hydra with Specialists Array owned) is an
@@ -5164,12 +5332,6 @@ local function card_option(offer, prof, v, init_state)
 			or (pair_p_co ~= nil and pair_sib_co ~= nil and (pair_miss_co or 99) <= 1)
 		offer.is_boots_upgrade = offer.is_upgrade and ((ITEM_DATA[offer.item] and ITEM_DATA[offer.item].boots == true) or (pair_p_co ~= nil and ITEM_DATA[pair_p_co] and ITEM_DATA[pair_p_co].boots == true) or false)
 		local min_m = offer.is_upgrade and 0.68 or (has_great_aug and 0.74 or 0.78)
-		local ach_relic = ACH.is_target_relic(offer.item) and offer.aug_fit ~= "curse" and B.count_owned(offer.item) == 0
-			and not B.pair_family_blocked(offer.item, state and state.counts)
-		local ach_rp, ach_rp_sib = nil, 0
-		if not ach_relic and offer.aug_fit ~= "curse" and not B.pair_family_blocked(offer.item, state and state.counts) then
-			ach_rp, ach_rp_sib = B.target_relic_part(offer.item, state and state.counts)
-		end
 		offer.is_ach_relic = ach_relic
 		offer.is_ach_relic_part = ach_rp ~= nil
 		if ach_relic then
@@ -5223,7 +5385,7 @@ local function card_option(offer, prof, v, init_state)
 		end
 		return gain + commit_bonus + aug_pos * aug_scale + aug_neg * 1.45, replaced
 	end
-	offer.apply = function(state) apply_purchase(offer.item, consumed, state, prof, v, cost) end
+	offer.apply = function(state) apply_purchase(offer.item, consumed, state, prof, v, cost, offer.allow_assembly) end
 	return offer
 end
 
@@ -5786,6 +5948,7 @@ local function read_shop()
 		specials = t_specials * 1000,
 		plan = t_plan * 1000,
 	}
+	B.update_combine_locks()
 end
 --#endregion
 
@@ -9059,6 +9222,11 @@ end
 
 local function send_purchase(pick, way, forced_part)
 	if pick.kind == "craft" then
+		-- Explicit final combine: unlock components so the recipe can consume them.
+		if B.release_locks_for_target(pick.item) and dev_mode() then
+			Log.Write("[Build] Combine unlock под цель " .. tostring(pick.item):gsub("^item_", ""))
+		end
+		B.release_locks_for_item_parts(pick.item)
 		-- "CRAFTABLE FROM INVENTORY:" recipe upgrade
 		-- Way 1 (exact client protocol from dc_action_dumper): dark_carnival_buy_item with recipe item_id, affix_id=-1, shop_item_index=-1, shop_component_index=-1.
 		-- Never touches Panorama DOM so it can NEVER accidentally click RerollButton!
@@ -9186,6 +9354,21 @@ local function send_purchase(pick, way, forced_part)
 		local part = forced_part or B.next_unowned_part(pick)
 		local id = part and part.item and ITEM_IDS[part.item]
 		if part and part.index ~= nil then
+			-- If this component would auto-assemble a pair the target doesn't want, lock the owned
+			-- partner first (e.g. Yasha for Conjurer's Catalyst). It is unlocked when the target is built.
+			local locked = B.ensure_combine_lock(pick, part, shop.counts)
+			if locked and dev_mode() then
+				Log.Write(string.format("[Build] Combine lock: %s под цель %s",
+					tostring(part.item or pick.item):gsub("^item_", ""),
+					tostring(pick.purpose_item or "?"):gsub("^item_", "")))
+			end
+			-- Explicit recipe row is the final combine: release so it can consume locked parts.
+			if part.item and part.item:find("^item_recipe_") then
+				if B.release_locks_for_target(pick.item) and dev_mode() then
+					Log.Write("[Build] Combine unlock под цель " .. tostring(pick.item):gsub("^item_", ""))
+				end
+				B.release_locks_for_item_parts(pick.item)
+			end
 			-- Rotate through 4 distinct delivery methods starting from the cached working one (`B.preferred_buy_way`):
 			-- 1 = net event + affix_id, 2 = native Panorama row button JS, 3 = net event without affix_id, 4 = DotaHud root JS by slot+vis_index
 			local pref = B.preferred_buy_way or 1
@@ -9878,6 +10061,7 @@ function build.OnUpdate()
 	if t_upd < (B._upd_next or 0) then return end
 	B._upd_next = t_upd + (active_b and 0.08 or 0.14)
 	shop.profile_enabled = ui.profile:Get()
+	B.update_combine_locks()
 	recover_dialog()
 	B.consume_moon_shard()
 	update_sockets()
@@ -9929,6 +10113,7 @@ end
 
 function build.OnGameEnd()
 	dialog, shop.offers, shop.picked, shop.save_target, shop.state, shop.view = nil, {}, nil, nil, nil, nil
+	B.clear_combine_locks()
 	craft_cache.box, craft_cache.scan_at, shop.opens = nil, nil, nil
 	buyer.active, buyer.socket, buyer.done, buyer.gold, buyer.plan_logged = nil, nil, false, nil, false
 	buyer.rerolls, buyer.free_rerolls, buyer.reroll_wait, buyer.reroll_blocked = 0, 0, nil, false

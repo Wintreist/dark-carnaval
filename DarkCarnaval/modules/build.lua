@@ -3783,6 +3783,7 @@ function B.pair_upgrade_info(name, counts, v)
 	-- ALWAYS recognize its real endgame upgrade (e.g. Bloodstone 4700g = Veil + Soul Booster, Caduceus, Ristul's,
 	-- Starforge, Skypiercer, K&S/S&Y/Y&K) even when old replay stats predate the 7.42 recipe rework!
 	if not best_p then
+		local is_final_fb = B.is_final_shop and B.is_final_shop() or false
 		for cname, pd in pairs(ITEM_DATA) do
 			local pc = (pd and pd.c) or 0
 			if pd and pd.parts and pc >= 3400 and not (B.SUPPORT_AURA[cname] and not (v and v.path and B.path_step(v, cname))) then
@@ -3792,7 +3793,24 @@ function B.pair_upgrade_info(name, counts, v)
 				if ok and (auto_comb
 					or (miss == 0 and (sib_c or 0) >= 1200 and pc >= (sib_c or 0) + 1200)
 					or (miss == 1 and (sib_c or 0) >= 1800 and pc >= (sib_c or 0) + 2500)) then
-					consider(cname, 1000)
+					-- Do not hijack a sibling whose own planned parent is different (Dragon Lance ->
+					-- Hurricane Pike while the plan says Hydra's Breath) unless it is the final shop.
+					local hijacks_plan = false
+					if sib and not is_final_fb then
+						local intended_p = B.core_part_of(sib, v, counts)
+						if intended_p and intended_p ~= cname then hijacks_plan = true end
+					end
+					local brain_veto = false
+					if has_brain and v and v.items and not is_final_fb then
+						local it_f = v.items[cname]
+						if it_f and (it_f.n or 0) >= 8 then
+							local d_f = it_f.wr and (it_f.wr - bwr) or 0
+							if d_f < -0.02 or (it_f.rate or 0) < 0.03 then brain_veto = true end
+						elseif not auto_comb then
+							brain_veto = true
+						end
+					end
+					if not hijacks_plan and not brain_veto then consider(cname, 1000) end
 				end
 			end
 		end

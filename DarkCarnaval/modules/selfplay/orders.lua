@@ -63,6 +63,26 @@ end
 local function order(kind, target, pos, ability, skip_clip)
 	local hero, player = hero_and_player()
 	local t = DCSP.now()
+	-- Repeated ATTACK_TARGET on the same target restarts the swing animation and the hero
+	-- never lands a hit. Give the current attack animation point time to finish. A new
+	-- target, an idle hero, or an intervening move/hold order is allowed immediately.
+	if kind == DCSP.ORDER.DOTA_UNIT_ORDER_ATTACK_TARGET and target and hero then
+		local last = DCSP.run.last_attack_order
+		if last and last.target == target and DCSP.run.last_order_kind == DCSP.ORDER.DOTA_UNIT_ORDER_ATTACK_TARGET then
+			local idle = not NPC.IsAttacking(hero) and not NPC.IsRunning(hero)
+			if not idle then
+				local anim = 0.35
+				local ok_a, a = pcall(NPC.GetAttackAnimPoint, hero)
+				if ok_a and type(a) == "number" and a > 0 then anim = a end
+				local interval = math.max(0.30, math.min(0.90, anim + 0.08))
+				if t - last.t < interval then
+					DCSP.run.next_order = t + 0.12
+					return
+				end
+			end
+		end
+		DCSP.run.last_attack_order = {target = target, t = t}
+	end
 	local mode = DCSP.ext.mode()
 	local cb = mode ~= 2
 	local walk = kind == DCSP.ORDER.DOTA_UNIT_ORDER_MOVE_TO_POSITION or kind == DCSP.ORDER.DOTA_UNIT_ORDER_ATTACK_MOVE
@@ -92,6 +112,7 @@ local function order(kind, target, pos, ability, skip_clip)
 								Player.PrepareUnitOrders(player, DCSP.ORDER.DOTA_UNIT_ORDER_MOVE_TO_POSITION, nil, Vector(px, py, from.z), nil, DCSP.ISSUER, hero, false, false, cb, true, DCSP.TAG)
 								DCSP.run.hazard_slide = t + 1.0
 								DCSP.run.next_order = t + 0.3
+								DCSP.run.last_order_kind = DCSP.ORDER.DOTA_UNIT_ORDER_MOVE_TO_POSITION
 								DCSP.log("hazard edge, sliding aside")
 								return
 							end
@@ -101,6 +122,7 @@ local function order(kind, target, pos, ability, skip_clip)
 				if t >= (DCSP.run.hazard_hold or 0) then
 					DCSP.run.hazard_hold = t + 0.5
 					Player.PrepareUnitOrders(player, DCSP.ORDER.DOTA_UNIT_ORDER_HOLD_POSITION, nil, Vector(0, 0, 0), nil, DCSP.ISSUER, hero, false, false, cb, true, DCSP.TAG)
+					DCSP.run.last_order_kind = DCSP.ORDER.DOTA_UNIT_ORDER_HOLD_POSITION
 					DCSP.log("hazard ahead, holding")
 				end
 				DCSP.run.next_order = t + 0.15
@@ -127,6 +149,7 @@ local function order(kind, target, pos, ability, skip_clip)
 		DCSP.ext.last_cmd = nil
 	end
 	Player.PrepareUnitOrders(player, kind, target, pos or Vector(0, 0, 0), ability, DCSP.ISSUER, hero, false, false, cb, true, DCSP.TAG)
+	DCSP.run.last_order_kind = kind
 	-- `target` can be a non-NPC entity (Ringmaster mystery box, thinker, physical drop):
 	-- NPC.GetUnitName validates the class and throws — never let the debug log kill the order!
 	local ok_nm, nm = pcall(function()

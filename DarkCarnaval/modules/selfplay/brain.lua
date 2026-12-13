@@ -2635,8 +2635,20 @@ local function selfplay_on_update_body()
 			DCSP.fight.invoker_fast_tick(hero, DCSP.TAG, DCSP.ext.enabled())
 		elseif DCSP.run._is_bex and DCSP.fight.bex_check_shriek_stop and NPC.IsChannellingAbility(hero) then
 			local pos_b = Entity.GetAbsOrigin(hero)
-			DCSP.fight.bex_check_shriek_stop(hero, DCSP.fight.enemies(hero, pos_b, 1050), DCSP.TAG, DCSP.ext.enabled(), DCSP.shared.danger_at)
+			DCSP.fight.bex_check_shriek_stop(hero, DCSP.fight.enemies(hero, pos_b, 1050), DCSP.TAG, DCSP.ext.enabled(), nil)
 		end
+		-- 60 Hz safety stop/early release for channeled spells (CM Freezing Field, Hoodwink,
+		-- Snapfire, Mirana, Windranger, Oracle) before the 0.1s think throttle.
+		if DCSP.fight.check_channel_stop and (NPC.IsChannellingAbility(hero)
+			or NPC.HasModifier(hero, "modifier_crystal_maiden_freezing_field")
+			or NPC.HasModifier(hero, "modifier_crystal_maiden_freezing_field_dc")) then
+			pcall(DCSP.fight.check_channel_stop, hero, DCSP.TAG, DCSP.ext.enabled(), nil)
+		end
+	end
+	-- Summons/clones (Tempest Double, illusions, golems) are commanded even while the hero
+	-- is dead or dodging; runs before the 0.1s think gate.
+	if not combo_held() and DCSP.fight.micro_summons_tick then
+		pcall(DCSP.fight.micro_summons_tick, hero, DCSP.TAG, DCSP.ext.enabled(), nil)
 	end
 	if t < DCSP.run.next_think then return end
 	DCSP.run.next_think = t + 0.1

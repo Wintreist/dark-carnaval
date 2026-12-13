@@ -117,6 +117,8 @@ __loaders["assets.hero_plan"] = function() return require("DarkCarnaval.hero_pla
 
 __loaders["assets.fight"] = function() return require("DarkCarnaval.fight")(ENV) end
 
+__loaders["assets.hero_brains"] = function() return require("DarkCarnaval.hero_brains")(ENV) end
+
 
 __loaders["assets.dev"] = function() return require("DarkCarnaval.dev")(ENV) end
 
@@ -135,6 +137,10 @@ __loaders["assets.tank_base"] = function() return require("DarkCarnaval.modules.
 local __modules = {}
 
 __modules[#__modules + 1] = {"selfplay", require("DarkCarnaval.modules.selfplay.main")(ENV)}
+
+-- Registers the per-hero combat brains on assets.fight; must load after selfplay has
+-- instantiated assets.fight and before the first OnUpdate.
+__require("assets.hero_brains")
 
 __modules[#__modules + 1] = {"event", __require("assets.event")}
 

@@ -1946,6 +1946,20 @@ function DCSP.fight_step(hero, units, on_the_move, no_attack, opts)
 		end
 	end
 	if not largo_in_song and not is_invoker and not is_bex then
+	-- Dedicated per-hero combat brain (ported from upstream v3.0). It casts the hero's
+	-- signature spell sequence; the generic caster below is the fallback when it has nothing.
+	if DCSP.fight.hero_brain_step then
+		local ok_hb, hb_fired, hb_cp, hb_inst = pcall(DCSP.fight.hero_brain_step, hero, ctx, spell_user_enabled)
+		if ok_hb and hb_fired then
+			DCSP.log("brain", hkl, "units", #units, opts.kiting and "(kite)" or "")
+			if hb_inst and (on_the_move or opts.kiting) then
+				return false
+			end
+			DCSP.run.next_order = DCSP.now() + (on_the_move and math.max(0.05, (hb_cp or 0.15) + 0.06) or ((hb_cp or 0.15) + 0.10))
+			DCSP.run.last_move = nil
+			return true
+		end
+	end
 	for _, ab in ipairs(DCSP.fight.combo_order(hero)) do
 		if spell_user_enabled(ab) and DCSP.fight.cast_spell(ab, ctx) then
 			local cp = Ability.GetCastPoint(ab, false) or Ability.GetCastPoint(ab, true) or 0

@@ -348,6 +348,29 @@ end
 -- Big Top Brawl: the other players stay on our team but are the ones to fight
 fight.brawl = false
 
+-- Destructible boss summons that must be killed before they snowball the fight.
+local PRIO_DESTROY_SPECS = {
+	{"ice_spire",               1400, true},
+	{"homing_missile",          1390, true},
+	{"nether_ward",             1380, true},
+	{"tidehunter_anchor",       1370, true},
+	{"weak_man_tonic_vessel",   1360, false},
+	{"boss_aghanim_crystal",    1350, true},
+	{"undying_clown_tombstone", 1340, true},
+	{"broodmother_egg",         1280, false},
+	{"plague_ward",             1260, false},
+	{"jester_jack_in_the_box",  1220, false},
+	{"warcry_orbit_shield",     1180, true},
+	{"zealot_mound",            1150, false},
+}
+local function match_prio_destroy(lname)
+	for i = 1, #PRIO_DESTROY_SPECS do
+		local sp = PRIO_DESTROY_SPECS[i]
+		if lname:find(sp[1], 1, true) then return sp[2], sp[3] end
+	end
+	return nil, false
+end
+
 function fight.enemies(hero, center, radius)
 	local f = cur_frame()
 	local cx, cy = center.x, center.y
@@ -377,17 +400,18 @@ function fight.enemies(hero, center, radius)
 						and name ~= "npc_dota_cosmic_roshan" then
 						local x, y, vx, vy, oz = motion(npc, nil, now_t)
 						if not is_hero then is_hero = NPC.IsHero(npc) end
+						local prio_d, atk_only = match_prio_destroy(name:lower())
 						-- finale bosses (the automatons, Cogliacci) by name too, in case the flags don't say so
-						local big = is_hero or NPC.IsBoss(npc) or NPC.IsAncient(npc) or name:find("_automaton$") ~= nil
-							or name:find("cogliacci", 1, true) ~= nil
+						local big = (not prio_d) and (is_hero or NPC.IsBoss(npc) or NPC.IsAncient(npc) or name:find("_automaton$") ~= nil
+							or name:find("cogliacci", 1, true) ~= nil)
 						local hp, max = Entity.GetHealth(npc), math.max(1, Entity.GetMaxHealth(npc))
-						local weight = is_hero and 4 or big and 3 or 1
+						local weight = is_hero and 4 or big and 3 or (prio_d and not atk_only and 2.6 or 1)
 						-- finish off what is already low
 						weight = weight + (1 - hp / max) * 0.5
 						-- a local server shows units in the dark too, but only visible ones can be targeted
 						all[#all + 1] = {npc = npc, name = name, x = x, y = y, z = oz, vx = vx, vy = vy, hero = is_hero, big = big, hp = hp,
-							weight = weight, hull = NPC.GetHullRadius(npc) or 24, immune = NPC.HasState(npc, MAGIC_IMMUNE),
-							visible = NPC.IsVisible(npc)}
+							weight = weight, hull = NPC.GetHullRadius(npc) or 24, immune = NPC.HasState(npc, MAGIC_IMMUNE) or atk_only,
+							visible = NPC.IsVisible(npc), prio_destroy = prio_d, attack_only = atk_only}
 					end
 				end
 			end

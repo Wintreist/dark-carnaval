@@ -10,9 +10,9 @@
 
 | Изменение | Где |
 |---|---|
-| Свежая сложность через `GameRules.GetLobbyObjectJson()` (HUD-скан только как fallback) | `stats.lua` → `read_difficulty_fresh` |
+| Свежая сложность: lobby JSON + число из `AscensionLevelBadge.AscensionValue`; чтение только когда пик готов | `difficulty.lua` → `read_fresh` |
 | Кеш корня `DotaHud` + негативный кеш отсутствующих панелей (0.5 с) | `modules/selfplay/hud.lua` → `hud_panel` |
-| То же для панелей пика/дерева/абилок | `modules/stats.lua` → `find` |
+| То же для панелей пика/дерева/абилок | `modules/build_stats.lua` → `find` |
 | Удалены мёртвые полные обходы `OPEN_LOOSE_AUG_JS` и `toggle_pin_by_slot_js` | `modules/build.lua` |
 | Лимит глубины 12 для Aghanim `findByType` | `fight.lua` → `invoker_pick_aghanim` |
 
@@ -20,14 +20,14 @@
 
 | Файл / функция | Что ищет | Как ищет | Частота | Прямой путь |
 |---|---|---|---|---|
-| `stats.lua` `read_hud_difficulty` | бейдж сложности | полный обход `CustomUIRoot` + `DotaHud` | ~1/с на пике | lobby JSON (сделано) / id бейджа |
+| `difficulty.lua` `read_badge_difficulty` | число сложности (`AscensionValue`) | прямой путь `DarkCarnivalHeroSelect`/`DarkCarnivalGameHUD` → `AscensionLevelBadge` | ~1/с на пике | прямой id (сделано) |
 | `modules/build.lua` `read_shop` | золото, карты, скроллы, LTO, life/reroll, крафты | `each_child` по картам, глубина 14 | 1/с, форс 0.35/с при покупках | корни известны, id карт/строк — нет |
 | `modules/build.lua` `read_offer` | имя/цена/скидка/пин/компоненты/примочки карты | обход поддерева карты | на каждую карту | нужны id строк и кнопки пина |
 | `modules/build.lua` `read_augment` | название/редкость/строки примочки | обход depth 14 | на примочку/строку | часть id уже используется |
 | `modules/build.lua` `gold` | золото | id (`Currency`, `ShopCurrency`…) → обход шапки | до 1/0.8 с | id валюты уже есть; fallback-обход — цена |
 | `modules/build.lua` `read_craftable_specials` | контейнеры рецептов | 22 × `FindChildTraverse` + обход depth 4 | 1/с, кеш 0.85 с | id контейнера после дампа |
 | `modules/selfplay/hud.lua` `hud_panel` | `DarkCarnivalGameHUD`, `StageObjectiveList`, `CustomUIRoot` | `FindChildTraverse` без негативного кеша | **10 Гц** | кеш промахов (сделано) |
-| `modules/stats.lua` `find` / `read_pick` | панели пика, дерева, абилок | `FindChildTraverse` + обход `HeroPicker` | 0.75–2 с | кеш промахов (сделано); id карт — нет |
+| `modules/build_stats.lua` `find` / `read_pick` | панели пика, дерева, абилок | `FindChildTraverse` + обход `HeroPicker` | 0.75–2 с | кеш промахов (сделано); id карт — нет |
 | `modules/tg_party.lua` `read_post_game_ui` | победа/поражение, длительность, урон, игроки | 3 корня, глубина 13, до 1500 узлов | 0.35 с после матча | id контейнера пост-гейма после дампа |
 | `modules/autoplay.lua` `READY_BTN_JS` | кнопка Ready | известные id → полный JS-обход depth 11 | до 8 попыток | сначала известные id из Lua |
 | `achievements/dashboard.lua` `scan_dashboard` | ачивки/сувениры/реликвии | 4 корня, глубина 14 | только по кнопке | сузить до `AchievementList` + `Tooltips` |
@@ -40,7 +40,8 @@
 `LifeItem`, `RerollItem`, `ItemComponentContainer`, `InventoryAugmentGrid`,
 `InventoryGrid`, `CellSockets`, `AugmentGear`, `AugmentAbilityImage`,
 `TitleAugmentDetails`, `HeroPicker`, `TeamPlayers`, `HeroImage`, `Blessings`, `Rows`,
-`DarkCarnivalHeroSelect`, `abilities`, `AbilityImage`, `StageObjectiveList`,
+`DarkCarnivalHeroSelect`, `HeroSelectHeader`, `AscensionLevelBadge`, `AscensionValue`,
+`abilities`, `AbilityImage`, `StageObjectiveList`,
 `DarkCarnivalGameHUD`, `PartyMembers`, `PendingInvitesSection`, `PopupManager`,
 `AchievementList`, `AchievementStatusRow`, `DarkCarnivalAchievementTooltip`,
 `__dc_ach_bridge`, `DOTAAghanimUpgradePicker`, `DOTAAghsStatusDisplay`,

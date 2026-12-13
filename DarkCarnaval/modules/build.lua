@@ -9,9 +9,10 @@ local build = {}
 local protobuf = __require("protobuf")
 local JSON = __require("assets.JSON")
 local PAGES = __require("assets.menu")
-local STATS = __require("assets.stats")
+local STATS = __require("assets.stats_data")
 local fight = __require("assets.fight")
 local ACH = __require("assets.ach")
+local DEV = __require("assets.dev")
 
 --#region Text
 local TEXT = {
@@ -5087,18 +5088,7 @@ end
 
 --#region Shop
 -- Diagnostics follow the project rule: only under Developer Mode.
-local _dev_widget
-local function dev_mode()
-	if _dev_widget == nil then
-		local ok, w = pcall(function()
-			return Menu and Menu.Find and Menu.Find("SettingsHidden", "", "", "", "Main", "Developer Mode")
-		end)
-		_dev_widget = (ok and w) or false
-		if not _dev_widget then return false end
-	end
-	local ok, on = pcall(function() return _dev_widget:Get() end)
-	return ok and on == true
-end
+local dev_mode = DEV.on
 
 local shop = {offers = {}, specials = {scrolls = {}, offers = {}}, next = 0, money = 0, lines = {}, profile_enabled = false,
 	profile = {report_at = 0, read_total = 0, read_peak = 0, read_count = 0, draw_total = 0, draw_peak = 0, draw_count = 0}}

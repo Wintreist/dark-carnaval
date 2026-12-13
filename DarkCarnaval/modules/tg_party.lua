@@ -10,7 +10,7 @@ local protobuf = __require("protobuf")
 local JSON = __require("assets.JSON")
 local net = __require("assets.net")
 local PAGES = __require("assets.menu")
-local STATS = __require("assets.stats")
+local STATS = __require("assets.stats_data")
 local shared = __require("assets.shared")
 local ACH = __require("assets.ach")
 

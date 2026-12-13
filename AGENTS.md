@@ -26,13 +26,15 @@ DarkCarnaval/
   item_ids.lua                -- ID предметов
   hero_plan.lua               -- планы героев
   fight.lua                   -- общий бой/касты/предметы
-  stats.lua                   -- dc-build-brain
+  dev.lua                     -- общий Developer Mode gate + логи
+  difficulty.lua              -- сложность (lobby JSON + AscensionLevelBadge)
+  stats_data.lua              -- dc-build-brain
   update.lua                  -- панель обновлений + MANIFEST_URL
   modules/
     selfplay.lua
     autoplay.lua
     build.lua
-    stats.lua
+    build_stats.lua           -- отрисовка статистики героев/дерева
     tg_party.lua              -- Telegram и пати
     first_run.lua             -- стартовые настройки Umbrella
     achievements/             -- ачивки/сувениры/реликвии

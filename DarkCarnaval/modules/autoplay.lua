@@ -13,7 +13,7 @@ if not ok_pb then protobuf = nil end
 local ok_js, JSON_MOD = pcall(__require, "assets.JSON")
 if not ok_js then JSON_MOD = JSON end
 local PAGES = __require("assets.menu")
-local STATS = __require("assets.stats")
+local STATS = __require("assets.stats_data")
 local ACH = __require("assets.ach")
 local INFO = __require("assets.event")
 
@@ -348,14 +348,8 @@ local post = {in_match_since = nil, saw_in_progress = false, end_seen_at = nil, 
 local function now() return os.clock() end
 
 -- Autoplay diagnostics only in Developer Mode (never spam the normal log).
-local _dev_mode
-local function dev_log(msg)
-	if not (Log and Log.Write) then return end
-	if _dev_mode == nil and Menu and Menu.Find then
-		_dev_mode = Menu.Find("SettingsHidden", "", "", "", "Main", "Developer Mode") or false
-	end
-	if _dev_mode and _dev_mode:Get() then Log.Write(msg) end
-end
+local DEV = __require("assets.dev")
+local dev_log = DEV.log
 
 -- Reuse the last known act immediately: the points reply will correct it if the
 -- player switched acts. This lets the overworld request start before the reply.

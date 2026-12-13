@@ -1,4 +1,4 @@
--- Extracted from dark_carnival.lua: assets.stats
+-- Extracted from dark_carnival.lua: assets.stats_data
 return function(env)
 	local __require = env.require
 	local __reset_pchan = env.reset_pchan
@@ -7,6 +7,7 @@ return function(env)
 -- Act 2 pick and win rates per hero, item, augment, souvenir and NPC option, per difficulty.
 -- the last download is cached next to the scripts, so it works offline
 local JSON = __require("assets.JSON")
+local DIFF = __require("assets.difficulty")
 
 local REPO = "madonchik123/dc-build-brain"
 local BRANCH = "dc-brain-data"
@@ -22,15 +23,13 @@ local ROOT_MIRRORS = {
 }
 -- below this many games at the player's difficulty, the all-difficulty numbers are shown instead
 local MIN_GAMES = 12
-local DIFFICULTY = {"Clown", "Joker", "Jester", "Harlequin", "Puppet King", "Insanity"}
-local DIFFICULTY_RU = {"Клоун", "Джокер", "Шут", "Арлекин", "Король марионеток", "Безумие"}
 
 local M = {
 	index = nil, ---@type table?
 	heroes = {}, ---@type table<string, table|false>
 	files = {}, ---@type table<string, table> per file: busy, ok_at, failed_at (os.clock)
 	views = {}, ---@type table<string, table>
-	difficulty = nil, ---@type string?
+	_diff_from_hud = nil,
 	-- spell icon names on the local hero's ability bar (no _dc), filled by the Build Stats module
 	bar = {}, ---@type table<string, boolean>
 	status = "idle",
@@ -38,6 +37,21 @@ local M = {
 	MIN_BUYS = 5,
 	MIN_OFFERS = 10,
 }
+
+-- Difficulty lives in assets.difficulty; keep the old STATS API as thin wrappers.
+function M.read_difficulty(force)
+	local d = DIFF.read(force)
+	M._diff_from_hud = DIFF._diff_from_hud == true
+	return d
+end
+
+function M.read_difficulty_fresh()
+	local d = DIFF.read_fresh()
+	M._diff_from_hud = DIFF._diff_from_hud == true
+	return d
+end
+
+function M.difficulty_name(key, ru) return DIFF.name(key, ru) end
 
 -- io.open can't make folders, so the cache goes into one Umbrella always ships; an Umbrella
 -- update may clear it, which only costs a download
@@ -229,116 +243,6 @@ function M.load_hero(npc)
 		M.heroes[npc] = data
 		M.views = {}
 	end)
-end
-
-local DIFF_CYR_LO = {
-	["А"]="а",["Б"]="б",["В"]="в",["Г"]="г",["Д"]="д",["Е"]="е",["Ё"]="ё",["Ж"]="ж",["З"]="з",["И"]="и",["Й"]="й",
-	["К"]="к",["Л"]="л",["М"]="м",["Н"]="н",["О"]="о",["П"]="п",["Р"]="р",["С"]="с",["Т"]="т",["У"]="у",["Ф"]="ф",
-	["Х"]="х",["Ц"]="ц",["Ч"]="ч",["Ш"]="ш",["Щ"]="щ",["Ъ"]="ъ",["Ы"]="ы",["Ь"]="ь",["Э"]="э",["Ю"]="ю",["Я"]="я",
-}
-local function diff_lower(s)
-	if type(s) ~= "string" or s == "" then return "" end
-	return s:lower():gsub("[\xD0\xD1][\x80-\xBF]", function(c) return DIFF_CYR_LO[c] or c end)
-end
-
-local function read_hud_difficulty()
-	if not (Panorama and Panorama.GetPanelByName) then return nil end
-	local function pcall1(fn, ...) local ok, r = pcall(fn, ...); return ok and r or nil end
-	local found = nil
-	local function check_txt(t)
-		if type(t) ~= "string" or t == "" or #t > 48 then return nil end
-		local lt = diff_lower(t)
-		if lt:find("клоун", 1, true) or lt == "clown" or lt:find("clown", 1, true) then return 1 end
-		if lt:find("джокер", 1, true) or lt == "joker" or lt:find("joker", 1, true) then return 2 end
-		if lt:find("шут", 1, true) or lt == "jester" or lt:find("jester", 1, true) then return 3 end
-		if lt:find("арлекин", 1, true) or lt:find("harlequin", 1, true) then return 4 end
-		if lt:find("король кукол", 1, true) or lt:find("король марионет", 1, true) or lt:find("puppet king", 1, true) then return 5 end
-		if lt:find("безум", 1, true) or lt:find("insanity", 1, true) or lt:find("madness", 1, true) then return 6 end
-		return nil
-	end
-	local seen = {}
-	local function walk(p, depth, in_ctx)
-		if not p or found or depth > 9 or seen[p] then return end
-		seen[p] = true
-		if not pcall1(p.IsValid, p) then return end
-		local pid = (pcall1(p.GetID, p) or ""):lower()
-		local cls = pcall1(p.GetClassList, p) or {}
-		local cs = type(cls) == "table" and table.concat(cls, " "):lower() or ""
-		local ctx = in_ctx or pid:find("diff", 1, true) or pid:find("ascension", 1, true) or pid:find("carnival", 1, true)
-			or cs:find("diff", 1, true) or cs:find("ascension", 1, true)
-		if ctx and pcall1(p.GetPanelType, p) == "Label" then
-			local txt = pcall1(p.GetText, p)
-			local d = check_txt(txt)
-			if d then found = d return end
-		end
-		local n = pcall1(p.GetChildCount, p) or 0
-		for i = 0, n - 1 do
-			local ch = pcall1(p.GetChild, p, i)
-			if ch then walk(ch, depth + 1, ctx) end
-		end
-	end
-	for _, rname in ipairs({"CustomUIRoot", "DotaHud"}) do
-		local r = pcall1(Panorama.GetPanelByName, rname, false)
-		if r then walk(r, 0, false) end
-		if found then break end
-	end
-	return found
-end
-
--- Reads current match difficulty (1=Clown .. 6=Insanity):
--- HUD badge takes priority (always exact); Lobby JSON custom_difficulty is 1-based in Act 2 (0 maps to 1).
-function M.read_difficulty(force_hud)
-	if M.difficulty and M._diff_from_hud and not force_hud then return M.difficulty end
-	-- Both sources cost something, so keep the 1 Hz throttle. Try the lobby object first:
-	-- it is up to date and avoids walking the whole Panorama tree for the badge. The HUD
-	-- badge is the fallback (and is exact when present).
-	local t = os.clock()
-	if not force_hud and t < (M._diff_next or 0) then return M.difficulty end
-	M._diff_next = t + 1.0
-	local ok, raw = pcall(GameRules.GetLobbyObjectJson)
-	local level = ok and type(raw) == "string" and tonumber(raw:match('"custom_difficulty"%s*:%s*(%d+)'))
-	if level then
-		M.difficulty = tostring(level == 0 and 1 or level)
-		M._diff_from_hud = false
-		return M.difficulty
-	end
-	local hud_d = read_hud_difficulty()
-	if hud_d then
-		M.difficulty = tostring(hud_d)
-		M._diff_from_hud = true
-		return M.difficulty
-	end
-	return M.difficulty
-end
-
--- Fresh difficulty for the hero-select screen. The lobby JSON describes the CURRENT
--- lobby, so unlike the HUD cache it cannot be left over from a previous match. A HUD
--- scan is only the fallback when the lobby object is unreadable.
-function M.read_difficulty_fresh()
-	local t = os.clock()
-	if M._fresh_at and t - M._fresh_at < 1.0 then return M._fresh_val end
-	M._fresh_at = t
-	local val
-	local ok, raw = pcall(GameRules.GetLobbyObjectJson)
-	local level = ok and type(raw) == "string" and tonumber(raw:match('"custom_difficulty"%s*:%s*(%d+)'))
-	if level then
-		val = tostring(level == 0 and 1 or level)
-		M.difficulty = val
-		M._diff_from_hud = false
-	else
-		val = M.read_difficulty(true)
-	end
-	M._fresh_val = val
-	return val
-end
-
----@param key string? difficulty key from the data, "all" or a number as text
----@param ru boolean?
-function M.difficulty_name(key, ru)
-	if not key or key == "all" then return ru and "Все" or "All" end
-	local n = tonumber(key) or 0
-	local names = ru and DIFFICULTY_RU or DIFFICULTY
-	return (names[math.min(n, 6)] or "?") .. (n > 6 and (" +" .. (n - 6)) or "")
 end
 
 -- by-name lookups for one hero and difficulty, built once per data load
@@ -551,10 +455,8 @@ end
 --#endregion
 
 function M.reset()
-	M.difficulty = nil
 	M._diff_from_hud = nil
-	M._diff_next = 0
-	M._fresh_at, M._fresh_val = nil, nil
+	DIFF.reset()
 	M.views = {}
 end
 return M

@@ -3,6 +3,7 @@
 return function(env, DCSP)
 --#region State
 local TAG = "dc_selfplay"
+local DEV = env.require("assets.dev")
 local ORDER = Enum.UnitOrder
 local ISSUER = Enum.PlayerOrderIssuer.DOTA_ORDER_ISSUER_PASSED_UNIT_ONLY
 local NPC_PREFIX = "npc_dota_dark_carnival_funhouse_event_npc_"
@@ -62,23 +63,11 @@ end
 
 -- Dev-only performance counters (flushed once per second from OnUpdate/OnDraw).
 local perf = {next = 0}
-local _dev_widget
-local function dev_mode()
-	if _dev_widget == nil then
-		local ok, w = pcall(function()
-			return Menu and Menu.Find and Menu.Find("SettingsHidden", "", "", "", "Main", "Developer Mode")
-		end)
-		_dev_widget = (ok and w) or false
-		if not _dev_widget then return false end
-	end
-	local ok, on = pcall(function() return _dev_widget:Get() end)
-	return ok and on == true
-end
 
 -- Developer Mode only: decisions that explain why the bot retreats / goes backstage.
 -- Unlike log(), this does not require the per-module Self-Play debug checkbox.
 function DCSP.dev_log(...)
-	if not dev_mode() then return end
+	if not DEV.on() then return end
 	local gt = (GameRules and GameRules.GetGameTime) and GameRules.GetGameTime() or 0
 	local parts = {string.format("%.1f", gt)}
 	for i = 1, select("#", ...) do parts[#parts + 1] = tostring((select(i, ...))) end
@@ -123,7 +112,7 @@ DCSP.now = now
 DCSP.in_mode = in_mode
 DCSP.log = log
 DCSP.perf = perf
-DCSP.dev_mode = dev_mode
+DCSP.dev_mode = DEV.on
 DCSP.perf_add = perf_add
 DCSP.set_task = set_task
 end

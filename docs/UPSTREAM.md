@@ -7,9 +7,9 @@ scripts/DarkCarnaval.lua       -- entry
 scripts/script_updater.lua     -- универсальный updater
 scripts/DarkCarnaval/
   main.lua                     -- bootstrap
-  menu.lua, shared.lua, net.lua, item_ids.lua, hero_plan.lua, fight.lua, stats.lua, ach.lua, update.lua
+  menu.lua, shared.lua, net.lua, item_ids.lua, hero_plan.lua, fight.lua, dev.lua, difficulty.lua, stats_data.lua, ach.lua, update.lua
   modules/selfplay/main.lua, selfplay/state.lua, selfplay/world.lua, selfplay/brain.lua, ...
-  modules/autoplay.lua, build.lua, stats.lua, achievements.lua, tg_party.lua, first_run.lua
+  modules/autoplay.lua, build.lua, build_stats.lua, achievements.lua, tg_party.lua, first_run.lua
   modules/heroes/sniper.lua, arc_warden.lua, troll_warlord.lua, venomancer.lua, kunkka.lua
 ```
 
@@ -56,7 +56,7 @@ tools\update-upstream.cmd dark-carnival-v2.5.6
    | ID предметов | `DarkCarnaval/item_ids.lua` |
    | планы героев | `DarkCarnaval/hero_plan.lua` |
    | бой, касты, предметы | `DarkCarnaval/fight.lua` |
-   | статистика dc-build-brain | `DarkCarnaval/stats.lua` |
+   | статистика dc-build-brain | `DarkCarnaval/stats_data.lua` |
    | Self-Play | `DarkCarnaval/modules/selfplay/` (main.lua + под-модули) |
    | выбор героя, Ready, билеты, выход | `DarkCarnaval/modules/autoplay.lua` |
    | Sniper / Assassinate капитанов | `DarkCarnaval/modules/heroes/sniper.lua` (шестерёнка у «Скилы в бою») |
@@ -65,7 +65,7 @@ tools\update-upstream.cmd dark-carnival-v2.5.6
    | Venomancer | `DarkCarnaval/modules/heroes/venomancer.lua` |
    | Kunkka | `DarkCarnaval/modules/heroes/kunkka.lua` |
    | Build Helper, магазин | `DarkCarnaval/modules/build.lua` |
-   | панель статистики | `DarkCarnaval/modules/stats.lua` |
+   | панель статистики | `DarkCarnaval/modules/build_stats.lua` |
    | панель обновлений | `DarkCarnaval/update.lua` |
    | достижения, сувениры, реликвии | `DarkCarnaval/ach.lua`, `DarkCarnaval/modules/achievements.lua` |
    | Telegram и пати | `DarkCarnaval/modules/tg_party.lua` |

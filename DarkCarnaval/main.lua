@@ -118,7 +118,11 @@ __loaders["assets.hero_plan"] = function() return require("DarkCarnaval.hero_pla
 __loaders["assets.fight"] = function() return require("DarkCarnaval.fight")(ENV) end
 
 
-__loaders["assets.stats"] = function() return require("DarkCarnaval.stats")(ENV) end
+__loaders["assets.dev"] = function() return require("DarkCarnaval.dev")(ENV) end
+
+__loaders["assets.difficulty"] = function() return require("DarkCarnaval.difficulty")(ENV) end
+
+__loaders["assets.stats_data"] = function() return require("DarkCarnaval.stats_data")(ENV) end
 
 __loaders["assets.ach"] = function() return require("DarkCarnaval.achievements.data")(ENV) end
 
@@ -142,7 +146,7 @@ end
 
 __modules[#__modules + 1] = {"build", require("DarkCarnaval.modules.build")(ENV)}
 
-__modules[#__modules + 1] = {"stats", require("DarkCarnaval.modules.stats")(ENV)}
+__modules[#__modules + 1] = {"build_stats", require("DarkCarnaval.modules.build_stats")(ENV)}
 
 __modules[#__modules + 1] = {"update", require("DarkCarnaval.update")(ENV)}
 
@@ -195,16 +199,11 @@ for name in pairs(__names) do
 	end
 end
 
--- Developer-mode load marker.
+-- Developer-mode load marker (shared gate; no per-file Menu.Find duplication).
 do
-	local ok_w, w = pcall(function()
-		return Menu and Menu.Find and Menu.Find("SettingsHidden", "", "", "", "Main", "Developer Mode")
-	end)
-	if ok_w and w then
-		local ok_g, on = pcall(function() return w:Get() end)
-		if ok_g and on and Log and Log.Write then
-			Log.Write("[DarkCarnaval] suite loaded, version " .. tostring(DC_VERSION))
-		end
+	local ok_dev, DEV = pcall(__require, "assets.dev")
+	if ok_dev and DEV and DEV.on() and Log and Log.Write then
+		Log.Write("[DarkCarnaval] suite loaded, version " .. tostring(DC_VERSION))
 	end
 end
 

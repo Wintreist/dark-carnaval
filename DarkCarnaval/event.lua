@@ -29,14 +29,8 @@ return function(env)
 	local now = os.clock
 
 	-- Developer Mode only: no periodic logs in the normal mode.
-	local _dev_mode
-	local function dev_log(msg)
-		if not (Log and Log.Write) then return end
-		if _dev_mode == nil and Menu and Menu.Find then
-			_dev_mode = Menu.Find("SettingsHidden", "", "", "", "Main", "Developer Mode") or false
-		end
-		if _dev_mode and _dev_mode:Get() then Log.Write(msg) end
-	end
+	local DEV = __require("assets.dev")
+	local dev_log = DEV.log
 
 	local function json_encode(tbl)
 		if not JSON_MOD then return nil end

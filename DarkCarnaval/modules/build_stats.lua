@@ -1,4 +1,4 @@
--- Extracted from dark_carnival.lua: module stats
+-- Extracted from dark_carnival.lua: module build_stats
 return function(env)
 	local __require = env.require
 	local __reset_pchan = env.reset_pchan
@@ -7,7 +7,7 @@ return function(env)
 -- Build Stats: win and pick rates from Act 2 replays, drawn onto the game's own panels.
 -- hero cards get W/P at pick; with a skill point unspent, the ability winners level next gets a marker
 local stats_mod = {}
-local DATA = __require("assets.stats")
+local DATA = __require("assets.stats_data")
 local PAGES = __require("assets.menu")
 
 --#region Menu
@@ -79,10 +79,43 @@ end
 
 -- Act 2's own pick screen: a card per hero under HeroPicker (class HeroCard, Locked when the
 -- account doesn't have it), and the party along the top in TeamPlayers.
+local function panel_settle_delta(p)
+	local ok_b, b = pcall(function() return p:GetBounds() end)
+	local ok_p, pos = pcall(function() return p:GetPositionWithinWindow() end)
+	if not (ok_b and b and ok_p and pos) then return nil end
+	return (pos.x or 0) - (b.x or 0), (pos.y or 0) - (b.y or 0)
+end
+
+local function panel_settled(p, tol)
+	local dx, dy = panel_settle_delta(p)
+	if not dx then return false end
+	tol = tol or 32
+	return math.abs(dx) <= tol and math.abs(dy) <= tol
+end
+
 local function read_pick(root)
 	hud.cards, hud.allies = {}, {}
 	local picker = find("HeroPicker")
-	if not picker or not picker:IsVisible() then return end
+	if not picker or not picker:IsVisible() then
+		hud.picker_settled = false
+		return
+	end
+	-- Overlay readiness is based on the hero grid itself, not on the difficulty read: difficulty
+	-- is for autopick, and a failed/nil read must not hide the winrate overlay.
+	local pb = bounds(picker)
+	if not pb or pb.w < 10 or pb.h < 10 then
+		hud.picker_settled = false
+		return
+	end
+	-- The layout bounds can be final while the panel is still sliding/fading into place.
+	-- GetPositionWithinWindow() exposes the actual visual position; require it to match layout.
+	local settled = panel_settled(picker)
+	hud.picker_settled = settled
+	if not settled then
+		return
+	end
+	-- Warm the difficulty read for autopick/stats, but never let its failure hide the overlay.
+	if DATA and DATA.read_difficulty_fresh then pcall(DATA.read_difficulty_fresh) end
 	local function walk(panel, depth)
 		if depth > 8 then return end
 		for i = 0, panel:GetChildCount() - 1 do
@@ -384,6 +417,7 @@ function stats_mod.OnUpdate()
 	tick()
 end
 
+-- Pick phase is ready only when the difficulty badge exists (all players connected / pick open).
 -- the pick screen has no OnDraw or OnUpdate, only OnFrame
 function stats_mod.OnFrame()
 	if not ui.enable:Get() or not in_camp() or Heroes.GetLocal() then return end
@@ -392,7 +426,9 @@ function stats_mod.OnFrame()
 	if tree then
 		draw_tree()
 	elseif not picked then
-		draw_cards()
+		-- Draw only after the pick grid has settled at its real on-screen position.
+		local ready = hud.picker_settled == true and #hud.cards > 0
+		if ready then draw_cards() end
 	end
 end
 
@@ -407,6 +443,7 @@ end
 function stats_mod.OnGameEnd()
 	DATA.reset()
 	hud.cards, hud.allies, hud.abilities, hud.nodes, hud.me = {}, {}, {}, {}, nil
+	hud.picker_settled = false
 	hud._skill_rect, hud._skill_t, hud._skill_free, hud._hide_next, hud._in_camp_t, hud._hud_next = nil, nil, nil, nil, nil, nil
 	found = {}
 end

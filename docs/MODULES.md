@@ -15,7 +15,9 @@
     item_ids.lua              -- ID предметов
     hero_plan.lua             -- планы героев
     fight.lua                 -- общий бой/касты/предметы
-    stats.lua                 -- dc-build-brain
+    dev.lua                   -- общий Developer Mode gate + логи
+    difficulty.lua            -- сложность (lobby JSON + AscensionLevelBadge)
+    stats_data.lua            -- dc-build-brain
     update.lua                -- панель обновлений + MANIFEST_URL
     modules/
       selfplay/
@@ -32,7 +34,7 @@
         brain.lua                   -- stage_step, think, питомцы, On*-колбэки
       autoplay.lua
       build.lua
-      stats.lua
+      build_stats.lua
       achievements/           -- ачивки: состояние, трекер, Dashboard-скан, меню
         store.lua             -- состояние + кэш dc_ach_cache.json
         tracker.lua           -- сувениры/реликвии/Diff 5+

@@ -51,6 +51,38 @@ local function push_shared_log(line)
 end
 DCSP.shared.push_log = push_shared_log
 
+-- Hazard field for combat/spot_cost: particle telegraphs and predicted projectile paths recorded
+-- by the sideshow scanner. Empty between stages, so this is cheap.
+function DCSP.shared.danger_at(x, y)
+	if not (x and y) then return 0 end
+	local side = DCSP.side
+	if not side then return 0 end
+	local t = now()
+	local danger = 0
+	local hazards = side.hazards
+	if hazards then
+		for _, h in pairs(hazards) do
+			local p = h.pos
+			if p and type(p.x) == "number" then
+				local dx, dy = x - p.x, y - p.y
+				local r = h.r or 150
+				if dx * dx + dy * dy <= r * r then danger = 1; break end
+			end
+		end
+	end
+	if danger < 1 and side.projs then
+		for _, pr in pairs(side.projs) do
+			local dt = t - (pr.t or t)
+			if dt >= 0 and dt <= (pr.life or 5) then
+				local px, py = pr.x + (pr.vx or 0) * dt, pr.y + (pr.vy or 0) * dt
+				local dx, dy = x - px, y - py
+				if dx * dx + dy * dy <= 135 * 135 then danger = 1; break end
+			end
+		end
+	end
+	return danger
+end
+
 local function log(...)
 	local gt = (GameRules and GameRules.GetGameTime) and GameRules.GetGameTime() or 0
 	local parts = {string.format("%.1f", gt)}

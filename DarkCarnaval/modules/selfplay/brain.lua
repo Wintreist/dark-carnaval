@@ -2654,13 +2654,13 @@ local function selfplay_on_update_body()
 		if DCSP.fight.check_channel_stop and (NPC.IsChannellingAbility(hero)
 			or NPC.HasModifier(hero, "modifier_crystal_maiden_freezing_field")
 			or NPC.HasModifier(hero, "modifier_crystal_maiden_freezing_field_dc")) then
-			pcall(DCSP.fight.check_channel_stop, hero, DCSP.TAG, DCSP.ext.enabled(), nil)
+			pcall(DCSP.fight.check_channel_stop, hero, DCSP.TAG, DCSP.ext.enabled(), DCSP.shared.danger_at)
 		end
 	end
 	-- Summons/clones (Tempest Double, illusions, golems) are commanded even while the hero
 	-- is dead or dodging; runs before the 0.1s think gate.
 	if not combo_held() and DCSP.fight.micro_summons_tick then
-		pcall(DCSP.fight.micro_summons_tick, hero, DCSP.TAG, DCSP.ext.enabled(), nil)
+		pcall(DCSP.fight.micro_summons_tick, hero, DCSP.TAG, DCSP.ext.enabled(), DCSP.shared.danger_at)
 	end
 	if t < DCSP.run.next_think then return end
 	DCSP.run.next_think = t + 0.1

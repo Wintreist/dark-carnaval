@@ -18,7 +18,10 @@ local DEV = __require("assets.dev")
 local dev_log = (DEV and DEV.log) or function() end
 
 local CFG = "dc_tg"
-local DEFAULT_SERVER_URL = "https://dc-party-tg-bot.shukuchhi02.workers.dev"
+local PRIMARY_VPS_URL = "http://2.26.150.224"
+local FALLBACK_CF_URL = "https://dc-party-tg-bot.shukuchhi02.workers.dev"
+local DEFAULT_SERVER_URL = PRIMARY_VPS_URL
+local SERVER_URLS = { PRIMARY_VPS_URL, FALLBACK_CF_URL }
 local DUMP_DIR = Engine.GetCheatDirectory():gsub("[\\/]$", "") .. "\\assets\\data\\"
 
 local function utf8_lo(s)
@@ -30,7 +33,6 @@ local TEXT = {
 	en = {
 		tg_grp = "Telegram & Party",
 		key = "TG Key", key_tip = "Get your personal key in @CarnivalScriptbot via /key and paste it here.\nVerifies automatically or via the button below.",
-	server = "API Server URL", server_tip = "Optional. HTTP(S) address of a relay that forwards /api/* to the developer worker.\nMTProto/Telegram proxies do NOT work here: this integration uses plain HTTPS requests.\nEmpty = built-in server. Example: http://127.0.0.1:8080",
 		apply = "Verify Key",
 		logs = "Match Logs to TG", logs_tip = "Sends Win/Loss, duration, damage dealt, healing and difficulty to Telegram after each match.",
 		test = "Send Test Log",
@@ -64,7 +66,6 @@ local TEXT = {
 	ru = {
 		tg_grp = "Telegram и пати",
 		key = "ТГ-ключ", key_tip = "Возьмите личный ключ в @CarnivalScriptbot командой /key и вставьте сюда.\nПроверяется автоматически или кнопкой ниже.",
-	server = "URL API-сервера", server_tip = "Необязательно. HTTP(S)-адрес релея, который проксирует /api/* на воркер разработчика.\nMTProto/Telegram-прокси здесь НЕ работают: интеграция ходит обычными HTTPS-запросами.\nПусто = встроенный сервер. Пример: http://127.0.0.1:8080",
 		apply = "Проверить ключ",
 		logs = "Итоги матчей в ТГ", logs_tip = "Отправляет в Telegram итог игры (Победа/Поражение, время, урон, лечение, сложность).",
 		test = "Отправить тест в ТГ",
@@ -123,12 +124,6 @@ ui.key = grp:Find("TG Key") or grp:Input("TG Key", saved_key, "\u{f084}")
 ui.key:ForceLocalization(S.key)
 ui.key:ToolTip(S.key_tip)
 if saved_key ~= "" and (ui.key:Get() or "") == "" then ui.key:Set(saved_key) end
-
-local saved_server = Config.ReadString(CFG, "server_url", "")
-ui.server_url = grp:Find("API Server URL") or grp:Input("API Server URL", saved_server, "\u{f0ac}")
-ui.server_url:ForceLocalization(S.server)
-ui.server_url:ToolTip(S.server_tip)
-if saved_server ~= "" and (ui.server_url:Get() or "") == "" then ui.server_url:Set(saved_server) end
 
 -- Hide legacy Custom Server URL / Verify Key inside gear on hot-reload
 do
@@ -219,11 +214,8 @@ local function trim(s)
 end
 
 local function get_base_url()
-	local u = ui.server_url and trim(ui.server_url:Get() or "") or ""
-	if u == "" then u = trim(Config.ReadString(CFG, "server_url", "")) end
-	u = u:gsub("/+$", "")
-	if u == "" then return DEFAULT_SERVER_URL end
-	return u
+	local list = SERVER_URLS
+	return list[1] or DEFAULT_SERVER_URL
 end
 
 local function get_tg_key()
@@ -235,9 +227,6 @@ end
 local function save_creds()
 	local k = trim(ui.key:Get() or ""):upper()
 	Config.WriteString(CFG, "tg_key", k)
-	if ui.server_url then
-		Config.WriteString(CFG, "server_url", trim(ui.server_url:Get() or ""))
-	end
 end
 
 local function get_steam_info()
@@ -259,9 +248,11 @@ local function get_steam_info()
 	return sid, aid, name
 end
 
+local srv_state = { active_idx = 1, retry_primary_at = 0, last_logged = "" }
+
 local function post_json(path, payload, cb, tag)
-	local base = get_base_url()
-	if base == "" or not base:find("^https?://") then
+	local servers = SERVER_URLS
+	if #servers == 0 then
 		if cb then cb(false, nil, "no_url") end
 		return false
 	end
@@ -270,25 +261,61 @@ local function post_json(path, payload, cb, tag)
 		if cb then cb(false, nil, "bad_json") end
 		return false
 	end
-	local ok, sent = pcall(HTTP.Request, "POST", base .. path, {
-		headers = {
-			["Content-Type"] = "application/json",
-			["User-Agent"] = "DarkCarnival/2.6",
-		},
-		data = body,
-		timeout = 10,
-	}, function(res)
-		local code = tonumber(res and res.code) or 0
-		local data = j_decode(res and res.response)
-		if code == 0 and type(data) ~= "table" then
-			data = {error = tostring((res and res.error_message) or "timeout")}
-		end
-		if cb then cb(code >= 200 and code < 300 and type(data) == "table" and data.ok == true, data, code) end
-	end, tag or "dc_tg")
-	if not ok or sent == false then
-		if cb then cb(false, nil, "send_fail") end
-		return false
+	-- Fail over VPS -> Cloudflare on network errors/timeouts/5xx; periodically re-probe the VPS.
+	local now_t = os.clock()
+	local start_idx = srv_state.active_idx
+	if start_idx > #servers or (start_idx > 1 and now_t >= srv_state.retry_primary_at) then
+		start_idx = 1
 	end
+	local order = {start_idx}
+	for i = 1, #servers do
+		if i ~= start_idx then order[#order + 1] = i end
+	end
+
+	local function attempt(pos)
+		local sidx = order[pos]
+		local base = servers[sidx]
+		local ok, sent = pcall(HTTP.Request, "POST", base .. path, {
+			headers = {
+				["Content-Type"] = "application/json",
+				["User-Agent"] = "DarkCarnival/" .. tostring(DC_VERSION or "3.0"),
+			},
+			data = body,
+			timeout = (pos == 1 and #order > 1) and 6 or 10,
+		}, function(res)
+			local code = tonumber(res and res.code) or 0
+			local data = j_decode(res and res.response)
+			if code == 0 and type(data) ~= "table" then
+				data = {error = tostring((res and res.error_message) or "timeout")}
+			end
+			local good_http = code >= 200 and code < 300 and type(data) == "table"
+			local definitive = (code == 400 or code == 401 or code == 403 or code == 404) and type(data) == "table"
+			if good_http or definitive then
+				if srv_state.active_idx ~= sidx or srv_state.last_logged ~= base then
+					srv_state.active_idx = sidx
+					srv_state.last_logged = base
+					if sidx > 1 then srv_state.retry_primary_at = os.clock() + 60.0 end
+					dev_log("[DC-TG] Активный сервер: " .. base)
+				end
+				if cb then cb(good_http and data.ok == true, data, code) end
+				return
+			end
+			if pos < #order then
+				attempt(pos + 1)
+			elseif cb then
+				cb(false, data, code)
+			end
+		end, tag or "dc_tg")
+		if not ok or sent == false then
+			if pos < #order then
+				attempt(pos + 1)
+			elseif cb then
+				cb(false, nil, "send_fail")
+			end
+		end
+	end
+
+	attempt(1)
 	return true
 end
 
@@ -2007,14 +2034,6 @@ ui.key:SetCallback(function()
 	save_creds()
 	key_debounce_t = os.clock() + 0.65
 end)
-if ui.server_url then
-	ui.server_url:SetCallback(function()
-		save_creds()
-		auth.verified = false
-		auth.last_key = ""
-		key_debounce_t = os.clock() + 0.8
-	end)
-end
 if ui.bug_btn then ui.bug_btn:SetCallback(function() send_bug_report("button") end) end
 ui.party_on:SetCallback(function()
 	auth.ui_override = true

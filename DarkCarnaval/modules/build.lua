@@ -22,8 +22,14 @@ local TEXT = {
 		profile = "Perf Log", profile_tip = "Logs shop parsing and render timings every 5s.",
 		survivability = "Prefer Tank Items",
 		survivability_tip = "Favors HP, armor, magic resist and lifesteal when auto-buying.",
-		max_lives = "Buy Lives First",
-		max_lives_tip = "Buys missing extra lives before spending gold on items.",
+		max_lives = "Keep Target Lives",
+		max_lives_tip = "Buys lives on regular stages up to 'Hearts Regular'.\nBefore boss stages it buys up to 'Hearts Before Boss' (max 4).\nTurn OFF to save gold for core items (optionally buying lives only before bosses).",
+		target_lives = "Hearts Regular",
+		target_lives_tip = "How many hearts to keep between regular rounds (0-4; 0 = never buy on regular rounds).",
+		target_lives_boss = "Hearts Before Boss",
+		target_lives_boss_tip = "How many hearts to have before every boss and in the final shop (0-4, max is 4).",
+		boss_lives = "Lives Only Before Boss",
+		boss_lives_tip = "When Keep Target Lives is OFF: skip hearts on regular stages so gold goes into items, but buy up to 'Hearts Before Boss' before every boss.",
 		auto_reroll = "Auto-Reroll",
 		auto_reroll_tip = "Rerolls the shop when spare gold allows and offers are weak.",
 		auto_pin = "Auto-Pin",
@@ -56,8 +62,14 @@ local TEXT = {
 		profile = "Лог таймингов", profile_tip = "Пишет в консоль время разбора лавки и отрисовки каждые 5с.",
 		survivability = "Упор в выживаемость",
 		survivability_tip = "Приоритет на HP, броню, резист и вампиризм при авто-закупе.",
-		max_lives = "Сначала жизни",
-		max_lives_tip = "Докупить недостающие жизни до максимума перед покупкой предметов.",
+		max_lives = "Держать жизни по цели",
+		max_lives_tip = "Покупает жизни на обычных этапах до «Сердец на обычных раундах».\nПеред боссами — до «Сердец перед боссом» (максимум 4).\nВыключить, чтобы копить на предметы (можно оставить покупку только перед боссами).",
+		target_lives = "Сердца на обычных раундах",
+		target_lives_tip = "Сколько сердец держать между обычными раундами (0-4; 0 = не покупать на обычных этапах).",
+		target_lives_boss = "Сердца перед боссом",
+		target_lives_boss_tip = "Сколько сердец иметь перед каждым боссом и в финальной лавке (0-4, максимум 4).",
+		boss_lives = "Жизни только перед боссом",
+		boss_lives_tip = "Когда «Держать жизни по цели» выключено: не покупать жизни на обычных этапах, но добирать до «Сердец перед боссом» перед каждым боссом.",
 		auto_reroll = "Авто-реролл",
 		auto_reroll_tip = "Обновляет лавку при хорошем запасе золота и слабых слотах.",
 		auto_pin = "Авто-закреп",
@@ -114,6 +126,28 @@ do
 	ui.max_lives = ab_menu:Find("Max Lives First") or ab_menu:Switch("Max Lives First", true, "\u{f21e}")
 	ui.max_lives:ForceLocalization(S.max_lives)
 	ui.max_lives:ToolTip(S.max_lives_tip)
+	local life_gear = ui.max_lives:Gear("Lives Settings")
+	local old_tl = life_gear:Find("Target Lives")
+	if old_tl and old_tl.Visible then pcall(old_tl.Visible, old_tl, false) end
+	local old_th = life_gear:Find("Target Hearts")
+	if old_th and old_th.Visible then pcall(old_th.Visible, old_th, false) end
+	ui.target_lives = life_gear:Find("Hearts Regular") or life_gear:Slider("Hearts Regular", 0, 4, 2, "%d")
+	ui.target_lives:Icon("\u{f004}")
+	ui.target_lives:ForceLocalization(S.target_lives)
+	ui.target_lives:ToolTip(S.target_lives_tip)
+	ui.target_lives_boss = life_gear:Find("Hearts Boss") or life_gear:Slider("Hearts Boss", 0, 4, 4, "%d")
+	ui.target_lives_boss:Icon("\u{f004}")
+	ui.target_lives_boss:ForceLocalization(S.target_lives_boss)
+	ui.target_lives_boss:ToolTip(S.target_lives_boss_tip)
+	ui.boss_lives = ab_menu:Find("Lives Only Before Boss") or ab_menu:Switch("Lives Only Before Boss", true, "\u{f6e2}")
+	ui.boss_lives:ForceLocalization(S.boss_lives)
+	ui.boss_lives:ToolTip(S.boss_lives_tip)
+	local function sync_lives_vis()
+		local show_boss = not (ui.max_lives and ui.max_lives:Get() == true)
+		if ui.boss_lives and ui.boss_lives.Visible then pcall(ui.boss_lives.Visible, ui.boss_lives, show_boss) end
+	end
+	ui.max_lives:SetCallback(sync_lives_vis)
+	sync_lives_vis()
 	ui.survivability = ab_menu:Find("Favor Survivability") or ab_menu:Switch("Favor Survivability", false, "\u{f004}")
 	ui.survivability:ForceLocalization(S.survivability)
 	ui.survivability:ToolTip(S.survivability_tip)
@@ -2814,19 +2848,91 @@ local function read_specials(counts)
 
 	local life = find("LifeItem")
 	if life and life:IsVisible() and not life:HasClass("AtMaxLives") and not life:HasClass("MaxLives") and not life:HasClass("Purchased") then
+		-- Empty hearts often stay visible=true and are hidden with opacity:0, so IsVisible alone
+		-- overcounts. Probe actualopacity in Panorama and cross-check the entity field.
 		local filled, total = 0, 0
-		each_child(life, function(p)
-			if p:HasClass("ShopLifeHeart") then
-				total = total + 1
-				local full
-				for j = 0, p:GetChildCount() - 1 do
-					local c = p:GetChild(j)
-					if c and c:HasClass("ShopLifeHeartFilled") then full = c end
-				end
-				if full and full:IsVisible() then filled = filled + 1 end
-				return false
+		local js_filled, js_total = nil, nil
+		if Engine and Engine.RunScript and Panorama and Panorama.CreatePanel then
+			local lbr = life:FindChildTraverse("__dc_life_probe")
+			if not lbr then
+				local ok_c, created = pcall(Panorama.CreatePanel, "Label", "__dc_life_probe", life, "", "visibility: collapse;")
+				if ok_c and created then lbr = created end
 			end
-		end)
+			if lbr and lbr:IsValid() then
+				pcall(Engine.RunScript, [[
+try {
+  var root = $.GetContextPanel();
+  var out = root && root.FindChildTraverse ? root.FindChildTraverse('__dc_life_probe') : null;
+  if (root && out) {
+    var tot = 0, fil = 0;
+    var walk = function(p, d) {
+      if (!p || d > 5) return;
+      if (p.BHasClass && p.BHasClass('ShopLifeHeart')) {
+        tot++;
+        var isFull = false;
+        var emptyCls = p.BHasClass('Empty') || p.BHasClass('Lost') || p.BHasClass('Unfilled') || p.BHasClass('Missing') || p.BHasClass('Broken') || p.BHasClass('NextLife');
+        var fullCls = p.BHasClass('Filled') || p.BHasClass('Full') || p.BHasClass('HasLife') || p.BHasClass('Active');
+        var n = p.GetChildCount ? p.GetChildCount() : 0;
+        var foundInner = false;
+        for (var i = 0; i < n; i++) {
+          var ch = p.GetChild(i);
+          if (ch && ch.BHasClass && ch.BHasClass('ShopLifeHeartFilled')) {
+            foundInner = true;
+            var op = (ch.actualopacity !== undefined) ? ch.actualopacity : 1;
+            var chEmpty = ch.BHasClass('Empty') || ch.BHasClass('Hidden') || ch.BHasClass('Lost');
+            if (ch.visible !== false && !chEmpty && op > 0.25) isFull = true;
+          }
+        }
+        if (!foundInner) isFull = fullCls && !emptyCls;
+        else if (emptyCls) isFull = false;
+        if (isFull) fil++;
+        return;
+      }
+      var cn = p.GetChildCount ? p.GetChildCount() : 0;
+      for (var k = 0; k < cn; k++) walk(p.GetChild(k), d + 1);
+    };
+    walk(root, 0);
+    out.text = fil + '/' + tot;
+  }
+} catch (e) {}
+]], life)
+				local ok_t, ptxt = pcall(B._ptext, lbr)
+				if ok_t and type(ptxt) == "string" then
+					local jf, jt = ptxt:match("^(%d+)/(%d+)$")
+					if jf and jt then js_filled, js_total = tonumber(jf), tonumber(jt) end
+				end
+			end
+		end
+		if js_filled ~= nil and js_total ~= nil and js_total > 0 then
+			filled, total = js_filled, js_total
+		else
+			each_child(life, function(p)
+				if p:HasClass("ShopLifeHeart") then
+					total = total + 1
+					local empty_p = p:HasClass("Empty") or p:HasClass("Lost") or p:HasClass("Unfilled") or p:HasClass("NextLife")
+					local full
+					for j = 0, p:GetChildCount() - 1 do
+						local c = p:GetChild(j)
+						if c and c:HasClass("ShopLifeHeartFilled") then full = c end
+					end
+					if not empty_p and full and full:IsVisible() and not full:HasClass("Empty") and not full:HasClass("Hidden") then
+						filled = filled + 1
+					end
+					return false
+				end
+			end)
+		end
+		-- Cross-check the real entity lives field when exposed.
+		local lh = Heroes.GetLocal()
+		if lh and Entity.GetField then
+			for _, fld in ipairs({"m_nLivesRemaining", "m_nLives", "m_iLives"}) do
+				local ok_l, lv = pcall(Entity.GetField, lh, fld, false)
+				if ok_l and type(lv) == "number" and lv >= 0 and lv <= 6 then
+					filled = math.floor(lv)
+					break
+				end
+			end
+		end
 		local price, fallback_price, saw_max_lbl = nil, nil, false
 		for _, t in ipairs(visible_labels(life)) do
 			local up_l = upper(t)
@@ -2841,15 +2947,15 @@ local function read_specials(counts)
 		price = price or fallback_price
 		local at_max = saw_max_lbl or life:HasClass("FullLives")
 		if total > 0 and filled >= total then
-			-- Only assume 1 missing heart if the button still looks genuinely purchasable (not marked max/full/disabled without CannotAfford)
 			local dis_only = life:HasClass("Disabled") and not life:HasClass("CannotAfford")
 			if at_max or dis_only then
 				at_max = true
-			else
-				filled = total - 1
+			elseif total >= 4 then
+				-- 4/4 filled but the button is not marked MAX: one heart is still buyable.
+				filled = 3
 			end
 		end
-		if price and not at_max then specials.life = {price = price, filled = filled, total = total, rect = bounds(life), panel = life, kind = "life"} end
+		if price and not at_max then specials.life = {price = price, filled = filled, total = math.max(total, 4), rect = bounds(life), panel = life, kind = "life"} end
 	end
 
 	local reroll = find("RerollItem")
@@ -5568,17 +5674,64 @@ local function lto_option(entry, prof, v, is_bot)
 	return entry
 end
 
+-- Shops right before a boss stage (Act bosses, minibosses, Cogliacci final shop).
+function B.is_pre_boss_shop()
+	if B.is_final_shop and B.is_final_shop() then return true end
+	local rnd = B.current_round and B.current_round() or 0
+	local sh = __require("assets.shared")
+	local stg = (sh and type(sh.run_stage) == "string" and sh.run_stage or ""):lower()
+	local sn = tonumber(stg:match("^combat_(%d+)"))
+	if sn then
+		return sn == 3 or sn == 8 or sn == 10 or sn == 11 or sn >= 12
+	end
+	if rnd == 3 or rnd == 4 or rnd == 8 or rnd == 9 or rnd >= 10 then return true end
+	return false
+end
+
+-- Smart lives decision:
+--  1) Before any boss stage: buy up to Hearts Before Boss when either switch is on.
+--  2) Regular stages with Keep Target Lives: buy up to Hearts Regular.
+--  3) Keep Target Lives off: skip hearts (Lives Only Before Boss can still buy pre-boss).
+function B.want_life_priority(life)
+	if not (life and life.price and life.price > 0) then return false, "no_offer" end
+	local filled = life.filled or 0
+	local keep_on = ui.max_lives and ui.max_lives:Get() == true
+	local boss_on = ui.boss_lives and ui.boss_lives:Get() == true
+	local rnd = B.current_round and B.current_round() or 0
+	local pre_boss = B.is_pre_boss_shop()
+	local function slider(w, d)
+		local v = w and tonumber(w:Get()) or d
+		return math.max(0, math.min(4, math.floor(v or d)))
+	end
+	local tgt, why
+	if pre_boss and (keep_on or boss_on) then
+		tgt, why = slider(ui.target_lives_boss, 4), "boss"
+	elseif keep_on then
+		tgt, why = slider(ui.target_lives, 2), "regular"
+	else
+		return false, string.format("lives_off_r%d", rnd)
+	end
+	-- The offer only exists while a heart is still buyable, so never cap by the parsed total.
+	local want = filled < tgt
+	local reason = string.format("%s_r%d(%d/%d)", why, rnd, filled, tgt)
+	local now = os.clock()
+	if dev_mode() and now - (B._life_log_t or 0) > 15 then
+		B._life_log_t = now
+		Log.Write(string.format("[Build] Жизни: %s -> %s (цена=%d)", reason, want and "ПОКУПАТЬ" or "хватает", math.floor(life.price)))
+	end
+	return want, reason
+end
+
 local function life_option(life)
 	life.cost = life.price
 	life.note = string.format(S.why_life, life.filled, life.total)
 	life.tag = string.format("life %d/%d", life.filled or 0, life.total or 0)
 	life.worth = function()
-		if ui.max_lives:Get() then
-			-- Unconditional #1 priority until AtMaxLives on every stage
+		local want = B.want_life_priority(life)
+		if want then
 			return math.max(50000, (life.price or 0) * 10)
 		end
-		if life.filled <= 1 then return 4000 end
-		return life.filled == 2 and 1150 or 550
+		return 0
 	end
 	life.apply = function() end
 	return life
@@ -9934,7 +10087,8 @@ local function auto_buy()
 	local sh_act = __require("assets.shared")
 	local life = shop.specials and shop.specials.life
 	local life_key = life and pick_key(life) or "life:0"
-	local want_max_life = ui.max_lives:Get() and life and life.price and life.price > 0 and not buyer.skip[life_key]
+	local want_max_life = life and life.price and life.price > 0 and not buyer.skip[life_key]
+		and B.want_life_priority(life) or false
 	local pick
 	-- Buy missing life immediately when affordable (never freezes the shop when unaffordable!)
 	if want_max_life and money >= life.price then

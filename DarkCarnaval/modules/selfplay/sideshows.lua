@@ -4052,7 +4052,7 @@ local function sideshow_step(hero, forced_kind)
 				g.exit_pos, g.exit_still_t = nil, nil
 			end
 			-- Do not chase loot once the exit is open: stand still so the escape can trigger.
-			if not open_g and globe_autoplay(hero) then return true end
+			if open_g then return true end
 			DCSP.set_task("sideshow", "globe")
 			return true
 		end

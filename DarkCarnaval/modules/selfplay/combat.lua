@@ -4,7 +4,16 @@ return function(env, DCSP)
 --#region Fight
 local function allowed_item(name, spec)
 	spec = spec or DCSP.fight.ITEMS[name]
-	return spec ~= nil and not spec.dodge
+	if not spec then return false end
+	if not spec.dodge then return true end
+	-- BKB / Manta / Ghost are reserved for Umbrella's dodger. When that dodger is not running,
+	-- use them ourselves: otherwise the hero never presses them at all.
+	local ext = DCSP.ext
+	if ext and ext.running_dodger then
+		local ok, active = pcall(ext.running_dodger, DCSP.now())
+		if ok and active == true then return false end
+	end
+	return true
 end
 
 -- shared mutable: fight_step, sustain

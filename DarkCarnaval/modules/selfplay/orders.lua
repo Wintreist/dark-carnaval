@@ -71,10 +71,15 @@ local function order(kind, target, pos, ability, skip_clip)
 		if last and last.target == target and DCSP.run.last_order_kind == DCSP.ORDER.DOTA_UNIT_ORDER_ATTACK_TARGET then
 			local idle = not NPC.IsAttacking(hero) and not NPC.IsRunning(hero)
 			if not idle then
-				local anim = 0.35
+				local anim, face = 0.35, 0.0
 				local ok_a, a = pcall(NPC.GetAttackAnimPoint, hero)
 				if ok_a and type(a) == "number" and a > 0 then anim = a end
-				local interval = math.max(0.30, math.min(0.90, anim + 0.08))
+				local ok_f, f = pcall(NPC.GetTimeToFace, hero, target)
+				if ok_f and type(f) == "number" and f > 0 then face = math.min(f, 1.0) end
+				-- The order may only be repeated after the current swing has actually released:
+				-- turn time + attack point + a small beat. Re-issuing earlier restarts the wind-up.
+				local release = face + anim + 0.17
+				local interval = math.max(0.30, math.min(1.60, release))
 				if t - last.t < interval then
 					DCSP.run.next_order = t + 0.12
 					return

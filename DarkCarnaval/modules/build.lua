@@ -5517,9 +5517,16 @@ local function lto_option(entry, prof, v, is_bot)
 		entry.worth = function() return val end
 		entry.apply = function() end
 	elseif TOOL_GOLD[item] then
-		-- Self-Play cannot apply socket tools automatically, so don't waste gold on them
+		-- Socket tools are now evaluated and auto-applied by B.tool_step after the purchase.
 		entry.tag = "tool"
-		entry.worth = function() return is_bot and 0 or TOOL_GOLD[item] end
+		entry.worth = function(state)
+			if is_bot and B.eval_socket_tool then
+				local tv = B.eval_socket_tool(item, entry.price, prof, v, state)
+				if tv and tv > 0 then return tv end
+				return 0
+			end
+			return TOOL_GOLD[item]
+		end
 		entry.apply = function() end
 	else
 		local aug_pos, aug_neg, has_great_aug = 0, 0, false
@@ -8584,6 +8591,157 @@ function B.tick_close_grid()
 	end
 end
 
+-- Scan equipped sockets (0..5) via read_grid(true) and pick the best augment target for a tool.
+function B.best_tool_target(tool_name, prof, v, state)
+	local hero = Heroes.GetLocal()
+	if not hero then return nil, 0 end
+	local is_dup = (tool_name == "item_dark_carnival_socket_tool_duplicate")
+	local is_upg = (tool_name == "item_dark_carnival_socket_tool_upgrade")
+	if not is_dup and not is_upg then return nil, 0 end
+
+	local view = B.read_grid and B.read_grid(true) or nil
+	if view and view.cells then
+		B._last_grid_snap = view
+	else
+		view = B._last_grid_snap
+	end
+	if not (view and view.cells) then return nil, 0 end
+
+	local empty_eq = 0
+	local best, best_sc = nil, -1
+	for _, cell in ipairs(view.cells) do
+		if cell.slot <= 5 then
+			local item = NPC.GetItemByIndex(hero, cell.slot)
+			local iname = item and Ability.GetName(item) or nil
+			if iname then
+				local keep = B.keep_score(iname, prof, v, nil)
+				for _, sock in ipairs(cell.sockets or {}) do
+					if sock.empty then
+						empty_eq = empty_eq + 1
+					else
+						local rar = sock.rarity or 1
+						local ab = sock.ability or ""
+						local valid = rar > 0 and (not is_upg or rar < 8) and not B.is_other_hero_ability(ab)
+						if valid then
+							local fake_aug = {ability = ab, rarity = rar, lines = {}}
+							local aw, is_main, is_top = augment_worth(fake_aug, iname, prof, v, state)
+							local great = is_top or fake_aug.fit == "great" or is_main or (rar >= 4 and aw >= 900)
+							if great and aw and aw > 0 then
+								local sc = aw * (is_top and 1.35 or (is_main and 1.20 or 1.0)) + keep * 0.08
+								if is_dup then sc = sc * (1 + math.min(rar, 6) * 0.06) end
+								if sc > best_sc then
+									best_sc = sc
+									best = {
+										cell = cell, sock = sock, item = item, iname = iname,
+										ability = ab, rarity = rar, worth = aw, score = sc,
+										is_top = is_top, is_main = is_main,
+									}
+								end
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+	if is_dup and empty_eq < 1 then return nil, empty_eq end
+	return best, empty_eq
+end
+
+-- Gold value of a Socket Tool (Upgrade / Duplicate) for the bot.
+function B.eval_socket_tool(tool_name, price, prof, v, state)
+	if tool_name ~= "item_dark_carnival_socket_tool_upgrade"
+		and tool_name ~= "item_dark_carnival_socket_tool_duplicate" then
+		return 0
+	end
+	local best, empty_eq = B.best_tool_target(tool_name, prof, v, state)
+	if not best then return 0 end
+	local cap_n = B.owned_cap_count(state)
+	local early_scale = cap_n < 3 and 0.50 or (cap_n < 5 and 0.85 or 1.10)
+	local val
+	if tool_name == "item_dark_carnival_socket_tool_duplicate" then
+		if empty_eq < 1 then return 0 end
+		val = math.max(1500, (best.worth or 1000) * 1.20) * early_scale
+	else
+		val = math.max(1150, (best.worth or 900) * 0.88 + 380) * early_scale
+	end
+	return val
+end
+
+-- Auto-apply a just-purchased Socket Tool onto the best inserted augment.
+function B.tool_step()
+	local job = buyer.tool_job
+	if not job then return end
+	local t = os.clock()
+	if t > job.until_t then
+		Log.Write("[Build] Таймаут применения инструмента " .. tostring(job.tool or "?") .. " — закрываем сетку")
+		if grid_open() then B.schedule_close_grid(t, 0.10) end
+		buyer.tool_job = nil
+		return
+	end
+	if t < (job.next or 0) then return end
+	job.next = t + 0.25
+
+	if job.clicked then
+		if job.tool == "item_dark_carnival_socket_tool_duplicate" then
+			local cur_aff = affix_set()
+			local spawned = false
+			for idx in pairs(cur_aff) do
+				if not job.before_aff[idx] then spawned = true break end
+			end
+			local view2 = grid_open() and read_grid(true) or nil
+			if spawned or (view2 and view2.placing) then
+				buyer.socket = {
+					before = job.before_aff,
+					started = t,
+					until_t = t + 3.0,
+					aug = (view2 and view2.placing) or {ability = job.target_ab or "", rarity = job.target_rar or 3, lines = {}},
+				}
+				buyer.tool_job = nil
+				return
+			end
+			if not grid_open() and (t - (job.clicked_at or t)) >= 0.70 then
+				buyer.tool_job = nil
+				return
+			end
+		else
+			if not grid_open() or (t - (job.clicked_at or t)) >= 0.65 then
+				if grid_open() then B.schedule_close_grid(t, 0.15) end
+				buyer.tool_job = nil
+			end
+		end
+		return
+	end
+
+	if not grid_open() then return end
+	if (t - job.started) < 0.35 then return end
+	local v = B.stats_view()
+	local prof = hero_profile(v)
+	local state = inventory_state(prof, v)
+	local target = B.best_tool_target(job.tool, prof, v, state)
+	if not (target and target.sock and target.sock.panel) then
+		Log.Write("[Build] Не найден подходящий слот для " .. tostring(job.tool or "?") .. " — закрываем сетку")
+		B.schedule_close_grid(t, 0.10)
+		buyer.tool_job = nil
+		return
+	end
+	local ok_v, val = pcall(target.sock.panel.IsValid, target.sock.panel)
+	if ok_v and val then
+		pcall(Engine.RunScript, B.CLICK_SOCKET_JS, target.sock.panel)
+		job.clicked = true
+		job.clicked_at = t
+		job.target_ab = target.ability
+		job.target_rar = target.rarity
+		B.socket_changed_at = t
+		B.sockets_full_sig = nil
+		Log.Write(string.format("[Build] Применил %s на %s (слот %d, сокет %d, %s, r=%d)",
+			tostring(job.tool):gsub("^item_dark_carnival_socket_tool_", ""),
+			tostring(target.iname or "?"):gsub("^item_", ""),
+			math.floor(target.cell.slot or 0), math.floor(target.sock.index or 0),
+			tostring(target.ability or "?"), math.floor(target.rarity or 1)))
+	end
+end
+
 -- a bought scroll waits on the socket prompt; dark_carnival_move_affix answers it (slot -1)
 local function socket_step()
 	local job = buyer.socket
@@ -9367,6 +9525,7 @@ local function send_purchase(pick, way, forced_part)
 		net.send("dark_carnival_purchase_enchantment_scroll", {{"purchase_index", pick.index}})
 		return true, nil
 	elseif pick.kind == "offer" and pick.index ~= nil then
+		if pick.item and TOOL_GOLD[pick.item] then buyer.pending_tool = pick.item end
 		if way == 2 and pick.panel then
 			local ok_v, val = pcall(pick.panel.IsValid, pick.panel)
 			if ok_v and val and pcall(Engine.RunScript, B.BUY_PANEL_JS, pick.panel) then return true, nil end
@@ -9601,6 +9760,11 @@ local function auto_buy()
 			if sh_bb and sh_bb.push_log then sh_bb.push_log(buy_msg) end
 			buyer.misses, buyer.way = 0, 1
 			buyer.gold, buyer.expect_cost, buyer.shop_sig = nil, nil, nil
+			if buyer.pending_tool then
+				local tool = buyer.pending_tool
+				buyer.pending_tool = nil
+				buyer.tool_job = {tool = tool, started = t, until_t = t + 4.8, before_aff = affix_set()}
+			end
 			if bought_life then
 				buyer.skip["life:0"] = nil
 				buyer.plan_logged = false
@@ -10080,7 +10244,7 @@ function build.OnUpdate()
 	if not ui.enable:Get() or not in_mode() then return end
 	local t_upd = os.clock()
 	B._last_upd_t = t_upd
-	local active_b = dialog ~= nil or buyer.socket ~= nil or B.close_grid_plan ~= nil
+	local active_b = dialog ~= nil or buyer.socket ~= nil or buyer.tool_job ~= nil or B.close_grid_plan ~= nil
 	if t_upd < (B._upd_next or 0) then return end
 	B._upd_next = t_upd + (active_b and 0.08 or 0.14)
 	shop.profile_enabled = ui.profile:Get()
@@ -10093,6 +10257,7 @@ function build.OnUpdate()
 	-- the socket prompt may replace the shop view, so this runs whether or not the shop reads open
 	B.tick_close_grid()
 	if buyer.socket then socket_step() end
+	if buyer.tool_job and B.tool_step then B.tool_step() end
 	local buying = is_shop and selfplay_on()
 	if is_shop then refresh_shop() end
 	if buying then
@@ -10101,6 +10266,7 @@ function build.OnUpdate()
 			buyer.bought_at = {}
 			buyer.active, buyer.last_part_name, buyer.plan_logged, buyer.zero_gold_tries = nil, nil, false, 0
 			buyer.craft_expect, buyer.craft_disabled = nil, false
+			buyer.tool_job, buyer.pending_tool = nil, nil
 		buyer.swaps, buyer.next_swap_t = 0, 0
 			buyer.rerolls, buyer.free_rerolls, buyer.reroll_wait, buyer.reroll_blocked = 0, 0, nil, false
 			B.shop_rerolls_done = 0
@@ -10139,6 +10305,7 @@ function build.OnGameEnd()
 	B.clear_combine_locks()
 	craft_cache.box, craft_cache.scan_at, shop.opens = nil, nil, nil
 	buyer.active, buyer.socket, buyer.done, buyer.gold, buyer.plan_logged = nil, nil, false, nil, false
+	buyer.tool_job, buyer.pending_tool = nil, nil
 	buyer.rerolls, buyer.free_rerolls, buyer.reroll_wait, buyer.reroll_blocked = 0, 0, nil, false
 	B.shop_rerolls_done = 0
 	B.swap_tried, B.swap_disabled, B.swap_fails, B.pending_swap, B.sockets_full_sig = {}, false, 0, nil, nil

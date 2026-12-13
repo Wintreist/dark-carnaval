@@ -4935,6 +4935,28 @@ do
 	shop.profile_start, shop.profile_finish = profile_start, profile_finish
 end
 
+-- Fixed 6/6 cap: the only item plays that still matter are real upgrades (cards consuming parts we
+-- already own) and achievement relics. When this shop has no affordable upgrade, gold belongs in
+-- affixes/scrolls instead of sitting in the purse.
+function B.cap_affix_fallback(state, money)
+	local st = state or shop.state
+	if not st or B.owned_cap_count(st) < B.max_items_cap() then return false end
+	local counts = st.counts or shop.counts or {}
+	local cash = money or shop.money or 0
+	for _, o in ipairs(shop.offers or {}) do
+		if o.item and o.slot ~= nil and not B.NEVER_BUY[o.item] and o.aug_fit ~= "curse" then
+			local owned_n = math.max(B.card_part_counts(o), B.effective_owned_parts(o, counts))
+			local real_upg = (o.is_upgrade == true) or owned_n > 0
+			local ach = ACH.is_target_relic(o.item) or (B.target_relic_part(o.item, counts) ~= nil)
+			if (real_upg or ach) and (o.cost or 0) <= cash then return false end
+		end
+	end
+	for _, cr in ipairs((shop.specials and shop.specials.crafts) or {}) do
+		if (cr.cost or 0) <= cash then return false end
+	end
+	return true
+end
+
 -- Live Panorama visibility guards (cached 0.14s when closed / 0.06s when open so 120-240 FPS OnDraw never hammers Panorama)
 function B.shop_panel_visible(force)
 	local tc = os.clock()
@@ -5162,6 +5184,18 @@ end
 local function scroll_option(entry, prof, v, init_state)
 	entry.cost = entry.price
 	local is_curse = entry.aug and (entry.aug.rarity or 1) < 0
+	-- Normal shops: common/uncommon/rare affixes are not worth gold. Buy strictly above Rare.
+	-- The final backstage shop before Cogliacci is the last chance - take any rarity there.
+	local rarity = (entry.aug and entry.aug.rarity) or 1
+	local low_rarity = (not B.is_final_shop()) and rarity > 0 and rarity <= 3
+	if low_rarity then
+		entry.low_rarity = true
+		entry.tag = "affix_common"
+		if entry.aug then entry.aug.worth = -9999 end
+		entry.worth = function() return -9999 end
+		entry.apply = function() end
+		return entry
+	end
 	local w, _, top_scroll = augment_worth(entry.aug, nil, prof, v, init_state)
 	if is_curse then w = math.min(w or -1500, -1500); top_scroll = false end
 	entry.aug.worth = w
@@ -5175,8 +5209,10 @@ local function scroll_option(entry, prof, v, init_state)
 		local phase = B.build_phase(state, v)
 		local rem_gold = (state and state.money) or 0
 		local final_s = B.is_final_shop()
+		local cap_affix = B.cap_affix_fallback(state, rem_gold)
 		-- Phase 3 ("affixes"): all 6 items are built AND nothing left to upgrade -> aggressively buy affixes/scrolls!
-		if phase == "affixes" then
+		-- Same treatment at 6/6 when this shop simply has no affordable upgrade card: don't hoard, improve sockets.
+		if phase == "affixes" or cap_affix then
 			local mult_s = emp >= 6 and 1.72 or (emp >= 2 and 1.58 or 1.42)
 			return w * mult_s
 		end
@@ -5379,6 +5415,11 @@ local function plan_shop(options, money, state, prof)
 			return rem >= 2200 and 0.44 or 0.56
 		end
 		local ph = B.build_phase(st, shop.view)
+		if B.cap_affix_fallback(st, rem) then
+			-- 6/6 with no affordable upgrade in this shop: treat it like the affixes phase so gold converts.
+			if rem >= 3000 then return 0.52 end
+			return (st.empty_sockets or 0) > 0 and 0.68 or 0.78
+		end
 		if ph == "affixes" then
 			-- All 6 items are fully upgraded: lower threshold so gold gets converted into affixes/scrolls & lives
 			if rem >= 3000 then return 0.52 end
@@ -5687,6 +5728,8 @@ local function read_shop()
 	if specials.life and is_bot then options[#options + 1] = life_option(specials.life) end
 	local t_specials = os.clock() - p0 - t_stats - t_cards
 
+	-- Plan-time helpers (cap fallback, rarity gate) must see THIS shop's cards, not the previous read.
+	shop.offers, shop.specials = offers, specials
 	local picked, left, lam = plan_shop(options, shop.money, state, prof)
 	local t_plan = os.clock() - p0 - t_stats - t_cards - t_specials
 	shop.offers, shop.specials, shop.picked, shop.left, shop.lambda = offers, specials, picked, left, lam
@@ -7572,6 +7615,7 @@ function B.manage_pins(money)
 	local counts = shop.counts or {}
 	local v = shop.view
 	local st = shop.state
+	local at_cap = B.owned_cap_count(st) >= B.max_items_cap()
 
 	-- Score every shop card once and cache per-offer metadata so Pass 1 & Pass 2 NEVER disagree.
 	local want_map, cands, meta = {}, {}, {}
@@ -7593,7 +7637,18 @@ function B.manage_pins(money)
 			end
 			local is_ach_part = ach_rp_pin ~= nil
 			local cap_ok = B.cap_allows(o.item, eff_owned, st, o.is_core, o.cost, c_pair ~= nil, o.pinned)
-			local why_pin = started_craft and "начатый крафт"
+			-- At 6/6 only pin what the bot can/will actually buy: an affordable real upgrade
+			-- (consumes owned parts), an achievement relic/part, or the current save target.
+			-- Otherwise the pin just blocks rerolls and affix spending while gold piles up.
+			local cap_item_ok = true
+			if at_cap then
+				local affordable = (o.cost or 0) <= money
+				cap_item_ok = is_ach_relic or is_ach_part
+					or (save_it ~= nil and o.item == save_it)
+					or (affordable and ((o.is_upgrade == true) or owned_all > 0 or eff_owned > 0))
+			end
+			local started_ok = started_craft and cap_item_ok
+			local why_pin = started_ok and "начатый крафт"
 				or (is_ach_relic and "реликвия")
 				or (is_ach_part and "часть реликвии")
 				or ((save_it ~= nil and o.item == save_it) and "копим")
@@ -7602,16 +7657,18 @@ function B.manage_pins(money)
 			meta[o] = {
 				missing_n = missing_n, already_have = already_have, is_banned = is_banned,
 				is_curse_noncore = is_curse_noncore, started_craft = started_craft,
+				started_ok = started_ok, at_cap = at_cap, cap_item_ok = cap_item_ok,
 				is_ach_relic = is_ach_relic, is_ach_part = is_ach_part, cap_ok = cap_ok,
 				why_pin = why_pin,
 			}
 			-- Preserve an already-pinned wanted card even once affordable (don't unpin it right before buying it!)
 			if (not already_have) and (not is_banned) and (not is_curse_noncore) and missing_n > 0
-				and (started_craft or cap_ok or is_ach_relic or is_ach_part) and ((o.cost or 0) > money or o.pinned) then
-				local gain_ok = started_craft or (o.gain == nil) or (o.gain > 0)
+				and cap_item_ok
+				and (started_ok or cap_ok or is_ach_relic or is_ach_part) and ((o.cost or 0) > money or o.pinned) then
+				local gain_ok = started_ok or (o.gain == nil) or (o.gain > 0)
 				local is_good_part = c_parent ~= nil and c_depth == 1 and (o.mult or 0) >= 0.90 and not B.is_raw_component(o.item)
 				local is_good_upg = (o.is_upgrade and owned_real > 0 and (o.mult or 0) >= 0.85) or is_guided_boot
-				local is_wanted = started_craft
+				local is_wanted = started_ok
 					or is_ach_relic
 					or is_ach_part
 					or (gain_ok and (
@@ -7623,7 +7680,7 @@ function B.manage_pins(money)
 						or (o.pinned and (o.mult or 0) >= 0.84)
 					))
 				if is_wanted then
-					local pri = (started_craft and 5000 or 0)
+					local pri = (started_ok and 5000 or 0)
 						+ (is_ach_relic and 4200 or 0)
 						+ (is_ach_part and (ach_rp_sib_pin > 0 and 2700 or 1900) or 0)
 						+ (o.is_core and 2900 or 0)
@@ -7634,8 +7691,8 @@ function B.manage_pins(money)
 						+ ((save_it and o.item == save_it) and 1100 or 0)
 						+ ((o.mult or 0) * 500)
 					-- Only off-build pure relics count against the 1-relic pin quota; core/started crafts keep normal build slots!
-					local offbuild_relic = is_ach_relic and not o.is_core and not started_craft
-					cands[#cands + 1] = {o = o, pri = pri, force = started_craft, offbuild_relic = offbuild_relic}
+					local offbuild_relic = is_ach_relic and not o.is_core and not started_ok
+					cands[#cands + 1] = {o = o, pri = pri, force = started_ok, offbuild_relic = offbuild_relic}
 				end
 			end
 		end
@@ -7684,6 +7741,7 @@ function B.manage_pins(money)
 		if m and o.item and o.slot ~= nil then
 			local want_pin = want_map[o] == true
 			local hard_invalid = m.already_have or m.is_banned or m.missing_n == 0 or m.is_curse_noncore
+				or (m.at_cap and not m.cap_item_ok)
 			local ach_exempt = m.is_ach_relic or m.is_ach_part
 			local do_pin = want_pin and (not o.pinned)
 			local unpin_why = nil
@@ -7692,9 +7750,10 @@ function B.manage_pins(money)
 				elseif m.is_banned then unpin_why = "в бане"
 				elseif m.missing_n == 0 then unpin_why = "собран"
 				elseif m.is_curse_noncore then unpin_why = "проклятье"
+				elseif m.at_cap and (not m.cap_item_ok) then unpin_why = "6/6: не покупаем"
 				elseif forced_unpin[o] then unpin_why = "лимит пинов"
-				elseif (not m.cap_ok) and (not m.started_craft) and (not ach_exempt) then unpin_why = "лимит слотов"
-				elseif (o.mult or 0) < 0.82 and (not m.started_craft) and (not ach_exempt) then
+				elseif (not m.cap_ok) and (not m.started_ok) and (not ach_exempt) then unpin_why = "лимит слотов"
+				elseif (o.mult or 0) < 0.82 and (not m.started_ok) and (not ach_exempt) then
 					unpin_why = (ACH.is_relic(o.item) and ACH.has_relic(o.item)) and "реликвия уже в ачивке" or "слабый предмет"
 				end
 			end
@@ -7737,7 +7796,7 @@ function B.manage_pins(money)
 		local emp = st and (st.empty_sockets or 0) or 1
 		local want_aug_pin, all_weak_or_curse = false, true
 		for _, sc in ipairs(sp.scrolls or {}) do
-			if not sc.is_curse and sc.price and sc.price > 0 then
+			if not sc.is_curse and not sc.low_rarity and sc.price and sc.price > 0 then
 				local strong = sc.top_scroll or (sc.aug and (sc.aug.worth or 0) >= sc.price * 1.05)
 				if strong and emp > 0 and sc.price > money then
 					want_aug_pin = true
@@ -8005,10 +8064,14 @@ function B.can_reroll(money, life, want_max_life)
 	-- A reroll replaces the current cards: never roll away a card we actually want to
 	-- build (on-build core, strong build fit, achievement relic/part). Rerolling is for
 	-- shops where there is nothing worth buying.
+	local at_cap_r = B.owned_cap_count(shop.state) >= B.max_items_cap()
 	for _, o in ipairs(shop.offers or {}) do
-		if o.item and not B.NEVER_BUY[o.item]
-			and (o.is_core or (o.mult or 0) >= 0.93 or o.is_ach_relic or o.is_ach_relic_part) then
-			return false, nil
+		if o.item and not B.NEVER_BUY[o.item] then
+			-- At 6/6 a fresh 7th item is unbuyable: it must not block rerolling for affixes/upgrades.
+			local relevant = (not at_cap_r) or o.is_upgrade == true or o.is_ach_relic or o.is_ach_relic_part
+			if relevant and (o.is_core or (o.mult or 0) >= 0.93 or o.is_ach_relic or o.is_ach_relic_part) then
+				return false, nil
+			end
 		end
 	end
 	local final_s = B.is_final_shop()
@@ -8042,6 +8105,7 @@ function B.can_reroll(money, life, want_max_life)
 	local st = shop.state
 	local cap_n = B.owned_cap_count(st)
 	local phase = B.build_phase(st, shop.view)
+	local cap_affix = B.cap_affix_fallback(st, money)
 	local paid = buyer.rerolls or 0
 	local has_open_sockets = st and (st.empty_sockets or 0) > 0 and not (B.sockets_full_sig and B.sockets_full_sig == B.inv_signature())
 	-- Count pinned vs unpinned item offers so we never waste gold rerolling only 0-1 card!
@@ -8116,7 +8180,7 @@ function B.can_reroll(money, life, want_max_life)
 		end
 		return false, nil
 	end
-	if phase == "affixes" and has_open_sockets then
+	if (phase == "affixes" or cap_affix) and has_open_sockets then
 		local max_ap = money >= 9000 and 8 or 4
 		if money >= 1600 and paid < max_ap and cost <= math.min(900, money * 0.16) and (money - cost) >= 900 then
 			return true, cost
@@ -8125,7 +8189,7 @@ function B.can_reroll(money, life, want_max_life)
 	elseif cap_n >= B.max_items_cap() and money < 2400 then
 		return false, nil
 	end
-	if st and (st.free or 0) <= 0 and (st.bp_free or 0) <= 0 and phase ~= "affixes" and money < 4200 then
+	if st and (st.free or 0) <= 0 and (st.bp_free or 0) <= 0 and phase ~= "affixes" and (not cap_affix) and money < 4200 then
 		return false, nil
 	end
 	-- Detect completely weak / off-build / cursed shop (worth an affordable early reroll!)

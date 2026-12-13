@@ -45,56 +45,39 @@ return function(env)
 	end
 	M.utf8_lower = utf8_lower
 
-	-- Known craftable Dark Carnival relics / high-tier DC items (refined automatically once Dashboard dump runs).
-	M.RELIC_ITEMS = {
-		item_dc_ballista = true,
-		item_dc_bandits_arbalest = true,
-		item_dc_bronze_legion_gauntlets = true,
-		item_dc_cluster_bomb = true,
-		item_dc_conjurers_catalyst = true,
-		item_dc_crusaders_sabatons = true,
-		item_dc_demolitionists_boots = true,
-		item_dc_devils_will = true,
-		item_dc_divine_regalia = true,
-		item_dc_elven_tunic = true,
-		item_dc_enchanted_quiver = true,
-		item_dc_explosive_spring = true,
-		item_dc_fairy_trinket = true,
-		item_dc_force_boots = true,
-		item_dc_giants_ring = true,
-		item_dc_grove_bow = true,
-		item_dc_havoc_hammer = true,
-		item_dc_imp_claw = true,
-		item_dc_ironwood_tree = true,
-		item_dc_keen_optic = true,
-		item_dc_khanda = true,
-		item_dc_minotaur_horn = true,
-		item_dc_mistwoods_striders = true,
-		item_dc_ofrenda = true,
-		item_dc_ogre_seal_totem = true,
-		item_dc_paladin_sword = true,
-		item_dc_penta_edged_sword = true,
-		item_dc_princes_knife = true,
-		item_dc_pyrebrand = true,
-		item_dc_quickening_charm = true,
-		item_dc_spell_prism = true,
-		item_dc_stygian_desolator = true,
-		item_dc_telescope = true,
-		item_dc_tesla_coil = true,
-		item_dc_timeless_relic = true,
-		item_dc_tomokan_ballista = true,
-		item_dc_trickster_cloak = true,
-		item_dc_trident = true,
-		item_dc_vambrace = true,
-		item_hydras_breath = true,
-		item_necronomicon_4 = true,
-		item_ristuls_devotion = true,
-		item_slippers_of_the_abyss = true,
-		item_specialists_array = true,
-		item_treads_of_ermacor = true,
-		item_wand_of_the_brine = true,
-		item_watchers_gaze = true,
+	-- Exact GC CMsgClientToGCDarkCarnivalGetPlayerStatsResponse antique ID -> item name.
+	-- Only these 26 items count for the Relics achievement; the old list also contained 25
+	-- non-antique DC items (Hydra's Breath, Specialist's Array, Ristul's, ...) and inflated counters.
+	M.GC_ANTIQUE_ID = {
+		[940]   = "item_wand_of_the_brine",
+		[12299] = "item_dc_paladin_sword",
+		[12305] = "item_dc_spell_prism",
+		[12307] = "item_dc_timeless_relic",
+		[12311] = "item_dc_elven_tunic",
+		[12322] = "item_watchers_gaze",
+		[12326] = "item_treads_of_ermacor",
+		[12328] = "item_dc_vambrace",
+		[12330] = "item_slippers_of_the_abyss",
+		[12335] = "item_necronomicon_4",
+		[12340] = "item_dc_penta_edged_sword",
+		[12342] = "item_dc_trickster_cloak",
+		[12344] = "item_dc_havoc_hammer",
+		[12348] = "item_dc_telescope",
+		[12354] = "item_dc_ballista",
+		[12356] = "item_dc_giants_ring",
+		[12657] = "item_dc_minotaur_horn",
+		[12709] = "item_dc_force_boots",
+		[12724] = "item_dc_khanda",
+		[12761] = "item_dc_princes_knife",
+		[13244] = "item_dc_trident",
+		[13404] = "item_dc_devils_will",
+		[13450] = "item_dc_apex",
+		[13452] = "item_dc_arcanists_armor",
+		[13454] = "item_dc_vindicators_axe",
+		[13456] = "item_dc_vermillion_robe",
 	}
+	M.RELIC_ITEMS = {}
+	for _, iname in pairs(M.GC_ANTIQUE_ID) do M.RELIC_ITEMS[iname] = true end
 
 	-- Map texture stems seen in Dashboard/Shop icons -> item_dc_* name.
 	local TEX_TO_RELIC = {}
@@ -158,8 +141,8 @@ return function(env)
 		if type(data.relics) == "table" then
 			M.relics = data.relics
 			local pruned = false
-			for _, bad_r in ipairs({"item_consecrated_wraps", "item_dc_boots_of_bearing", "item_dc_tranquil_boots"}) do
-				if M.relics[bad_r] then M.relics[bad_r] = nil; pruned = true end
+			for bad_r in pairs(M.relics) do
+				if not M.RELIC_ITEMS[bad_r] then M.relics[bad_r] = nil; pruned = true end
 			end
 			if pruned then M.save() end
 		end

@@ -7824,6 +7824,11 @@ function B.manage_pins(money)
 			local owned_all, owned_real, missing_n = B.card_part_counts(o)
 			local eff_owned = math.max(owned_all, B.effective_owned_parts(o, counts))
 			local already_have = B.count_owned(o.item) > 0
+			-- A card without component rows (standalone specials like Moon Shard, Blink, Dagon 2-5)
+			-- always has missing_n == 0. That is NOT "assembled": the final item is not owned yet.
+			-- Treat it as a normal single purchase that can/should be pinned.
+			local has_parts = (o.parts ~= nil and #o.parts > 0)
+			local ready_combine = has_parts and missing_n == 0 and not already_have
 			local is_banned = B.NEVER_BUY[o.item] == true
 			local is_curse_noncore = (o.aug_fit == "curse") and not o.is_core
 			local c_parent, _, c_depth, c_boot_p = B.core_part_of(o.item, v, counts)
@@ -7857,13 +7862,16 @@ function B.manage_pins(money)
 				or "билд"
 			meta[o] = {
 				missing_n = missing_n, already_have = already_have, is_banned = is_banned,
+				has_parts = has_parts, ready_combine = ready_combine,
 				is_curse_noncore = is_curse_noncore, started_craft = started_craft,
 				started_ok = started_ok, at_cap = at_cap, cap_item_ok = cap_item_ok,
 				is_ach_relic = is_ach_relic, is_ach_part = is_ach_part, cap_ok = cap_ok,
 				why_pin = why_pin,
 			}
 			-- Preserve an already-pinned wanted card even once affordable (don't unpin it right before buying it!)
-			if (not already_have) and (not is_banned) and (not is_curse_noncore) and missing_n > 0
+			-- missing_n == 0 alone must not exclude a card: part-less specials (Moon Shard) and
+			-- fully-componented cards whose final item is still unowned are valid pin targets.
+			if (not already_have) and (not is_banned) and (not is_curse_noncore)
 				and cap_item_ok
 				and (started_ok or cap_ok or is_ach_relic or is_ach_part) and ((o.cost or 0) > money or o.pinned) then
 				local gain_ok = started_ok or (o.gain == nil) or (o.gain > 0)
@@ -7941,7 +7949,7 @@ function B.manage_pins(money)
 		local m = meta[o]
 		if m and o.item and o.slot ~= nil then
 			local want_pin = want_map[o] == true
-			local hard_invalid = m.already_have or m.is_banned or m.missing_n == 0 or m.is_curse_noncore
+			local hard_invalid = m.already_have or m.is_banned or m.is_curse_noncore
 				or (m.at_cap and not m.cap_item_ok)
 			local ach_exempt = m.is_ach_relic or m.is_ach_part
 			local do_pin = want_pin and (not o.pinned)
@@ -7949,7 +7957,6 @@ function B.manage_pins(money)
 			if (not want_pin) and o.pinned then
 				if m.already_have then unpin_why = "уже куплен"
 				elseif m.is_banned then unpin_why = "в бане"
-				elseif m.missing_n == 0 then unpin_why = "собран"
 				elseif m.is_curse_noncore then unpin_why = "проклятье"
 				elseif m.at_cap and (not m.cap_item_ok) then unpin_why = "6/6: не покупаем"
 				elseif forced_unpin[o] then unpin_why = "лимит пинов"

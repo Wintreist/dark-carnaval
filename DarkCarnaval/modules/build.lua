@@ -2758,7 +2758,8 @@ local function read_specials(counts)
 	end
 	for i = 0, scrolls and scrolls:GetChildCount() - 1 or -1 do
 		local card = scrolls:GetChild(i)
-		if card and card:IsVisible() then
+		if card and card:IsVisible()
+			and not card:HasClass("Purchased") and not card:HasClass("SoldOut") and not card:HasClass("Disabled") then
 			local entry = {rect = bounds(card), panel = card, kind = "scroll", index = i}
 			each_child(card, function(p)
 				if not p:IsVisible() then return false end
@@ -2777,7 +2778,9 @@ local function read_specials(counts)
 	local offers = find("LimitedTimeOffersContainer")
 	for i = 0, offers and offers:GetChildCount() - 1 or -1 do
 		local card = offers:GetChild(i)
-		if card and card:IsVisible() then
+		if card and card:IsVisible()
+			and not card:HasClass("Purchased") and not card:HasClass("SoldOut")
+			and not card:HasClass("Disabled") and not card:HasClass("Owned") then
 			local entry = {rect = bounds(card), panel = card, kind = "offer", index = i, augments = {}, discount = 0}
 			local numbers = {}
 			each_child(card, function(p)
@@ -5482,7 +5485,7 @@ local function lto_option(entry, prof, v, is_bot)
 	local item = entry.item
 	if item == "item_aghanims_shard" then
 		local worth, note, ability = shard_worth()
-		if B.plan_index(item) then worth = math.max(worth, 1750) end
+		if worth > 0 and B.plan_index(item) then worth = math.max(worth, 1750) end
 		entry.note, entry.shard_ability, entry.tag = note, ability, "shard"
 		entry.worth = function() return worth end
 		entry.apply = function() end
@@ -5696,9 +5699,9 @@ local function plan_shop(options, money, state, prof)
 				g = g * 1.18
 			elseif not is_attacker then
 				if CASTER_CORE[iname] then g = g * 1.22
-				elseif PHYS_ONLY[iname] then g = g * 0.55 end
+				elseif PHYS_ONLY[iname] and not o.is_core then g = g * 0.55 end
 			else
-				if CASTER_ONLY[iname] then g = g * 0.62 end
+				if CASTER_ONLY[iname] and not o.is_core then g = g * 0.62 end
 			end
 		end
 		o.order, o.gain, o.replaced = nil, g, rep
@@ -5859,18 +5862,19 @@ local function plan_shop(options, money, state, prof)
 		state.money = money
 		best.apply(state)
 	end
-	if final_s and #picked == 0 then
-		-- Last chance before Cogliacci: leftover gold evaporates after the final boss, so ANY
-		-- affordable positive-value option beats walking out with a full purse (user report:
-		-- 1266g unspent with a 5000g Shiva's card on the table and nothing bought).
-		local best_left, best_gain
-		for _, o in ipairs(options) do
-			if o.kind ~= "life" and o.cost and o.cost > 0 and o.cost <= money then
-				local g = o.gain or (o.worth and o.worth(state)) or 0
-				if g > 0 and (not best_gain or g > best_gain) then best_left, best_gain = o, g end
+	if final_s then
+		-- Last chance before Cogliacci: leftover gold evaporates after the final boss, so keep
+		-- buying ANY affordable positive-value option until the purse is empty (up to 8 extra
+		-- purchases). Previously this ran only when the greedy pass bought nothing at all.
+		for _ = 1, 8 do
+			local best_left, best_gain
+			for _, o in ipairs(options) do
+				if o.kind ~= "life" and not o.order and o.cost and o.cost > 0 and o.cost <= money then
+					local g = o.gain or (o.worth and o.worth(state)) or 0
+					if g > 0 and (not best_gain or g > best_gain) then best_left, best_gain = o, g end
+				end
 			end
-		end
-		if best_left then
+			if not best_left then break end
 			Log.Write(string.format("[Build] Финальная лавка: тратим остаток золота на %s (+%d)",
 				tostring(best_left.item or best_left.tag or "?"):gsub("^item_", ""), math.floor(best_gain or 0)))
 			best_left.order = #picked + 1
@@ -8931,12 +8935,13 @@ function B.try_auto_socket_loose(sync_only)
 		end
 	end
 
-	-- Prune dead entries from B.slotted_affixes / B.bad_affixes / B.perm_bad_affixes
+	-- Prune dead entries ONLY when the affix entity disappeared. Expiring them on a 120/360s
+	-- timer made the bot retry already-slotted augments (move_affix -> moon_shard) forever.
 	for idx in pairs(B.slotted_affixes) do if not cur[idx] then B.slotted_affixes[idx] = nil end end
-	for idx, ts in pairs(B.bad_affixes) do if (not cur[idx]) or (t - ts) > 120.0 then B.bad_affixes[idx] = nil end end
+	for idx in pairs(B.bad_affixes) do if not cur[idx] then B.bad_affixes[idx] = nil end end
 	if B.perm_bad_affixes then
-		for idx, ts in pairs(B.perm_bad_affixes) do
-			if (not cur[idx]) or (t - ts) > 360.0 then
+		for idx in pairs(B.perm_bad_affixes) do
+			if not cur[idx] then
 				B.perm_bad_affixes[idx] = nil
 				if B.bad_affix_fails then B.bad_affix_fails[idx] = nil end
 			end

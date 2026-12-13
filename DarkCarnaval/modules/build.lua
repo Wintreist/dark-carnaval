@@ -3042,16 +3042,41 @@ B = {
 	sockets_full_sig = nil,
 }
 
--- Components that combine into the Kaya-family pairs. Buying one of them while a pair/Trident is
--- already owned makes the engine auto-combine a duplicate pair (2x Yasha & Kaya / Kaya & Sange),
--- which wastes a whole slot. One pair is enough.
-local KAYA_PAIR_PARTS = {item_yasha = true, item_kaya = true, item_sange = true}
+-- Components that combine into the Kaya-family pairs. The game auto-assembles recipe-less pairs,
+-- so we cannot "lock" an owned Yasha against combining. Instead we block the purchase that would
+-- COMPLETE a duplicate pair (e.g. Yasha while Kaya + another pair are owned), while still allowing
+-- a lone component for another recipe (Trident/Conjurer's Catalyst/etc.).
+local KAYA_PAIR_PARTNERS = {
+	item_yasha = {"item_kaya", "item_sange"},
+	item_kaya = {"item_yasha", "item_sange"},
+	item_sange = {"item_yasha", "item_kaya"},
+}
 
-function B.pair_family_blocked(name, counts)
-	if not (name and counts) then return false end
-	if not (B.NO_DUPLICATE[name] or KAYA_PAIR_PARTS[name]) then return false end
+local function kaya_family_owned(counts)
 	for n in pairs(B.NO_DUPLICATE) do
 		if (counts[n] or 0) > 0 then return true end
+	end
+	return false
+end
+
+-- Strict check: used for achievement-relic tagging and pins. While any pair/Trident is owned we
+-- do not chase its family members at all (that is what silently built extra pairs).
+function B.pair_family_blocked(name, counts)
+	if not (name and counts) then return false end
+	if not (B.NO_DUPLICATE[name] or KAYA_PAIR_PARTNERS[name]) then return false end
+	return kaya_family_owned(counts)
+end
+
+-- Purchase check: only block the actual assembly step. A lone Yasha/Kaya/Sange next to an owned
+-- pair does not combine until its partner appears, so it is allowed; the partner purchase is blocked.
+function B.pair_assembly_blocked(name, counts)
+	if not (name and counts) then return false end
+	if not kaya_family_owned(counts) then return false end -- building the FIRST pair is fine
+	if B.NO_DUPLICATE[name] then return true end           -- any second pair / Trident
+	local partners = KAYA_PAIR_PARTNERS[name]
+	if not partners then return false end
+	for _, p in ipairs(partners) do
+		if (counts[p] or 0) > 0 then return true end
 	end
 	return false
 end
@@ -3500,9 +3525,8 @@ function B.build_mult(name, v, counts, free_slots, surv_owned, prof, fallback_co
 		return 0.25, "copy", false
 	end
 	-- A completed Kaya-family pair already consumed its Yasha/Kaya/Sange. Never buy the same pair
-	-- again and never buy a fresh base part next to it: Yasha+Kaya / Kaya+Sange auto-combine into
-	-- a second Yasha & Kaya / Kaya & Sange and eat a slot for nothing.
-	if B.pair_family_blocked(name, counts) then
+	-- again; for base components block only the purchase that would assemble a duplicate pair.
+	if B.pair_assembly_blocked(name, counts) then
 		return 0, "kaya_family", false
 	end
 	-- Training Scope (Sniper only): Aghanim's Scepter is a core Assassinate upgrade even

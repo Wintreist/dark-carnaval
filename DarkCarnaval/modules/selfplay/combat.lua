@@ -114,6 +114,11 @@ local DANGER_W = {
 	pugna_automaton = 1.2,
 }
 
+-- Forward declaration: size_up (below) tags boss archetypes through the `spot` helpers, and the
+-- full spot table only gets its contents a few dozen lines later. A plain `local spot` here keeps
+-- the upvalue bound; the table itself is built further down.
+local spot
+
 -- reach and threat per enemy; threat follows attack damage, ~30 damage is 1
 local function size_up(units, hero)
 	local hmax = (hero and Entity.GetMaxHealth(hero)) or 700
@@ -182,13 +187,67 @@ local function size_up(units, hero)
 			u.reach = math.max(u.reach, cast)
 			w = math.max(w, 2.5)
 		end
+		-- Boss archetype tagging (ported from upstream v3.0): kiting a caster boss is actively
+		-- wrong (they never melee, we just lose DPS uptime), while kiting a melee bruiser is the
+		-- whole point. Every downstream layer reads these fields instead of re-guessing by name.
+		u.aoe_r, u.boss_prof, u.boss_state, u.boss_style, u.caster_boss, u.hybrid_boss = 0, nil, nil, nil, false, false
+		if u.big and not u.hero and name and not u.prio_destroy and not u.decoy then
+			local bprof = spot.boss_profile(name)
+			local bst = spot.boss_live_state(npc, name, t_now)
+			u.boss_prof, u.boss_state = bprof, bst
+			if bprof and DCSP.run._boss_prof_logged ~= bprof.key then
+				DCSP.run._boss_prof_logged = bprof.key
+				DCSP.dev_log("boss archetype", bprof.key, bprof.style or "?")
+			end
+			local hero_rng = (hero and ((NPC.GetAttackRange(hero) or 150) + (NPC.GetAttackRangeBonus(hero) or 0)
+				+ (NPC.GetHullRadius(hero) or 24))) or 150
+			local hero_ranged = hero and NPC.IsRanged(hero)
+			if bprof and bprof.style == "caster" then
+				-- Magic / NO_ATTACK boss (Lich, Pugna, Morphling, Cogliacci, Aghanim): never a melee
+				-- kite threat. Only an active close aura (Lich Frost Shield) earns a berth.
+				u.boss_style, u.caster_boss = "caster", true
+				ranged = true
+				u.reach = (bst.aura_r > 0) and bst.aura_r or 0
+				u.aoe_r = math.max(bst.aura_r or 0, bst.cast_r or 0)
+				w = (bst.aura_r > 0) and 2.8 or 1.1
+			elseif bprof and bprof.style == "hybrid" then
+				-- NO_ATTACK telegraphed slam bosses (Sandstinger, Gaoler): ranged holds just outside
+				-- slam reach instead of panicking out of the fight.
+				u.boss_style, u.hybrid_boss = "hybrid", true
+				ranged = true
+				u.aoe_r = math.max(bprof.aoe_r or 0, bst.cast_r or 0)
+				u.reach = hero_ranged and math.min(bprof.ranged_min or 470, math.max(360, hero_rng - 20)) or (bst.cast_r or 0)
+				w = math.min(w, 2.4)
+			else
+				-- Melee bruisers (Axe, Sven, Tidehunter, Lifestealer, Bashy/Smashy, Primal Beast,
+				-- Undying clown, Brood, Giga...): real AoE radius + enrage berth for ranged heroes.
+				u.boss_style = (bprof and bprof.style) or (not ranged and "melee" or nil)
+				local ar = math.max(spot.boss_aoe_radius(npc, name), bst.aura_r or 0, bst.cast_r or 0)
+				u.aoe_r = ar
+				if hero_ranged and not ranged then
+					local min_r = (bprof and bprof.ranged_min) or 0
+					if bst.enraged and (bst.extra_r or 0) > min_r then min_r = bst.extra_r end
+					if ar > 0 then min_r = math.max(min_r, ar + (u.hull or 48) + 45) end
+					if min_r > 0 then
+						u.reach = math.max(u.reach, math.min(min_r, math.max(hero_rng - 15, 380)))
+					end
+				elseif not hero_ranged and bprof and bprof.cull_hp and hfrac_big < bprof.cull_hp then
+					-- Axe Culling Blade execute guard while our own HP sits inside the execute zone
+					u.reach = math.max(u.reach, bprof.cull_r or 450)
+				elseif not hero_ranged and bst.aura_r > 0 then
+					-- Primal Beast Trample active
+					u.reach = math.max(u.reach, bst.aura_r)
+				end
+				if bst.enraged then w = math.min(10.5, w * 1.35) end
+			end
+		end
 		u.threat, u.ranged, u.caster = w, ranged, cast ~= nil
 	end
 end
 
 -- Mini-dodger for Puppet King (Cogliacci) moving safe circle (spotlight) + spotlight hooks,
 -- plus enemy reachability / stuck-target filtering (stops chasing unreachable grandstand units).
-local spot = {
+spot = {
 	boss = nil, boss_next = 0, radius = 230,
 	lights = {}, tracks = {}, particles = {}, hooks = {},
 	active = false, aim = nil, best = nil, logged_far = 0, last_phase = 0,
@@ -199,11 +258,237 @@ function spot.reset()
 	spot.lights, spot.tracks, spot.particles, spot.hooks = {}, {}, {}, {}
 	spot.active, spot.aim, spot.best, spot.logged_far, spot.last_phase = false, nil, nil, 0, 0
 	spot._any_boss = nil
+	-- Boss archetype caches are keyed by entity index; drop them so a new stage never reuses an
+	-- old boss's live state / AoE radius.
+	DCSP.run._boss_st, DCSP.run._boss_aoe = nil, nil
+	DCSP.run.orbit_dir, DCSP.run.last_orbit_t = nil, nil
 end
 
 -- Shared with the generic spell caster: fight.is_boss_unit lives in the fight module
--- (a selfplay-module local would be nil across module chunks).
-spot.is_boss_unit = DCSP.fight.is_boss_unit
+-- (a selfplay-module local would be nil across module chunks). `spot.is_boss_unit`, defined with the
+-- archetype profiles below, widens that list so elite bosses that are plain units by name register.
+
+-- Exact Dark Carnival boss ability danger specs (verified against the addon's scripts/npc/*.txt).
+-- Only casts that genuinely punish standing close are listed (PBAoE slams / frontal cleaves / close
+-- channels). Global, linear and summon casts (Lich Chain Frost, Ice Spire, Pugna wards / Nether
+-- Blast, Impending Gaze) are deliberately absent so the bot never panic-runs from a magic boss when
+-- it should be dealing damage or killing the summon instead.
+spot.BOSS_DANGER_CASTS = {
+	dark_carnival_smashy_crush = {r = 700},
+	dark_carnival_bashy_crush = {r = 265},
+	dark_carnival_axe_automaton_berserkers_call = {r = 460},
+	dark_carnival_tidehunter_automaton_anchor_smash = {r = 450, channel = true},
+	dark_carnival_sven_automaton_cleaving_strike = {r = 510, cone = true},
+	dark_carnival_life_stealer_automaton_swipe = {r = 500, cone = true},
+	dark_carnival_primal_beast_pulverize = {r = 610, channel = true},
+	dark_carnival_aghanim_summon_portals = {r = 430, channel = true},
+	dark_carnival_gaoler_shock = {r = 470, channel = true},
+	dark_carnival_gaoler_melee_smash = {r = 370},
+	sandstinger_tail_slam = {r = 460},
+	sandstinger_stinger = {r = 360},
+	sandstinger_burrow = {r = 360},
+	giga_clown_melee_smash = {r = 490},
+	giga_clown_jump_smash = {r = 450},
+	giga_frog_melee_smash = {r = 420},
+	dark_carnival_undying_clown_zombie_bite = {r = 290},
+	dark_carnival_morphling_automaton_str_adaptive_strike = {r = 460},
+	dark_carnival_morphling_automaton_largo_bullbelly_blitz = {r = 610},
+	dark_carnival_morphling_automaton_tidal_wave = {r = 610, channel = true},
+	dark_carnival_morphling_automaton_kez_raptor_dance = {r = 760},
+	dark_carnival_morphling_automaton_crystal_maiden_freezing_field = {r = 980, channel = true},
+	dark_carnival_morphling_automaton_techies_suicide = {r = 490},
+	dark_carnival_morphling_automaton_ursa_earthshock = {r = 460},
+	dark_carnival_morphling_automaton_axe_culling_blade = {r = 420},
+}
+
+-- Per-boss combat archetypes (names match as substrings, so "_dc" suffixes still resolve):
+--   style = "caster": NO melee auto-attack (Lich, Pugna, Morphling, Cogliacci, Aghanim) -> never
+--                     kite! Hold a clean in-range pocket and keep full DPS uptime; only step out of
+--                     an active close aura or a ground hazard.
+--   style = "hybrid": NO melee auto-attack but close telegraphed slams (Sandstinger, Gaoler) ->
+--                     hold ranged_min just outside slam reach, dodge slams instead of panicking.
+--   style = "melee":  true bruisers -> orbit/kite outside aoe_r, flank frontal cones, respect
+--                     enrage (God's Strength, Rage, Trample) and Axe's Culling Blade execute range.
+spot.BOSS_PROFILES = {
+	{key = "lich_automaton",          style = "caster", pref_r = 500, frost_aura = 420, no_front_pen = true},
+	{key = "pugna_automaton",         style = "caster", pref_r = 510, no_front_pen = true},
+	{key = "morphling_automaton",     style = "caster", pref_r = 540, no_front_pen = true},
+	{key = "boss_cogliacci",          style = "caster", pref_r = 520, no_front_pen = true},
+	{key = "practice_cogliacci",      style = "caster", pref_r = 520, no_front_pen = true},
+	{key = "boss_aghanim",            style = "caster", pref_r = 540, no_front_pen = true},
+	{key = "sandstinger",             style = "hybrid", ranged_min = 475, aoe_r = 350},
+	{key = "dark_carnival_gaoler",    style = "hybrid", ranged_min = 470, aoe_r = 350},
+	{key = "axe_automaton",           style = "melee",  ranged_min = 445, aoe_r = 360, cull_hp = 0.32, cull_r = 450},
+	{key = "sven_automaton",          style = "melee",  ranged_min = 490, aoe_r = 460, enrage_mod = "gods_strength", enrage_r = 585, flank_heavy = true},
+	{key = "tidehunter_automaton",    style = "melee",  ranged_min = 475, aoe_r = 440},
+	{key = "life_stealer_automaton",  style = "melee",  ranged_min = 475, aoe_r = 420, enrage_mod = "rage", enrage_r = 585, flank_heavy = true},
+	{key = "dark_carnival_smashy",    style = "melee",  ranged_min = 500, aoe_r = 450, enrage_mod = "enrag", enrage_r = 580},
+	{key = "dark_carnival_bashy",     style = "melee",  ranged_min = 455, aoe_r = 280, enrage_mod = "enrag", enrage_r = 580},
+	{key = "primal_beast",            style = "melee",  ranged_min = 465, aoe_r = 360, trample_mod = "trample", trample_r = 395},
+	{key = "undying_clown",           style = "melee",  ranged_min = 430, aoe_r = 280},
+	{key = "broodmother",             style = "melee",  ranged_min = 455, aoe_r = 280},
+	{key = "giga_melee_clown",        style = "melee",  ranged_min = 475, aoe_r = 420},
+	{key = "giga_melee_frog",         style = "melee",  ranged_min = 455, aoe_r = 390},
+	{key = "faceless_void",           style = "melee",  ranged_min = 425, aoe_r = 240},
+}
+
+---@param name string|nil
+---@return table|nil profile
+function spot.boss_profile(name)
+	if not name or name == "" then return nil end
+	local ln = name:lower()
+	local profs = spot.BOSS_PROFILES
+	for i = 1, #profs do
+		if ln:find(profs[i].key, 1, true) then return profs[i] end
+	end
+	return nil
+end
+
+-- Boss detection for the spotlight / brain layers: the fight module's name list plus our archetype
+-- profile keys, so elite bosses that are plain units by name still register as bosses. (fight.lua
+-- keeps its own copy for spell targeting; this one only widens the shared DCSP.spot surface.)
+local fight_is_boss_unit = DCSP.fight.is_boss_unit
+function spot.is_boss_unit(name, npc)
+	if fight_is_boss_unit(name, npc) then return true end
+	return name ~= nil and spot.boss_profile(name) ~= nil
+end
+
+-- Live boss buffs + active dangerous PBAoE / channel casts, cached 0.10 s per boss entity.
+-- Reads only what the archetype logic needs: active close aura radius, enrage radius, cast radius.
+function spot.boss_live_state(npc, name, t_now)
+	local cache = DCSP.run._boss_st
+	if not cache or cache._n > 80 then cache = {_n = 0}; DCSP.run._boss_st = cache end
+	local idx = Entity.GetIndex(npc)
+	local c = cache[idx]
+	local t = t_now or DCSP.now()
+	if c and c.npc == npc and t < c.until_t then return c.st end
+	local prof = spot.boss_profile(name)
+	local st = {enraged = false, aura_r = 0, extra_r = 0, cast_r = 0, cast_cone = false, cast_name = nil}
+	local ok_m, mods = pcall(NPC.GetModifiers, npc)
+	if ok_m and mods then
+		for i = 1, #mods do
+			local ok_mn, mn = pcall(Modifier.GetName, mods[i])
+			if ok_mn and type(mn) == "string" and mn ~= "" then
+				local lmn = mn:lower()
+				if prof and prof.frost_aura and (lmn:find("frost_shield", 1, true) or lmn:find("frost_armor", 1, true)) then
+					st.aura_r = math.max(st.aura_r, prof.frost_aura)
+				end
+				if prof and prof.trample_mod and lmn:find(prof.trample_mod, 1, true) then
+					st.aura_r = math.max(st.aura_r, prof.trample_r or 395)
+					st.enraged = true
+				end
+				if prof and prof.enrage_mod and lmn:find(prof.enrage_mod, 1, true) then
+					st.enraged = true
+					st.extra_r = math.max(st.extra_r, prof.enrage_r or 560)
+				end
+			end
+		end
+	end
+	local dc = spot.BOSS_DANGER_CASTS
+	for i = 0, 9 do
+		local ok_a, ab = pcall(NPC.GetAbilityByIndex, npc, i)
+		local ok_ab, is_ab = false, false
+		if ok_a and ab then ok_ab, is_ab = pcall(Entity.IsAbility, ab) end
+		if ok_ab and is_ab then
+			local ok_pas, pas = pcall(Ability.IsPassive, ab)
+			if not (ok_pas and pas) then
+				local ip, ich = false, false
+				local ok_p, p = pcall(Ability.IsInAbilityPhase, ab)
+				if ok_p and p then ip = true end
+				local ok_ch, ch = pcall(Ability.IsChannelling, ab)
+				if ok_ch and ch then ich = true end
+				if ip or ich then
+					local ok_nm, anm = pcall(Ability.GetName, ab)
+					local spec = (ok_nm and type(anm) == "string") and dc[anm:lower()] or nil
+					if spec and (not ich or spec.channel or ip) then
+						if (spec.r or 0) > st.cast_r then
+							st.cast_r = spec.r or 0
+							st.cast_cone = spec.cone == true
+							st.cast_name = anm
+						end
+					end
+				end
+			end
+		end
+	end
+	if not c then cache._n = cache._n + 1 end
+	cache[idx] = {npc = npc, st = st, until_t = t + 0.10}
+	return st
+end
+
+-- Biggest no-target AoE radius among a boss's active abilities (Anchor Smash, novas, slams...).
+-- Cached per entity index; archetype profiles short-circuit it with their known aoe_r.
+local BOSS_AOE_KEYS = {"crush_radius", "splash_radius", "radius", "impact_radius", "aoe_radius", "damage_radius",
+	"slam_radius", "area_of_effect", "explosion_radius"}
+function spot.boss_aoe_radius(npc, name)
+	local prof = spot.boss_profile(name)
+	if prof then return prof.aoe_r or 0 end
+	local cache = DCSP.run._boss_aoe
+	if not cache or cache._n > 120 then cache = {_n = 0}; DCSP.run._boss_aoe = cache end
+	local idx = Entity.GetIndex(npc)
+	local c = cache[idx]
+	if c and c.npc == npc then return c.r end
+	local best = 0
+	for i = 0, 7 do
+		local ok, ab = pcall(NPC.GetAbilityByIndex, npc, i)
+		local ok_ab, is_ab = false, false
+		if ok and ab then ok_ab, is_ab = pcall(Entity.IsAbility, ab) end
+		if ok_ab and is_ab then
+			local ok_pas, pas = pcall(Ability.IsPassive, ab)
+			local ok_hid, hid = pcall(Ability.IsHidden, ab)
+			if not (ok_pas and pas) and not (ok_hid and hid) then
+				local ok_b, b = pcall(Ability.GetBehavior, ab)
+				-- DOTA_ABILITY_BEHAVIOR_NO_TARGET = 4 (arithmetic check, no bit library)
+				if ok_b and type(b) == "number" and math.floor(b / 4) % 2 == 1 then
+					for _, k in ipairs(BOSS_AOE_KEYS) do
+						local ok_v, v = pcall(Ability.GetLevelSpecialValueFor, ab, k)
+						if ok_v and type(v) == "number" and v > 60 and v < 900 then
+							if v > best then best = v end
+							break
+						end
+					end
+					if best == 0 and Ability.GetAOERadius then
+						local ok_ar, ar = pcall(Ability.GetAOERadius, ab)
+						if ok_ar and type(ar) == "number" and ar > 60 and ar < 900 and ar > best then best = ar end
+					end
+				end
+			end
+		end
+	end
+	if best == 0 and name then
+		local ln = name:lower()
+		if ln:find("centaur", 1, true) or ln:find("earthshaker", 1, true) then best = 375 end
+	end
+	if not c then cache._n = cache._n + 1 end
+	cache[idx] = {npc = npc, r = best}
+	return best
+end
+
+-- True only for actual DefeatBoss stage bosses (Automatons, Cogliacci, Aghanim, Puppet King),
+-- NOT wave minibosses / elite creeps (gaoler, giga_melee_clown/frog, undying_clown, broodmother,
+-- primal_beast, sandstinger, smashy/bashy) - those are handled by BOSS_PROFILES alone.
+---@param npc userdata|nil
+---@param name string|nil
+---@return boolean
+function spot.is_stage_boss(npc, name)
+	local nm = name
+	if (not nm or nm == "") and npc and Entity.IsEntity(npc) then
+		nm = NPC.GetUnitName(npc) or ""
+	end
+	if nm and nm ~= "" then
+		local ln = nm:lower()
+		if ln == "npc_dota_boss_cogliacci" or ln == "npc_dota_practice_cogliacci"
+			or ln:find("_automaton$")
+			or ln:find("^npc_dota_boss_")
+			or ln:find("dark_carnival_boss", 1, true)
+			or ln:find("puppet_king", 1, true)
+			or ln:find("showstopper", 1, true)
+			or ln:find("boss_aghanim", 1, true) then
+			return true
+		end
+	end
+	return false
+end
 
 -- Map-wide boss finder (no small radius cap; also tracks temporarily invulnerable bosses on the same stage plane
 -- so the bot never stands AFK in "reposition" when a boss jumps or spawns across a wide arena!)
@@ -742,7 +1027,7 @@ function spot.arena_center(hero, pos)
 	return nil
 end
 
-local function spot_cost(x, y, units, margin, focus, range, want)
+local function spot_cost(x, y, units, margin, focus, range, want, fctx)
 	-- telegraphed spells the Dodger is tracking: never pick a spot inside one
 	local c = (DCSP.shared.danger_at and DCSP.shared.danger_at(x, y) * 6 or 0) + spot.outside_penalty(x, y)
 	local stand = DCSP.run and DCSP.run.standoff
@@ -751,28 +1036,39 @@ local function spot_cost(x, y, units, margin, focus, range, want)
 		local u = units[i]
 		local dx, dy = x - u.x, y - u.y
 		local d2 = dx * dx + dy * dy
-		local rm = u.reach + m
-		local need_d = d2 < 810000 or d2 < rm * rm
-		if need_d then
+		if u.caster_boss then
+			-- Magic / NO_ATTACK boss (Lich, Pugna, Morphling, Cogliacci, Aghanim): never repel the
+			-- hero the way a melee body does — that only costs DPS uptime. Pixel overlap and an
+			-- active close aura (Frost Shield / Frost Armor) are the only real costs.
 			local d = math.sqrt(d2)
-			local depth = rm - d
-			if depth > 0 then c = c + u.threat * depth / 100 end
-			-- a mild push away from crowds in general, so the hero drifts toward open ground
-			if d < 900 then c = c + u.threat * 0.08 * (900 - d) / 900 end
-			-- ranged heroes: deep stand-off bonus vs melee while still able to hit from afar (bug #5)
-			if stand and not u.ranged and d > rm + 140 then
-				local extra = (d - rm - 140) / 420
-				if extra > 1.6 then extra = 1.6 end
-				c = c - u.threat * 0.05 * extra
-			end
-		elseif stand and not u.ranged then
-			local cap_d = rm + 812 -- rm + 140 + 420 * 1.6
-			if d2 >= cap_d * cap_d then
-				c = c - u.threat * 0.08
-			else
+			local pix_r = (u.hull or 48) + 95
+			if d < pix_r then c = c + 5.5 * (1 - d / pix_r) end
+			local aura = u.reach or 0
+			if aura > 0 and d < aura + 25 then c = c + 2.8 * (aura + 25 - d) / 100 end
+		else
+			local rm = u.reach + m
+			local need_d = d2 < 810000 or d2 < rm * rm
+			if need_d then
 				local d = math.sqrt(d2)
-				if d > rm + 140 then
-					c = c - u.threat * 0.05 * ((d - rm - 140) / 420)
+				local depth = rm - d
+				if depth > 0 then c = c + u.threat * depth / 100 end
+				-- a mild push away from crowds in general, so the hero drifts toward open ground
+				if d < 900 then c = c + u.threat * 0.08 * (900 - d) / 900 end
+				-- ranged heroes: deep stand-off bonus vs melee while still able to hit from afar (bug #5)
+				if stand and not u.ranged and d > rm + 140 then
+					local extra = (d - rm - 140) / 420
+					if extra > 1.6 then extra = 1.6 end
+					c = c - u.threat * 0.05 * extra
+				end
+			elseif stand and not u.ranged then
+				local cap_d = rm + 812 -- rm + 140 + 420 * 1.6
+				if d2 >= cap_d * cap_d then
+					c = c - u.threat * 0.08
+				else
+					local d = math.sqrt(d2)
+					if d > rm + 140 then
+						c = c - u.threat * 0.05 * ((d - rm - 140) / 420)
+					end
 				end
 			end
 		end
@@ -781,7 +1077,22 @@ local function spot_cost(x, y, units, margin, focus, range, want)
 		local gap = DCSP.fight.dist(x, y, focus.x, focus.y) - range
 		if gap > 0 then c = c + want * gap / 150 end
 	end
+	-- Team formation: supports/ranged drift into the aura band behind the tank, the tank
+	-- intercepts packs pressuring a low-HP ally. No-op in solo (formation returns nil).
+	if fctx and DCSP.team and DCSP.team.formation_cost then
+		c = c + (DCSP.team.formation_cost(fctx, x, y) or 0)
+	end
 	return c
+end
+
+-- Per-tick cached formation context (Heroes.GetAll scan is cheap but this runs in the 60 Hz layer).
+local team_fctx, team_fctx_t = nil, -10
+local function current_team_fctx(units)
+	local t = DCSP.now()
+	if team_fctx and t - team_fctx_t < 0.15 then return team_fctx end
+	team_fctx_t = t
+	team_fctx = (DCSP.team and DCSP.team.formation) and DCSP.team.formation(Heroes.GetLocal(), units) or nil
+	return team_fctx
 end
 
 -- Ground known to be open: every cell a mob or the hero has stood on. The nav grid doesn't see
@@ -1004,6 +1315,290 @@ local function stuck_cost(hx, hy, x, y, now_t)
 	return c
 end
 
+-- Total non-unit hazard penalty at (x, y): internal danger field (telegraphs + projectile tracks
+-- from the sideshow scanner) plus, when another module publishes them, upstream-style linear
+-- projectile rays and post-dodge hazard circles. Kept defensive: those extra tables are optional.
+function spot.point_hazard(x, y, t)
+	t = t or DCSP.now()
+	local c = (DCSP.shared.danger_at and DCSP.shared.danger_at(x, y) * 6 or 0)
+	local ph = DCSP.shared.proj_hazards
+	if ph then
+		for k, p in pairs(ph) do
+			if t >= (p.until_t or 0) then
+				ph[k] = nil
+			elseif t >= (p.t or 0) then
+				local elapsed = t - p.t
+				local px, py = p.x + (p.vx or 0) * elapsed, p.y + (p.vy or 0) * elapsed
+				local rem = (p.dist or 0) - (p.speed or 0) * elapsed
+				if rem > 0 then
+					local dx, dy = x - px, y - py
+					local along = dx * p.ux + dy * p.uy
+					local horizon = math.min(rem, (p.speed or 0) * 1.15)
+					if along >= -40 and along <= horizon then
+						local perp = math.abs(dx * (-p.uy) + dy * p.ux)
+						local w = (p.radius or 90) + 45
+						if perp < w then
+							local time_w = 1 - math.max(0, along) / ((p.speed or 0) * 1.35 + 1)
+							c = c + 5.5 * (1 - perp / w) * math.max(0.25, time_w)
+						end
+					end
+				end
+			end
+		end
+	end
+	local rh = DCSP.shared.recent_hazards
+	if rh then
+		local i = 1
+		while i <= #rh do
+			local h = rh[i]
+			if t >= (h.until_t or 0) then
+				table.remove(rh, i)
+			else
+				local dx, dy = x - h.x, y - h.y
+				local d2 = dx * dx + dy * dy
+				local r = h.r or 220
+				if d2 < r * r then
+					local d = math.sqrt(d2)
+					local fade = math.min(1, (h.until_t - t) / 1.6)
+					c = c + 4.8 * (1 - d / r) * (0.45 + 0.55 * fade)
+				end
+				i = i + 1
+			end
+		end
+	end
+	return c
+end
+
+---@param npc userdata
+---@return table|nil forward vector
+local function boss_forward(npc)
+	if not npc or not Entity.IsEntity(npc) then return nil end
+	local ok_r, rot = pcall(Entity.GetRotation, npc)
+	if not (ok_r and rot and rot.GetForward) then return nil end
+	local ok_f, fwd = pcall(rot.GetForward, rot)
+	if not (ok_f and fwd) then return nil end
+	return fwd
+end
+
+-- Cosine of the angle between the boss facing vector and the vector from the boss to (px, py):
+-- > 0.57 is the frontal cone, < -0.34 is the flank/back where melee cleaves do not land.
+function spot.boss_front_dot(boss_npc, px, py)
+	local fwd = boss_forward(boss_npc)
+	if not fwd then return 0 end
+	local fl = math.sqrt(fwd.x * fwd.x + fwd.y * fwd.y)
+	if fl < 0.001 then return 0 end
+	local bp = Entity.GetAbsOrigin(boss_npc)
+	local vx, vy = px - bp.x, py - bp.y
+	local vl = math.sqrt(vx * vx + vy * vy)
+	if vl < 1 then return 0 end
+	return (vx * fwd.x + vy * fwd.y) / (vl * fl)
+end
+
+-- Boss positioning & orbiting spot (archetype-aware across all Dark Carnival bosses):
+--   * caster bosses (Lich, Pugna, Morphling, Cogliacci, Aghanim): NO kiting. Hold a clean DPS
+--     pocket, only stepping out of an active close aura, pixel overlap or a ground hazard.
+--   * hybrid bosses (Sandstinger, Gaoler): hold ranged_min just outside their close slams; melee
+--     heroes stay on the flank.
+--   * melee bruisers (Axe, Sven, Tidehunter, Lifestealer, Bashy/Smashy, Primal Beast, ...):
+--     orbit outside aoe_r / enrage radius, flank frontal cones, stay glued in melee range between
+--     swings when nothing is lethal.
+-- Returns nil, nil when the current position is already fine (caller keeps attacking).
+function spot.boss_orbit_spot(hero, boss_u, hx, hy, z, units, margin, range, ranged, t)
+	if not boss_u then return nil, nil end
+	t = t or DCSP.now()
+	local bx, by = boss_u.x, boss_u.y
+	local bprof = boss_u.boss_prof
+	local bst = boss_u.boss_state
+	local is_caster_boss = boss_u.caster_boss == true
+	local is_hybrid_boss = boss_u.hybrid_boss == true or boss_u.boss_style == "hybrid"
+	local hull_b = boss_u.hull or 48
+	local hull_h = NPC.GetHullRadius(hero) or 24
+	local hp_h = hp_frac(hero)
+	local aura_r = (bst and bst.aura_r) or 0
+	local enraged = (bst and bst.enraged) == true
+	local use_sp = spot.active and spot.best and DCSP.ui.spotlight and DCSP.ui.spotlight:Get()
+	local bvx, bvy = 0, 0
+	if not is_caster_boss and boss_u.npc then
+		-- Predict melee boss movement 0.45 s ahead: never orbit straight into a charging boss.
+		local _, _, vx, vy = DCSP.fight.motion(boss_u.npc, nil, t)
+		bvx, bvy = vx or 0, vy or 0
+	end
+	local pbx, pby = bx + bvx * 0.45, by + bvy * 0.45
+	local here_d = DCSP.fight.dist(hx, hy, bx, by)
+
+	-- Anti-pixel strafe (self-contained): Umbrella's built-in Dodger cannot build an escape vector
+	-- while the hero stands inside the boss's centre pixel, so step out diagonally first. Caster
+	-- bosses only clear the literal overlap - never a full kite.
+	local pixel_r
+	if is_caster_boss then
+		pixel_r = ranged and math.max(175, hull_b + hull_h + 95) or (hull_b + hull_h + 18)
+	else
+		pixel_r = ranged and math.max(245, hull_b + hull_h + 155) or (hull_b + hull_h + 22)
+	end
+	if here_d < pixel_r then
+		local dir_s = DCSP.run.orbit_dir or 1
+		local base_a
+		if here_d >= 18 then
+			base_a = math.atan(hy - by, hx - bx)
+		else
+			local fwd = boss_forward(boss_u.npc)
+			if fwd and (fwd.x ~= 0 or fwd.y ~= 0) then
+				base_a = math.atan(fwd.y, fwd.x) + dir_s * (math.pi * 0.5)
+			else
+				base_a = dir_s * (math.pi * 0.5)
+			end
+		end
+		local target_r = ranged and math.min(range * 0.80, pixel_r + 170)
+			or math.max(pixel_r + 32, math.min(range + hull_b - 20, 165))
+		local strafe_offs = {dir_s * 0.65, -dir_s * 0.65, dir_s * 1.15, -dir_s * 1.15, 0,
+			dir_s * 1.65, -dir_s * 1.65, math.pi}
+		local sx, sy, best_sc, best_d = nil, nil, math.huge, dir_s
+		for i = 1, #strafe_offs do
+			local off = strafe_offs[i]
+			local a = base_a + off
+			local cx, cy = bx + math.cos(a) * target_r, by + math.sin(a) * target_r
+			local step_d = DCSP.fight.dist(hx, hy, cx, cy)
+			if step_d > 290 then
+				local k = 290 / step_d
+				cx, cy = hx + (cx - hx) * k, hy + (cy - hy) * k
+			end
+			if DCSP.fight.dist(cx, cy, bx, by) > here_d + 25
+				and walkable(cx, cy, z, hx, hy, t)
+				and (not use_sp or spot.point_inside(cx, cy, 35)) then
+				local sc = spot_cost(cx, cy, units, (margin or 0) * 0.5, nil, 0, 0)
+					+ stuck_cost(hx, hy, cx, cy, t) + ((off * dir_s > 0) and -0.25 or 0.10)
+				if sc < best_sc then
+					sx, sy, best_sc = cx, cy, sc
+					best_d = off >= 0 and 1 or -1
+				end
+			end
+		end
+		if sx then
+			DCSP.run.orbit_dir = best_d
+			return sx, sy
+		end
+	end
+
+	-- Desired distance from the boss centre for this archetype / hero combination.
+	local want_r
+	if is_caster_boss then
+		-- Magic / NO_ATTACK boss: stay comfortably IN range and pump maximum DPS.
+		if ranged then
+			local pref = (bprof and bprof.pref_r) or 500
+			want_r = math.max(320, math.min(range - 25, pref))
+			if aura_r > 0 then
+				want_r = math.max(want_r, math.min(range - 10, aura_r + hull_b + 35))
+			end
+		else
+			want_r = math.max(hull_b + hull_h + 25, math.min(range + hull_b - 25, 160))
+			if aura_r > 0 and hp_h < 0.42 then
+				want_r = aura_r + hull_b + 45
+			end
+		end
+	elseif is_hybrid_boss then
+		if ranged then
+			local hmin = (bprof and bprof.ranged_min) or 470
+			want_r = math.max(380, math.min(range - 20, math.max(hmin, range * 0.86)))
+		else
+			want_r = math.max(hull_b + hull_h + 28, math.min(range + hull_b - 20, 170))
+		end
+	elseif ranged then
+		local base_r = math.max(410, math.min(range - 20, range * 0.92))
+		local prof_min = (bprof and bprof.ranged_min) or 0
+		if enraged and bst and (bst.extra_r or 0) > prof_min then
+			prof_min = bst.extra_r
+		end
+		local aoe_safe = (not boss_u.ranged and (boss_u.aoe_r or 0) > 0)
+			and ((boss_u.aoe_r or 0) + hull_b + 65) or 0
+		if hp_h < 0.45 or enraged then
+			base_r = math.max(base_r, range + (enraged and 55 or 30))
+		end
+		want_r = math.max(base_r, prof_min, math.min(aoe_safe, range + 90))
+	else
+		-- Melee hero vs melee boss: stay strictly inside attack range for continuous DPS unless in
+		-- lethal danger (Culling Blade zone / active Trample aura / enraged flank-heavy bruiser).
+		want_r = math.max(hull_b + hull_h + 28, math.min(range + hull_b - 20, 175))
+		if bprof and bprof.cull_hp and hp_h < bprof.cull_hp then
+			want_r = math.max(want_r, bprof.cull_r or 450)
+		elseif aura_r > 0 and hp_h < 0.48 then
+			want_r = math.max(want_r, aura_r + hull_b + 45)
+		elseif enraged and bprof and bprof.flank_heavy and hp_h < 0.48 then
+			want_r = math.max(want_r, 480)
+		end
+	end
+	local no_front = is_caster_boss or (bprof and bprof.no_front_pen)
+	local front_mul = (bprof and bprof.flank_heavy) and (enraged and 2.1 or 1.45) or 1.0
+	local m_eff = is_caster_boss and 0 or ((margin or 0) * 0.65)
+	local function eval(px, py)
+		local sc = spot_cost(px, py, units, m_eff, nil, 0, 0)
+		local fd = 0
+		if not no_front then
+			fd = spot.boss_front_dot(boss_u.npc, px, py)
+			if fd > 0.57 then
+				sc = sc + (ranged and 1.8 or 3.4) * front_mul * ((fd - 0.57) / 0.43 + 0.35)
+			elseif fd < -0.34 then
+				sc = sc - (ranged and 0.45 or 0.95) * front_mul
+			end
+		end
+		local dp_now = DCSP.fight.dist(px, py, bx, by)
+		local dp_pred = DCSP.fight.dist(px, py, pbx, pby)
+		local dp = (ranged and not boss_u.ranged) and math.min(dp_now, dp_pred) or dp_now
+		local dr = math.abs(dp - want_r)
+		local pix_pen = dp < (want_r - 35) and ((is_caster_boss and 3.5 or 6.5) * (1 - dp / math.max(1, want_r - 35))) or 0
+		return sc + dr / 240 + pix_pen, fd
+	end
+	local here_sc, here_fd = eval(hx, hy)
+	local here_pred_d = DCSP.fight.dist(hx, hy, pbx, pby)
+	local closing = (ranged and not boss_u.ranged and here_d > 10)
+		and (((hx - bx) * bvx + (hy - by) * bvy) / here_d > 75) or false
+	local here_haz = spot.point_hazard(hx, hy, t)
+	-- Caster bosses (and a safely stacked Gatling Core): stay put and pump DPS unless in a hazard,
+	-- an active aura, too close, or already out of attack range.
+	local has_gatling = NPC.HasModifier(hero, "modifier_item_dark_carnival_relic_gatling_core")
+	if (is_caster_boss or (has_gatling and not enraged and not closing))
+		and here_haz < 0.8
+		and here_d >= (aura_r > 0 and (aura_r + 25) or (is_caster_boss and 150 or math.max(300, want_r - 70)))
+		and here_d <= range - 10 then
+		return nil, nil
+	end
+	local cur_a = here_d > 10 and math.atan(hy - by, hx - bx) or ((DCSP.run.orbit_dir or 1) * 1.57)
+	local dir = DCSP.run.orbit_dir or 1
+	local urgent = closing or here_pred_d < want_r - 30
+	local offs = urgent
+		and {0, dir * 0.38, -dir * 0.38, dir * 0.72, -dir * 0.72, dir * 1.05, -dir * 1.05}
+		or {dir * 0.55, dir * 0.95, -dir * 0.55, -dir * 0.95, dir * 0.30, -dir * 0.30, dir * 1.45, -dir * 1.45}
+	local best_x, best_y, best_c, best_dir = nil, nil, math.huge, dir
+	local step_cap = urgent and 380 or 280
+	local aim_r = urgent and math.max(want_r + 80, here_d + 220) or want_r
+	for i = 1, #offs do
+		local off = offs[i]
+		local a = cur_a + off
+		local tx, ty = bx + math.cos(a) * aim_r, by + math.sin(a) * aim_r
+		local dx, dy = tx - hx, ty - hy
+		local step_d = math.sqrt(dx * dx + dy * dy)
+		if step_d >= 70 then
+			local cx, cy = tx, ty
+			if step_d > step_cap then
+				local k = step_cap / step_d
+				cx, cy = hx + dx * k, hy + dy * k
+			end
+			if walkable(cx, cy, z, hx, hy, t) and (not use_sp or spot.point_inside(cx, cy, 35)) then
+				local sc = eval(cx, cy) + stuck_cost(hx, hy, cx, cy, t) + ((off * dir > 0) and -0.25 or 0.12)
+				if sc < best_c then
+					best_x, best_y, best_c = cx, cy, sc
+					best_dir = off >= 0 and 1 or -1
+				end
+			end
+		end
+	end
+	if best_x and (best_c < here_sc - 0.12 or (not no_front and here_fd > 0.57) or here_haz >= 0.8
+		or here_d < want_r - 35 or here_pred_d < want_r - 45) then
+		DCSP.run.orbit_dir = best_dir
+		return best_x, best_y
+	end
+	return nil, nil
+end
+
 -- Best spot to step to, scored on enemy reach, open lanes and distance to `goal`. Also returns
 -- the costs of staying and going.
 local function best_spot(hx, hy, z, units, margin, goal, pull)
@@ -1026,6 +1621,7 @@ local function best_spot(hx, hy, z, units, margin, goal, pull)
 	end
 	local n_ring = #RING
 	local rcos, rsin = RING.cos, RING.sin
+	local t_fctx = current_team_fctx(near_u)
 	local lanes, lane_sum = {}, 0
 	for i = 1, n_ring do
 		lanes[i] = lane_cost(hx, hy, z, RING[i], near_u, pushing, rcos[i], rsin[i], t)
@@ -1033,7 +1629,7 @@ local function best_spot(hx, hy, z, units, margin, goal, pull)
 	end
 	local LANE = 0.25
 	local here_gc = has_goal and (gscale * DCSP.fight.dist(hx, hy, gx, gy)) or 0
-	local here = spot_cost(hx, hy, near_u, margin, nil, 0, 0) + LANE * lane_sum / n_ring + here_gc + closed_cost(hx, hy, z, pushing, t)
+	local here = spot_cost(hx, hy, near_u, margin, nil, 0, 0, t_fctx) + LANE * lane_sum / n_ring + here_gc + closed_cost(hx, hy, z, pushing, t)
 	local best_x, best_y, best_c = hx, hy, here
 	-- best place to go even when staying looks as good: evading can't stand still
 	local move_x, move_y, move_c
@@ -1049,7 +1645,7 @@ local function best_spot(hx, hy, z, units, margin, goal, pull)
 			if not walkable(x, y, z, px, py, t) then break end
 			px, py = x, y
 			local gc = has_goal and (gscale * DCSP.fight.dist(x, y, gx, gy)) or 0
-			local c = spot_cost(x, y, near_u, margin, nil, 0, 0) + r / 600 + lcost + gc + stuck_cost(hx, hy, x, y, t)
+			local c = spot_cost(x, y, near_u, margin, nil, 0, 0, t_fctx) + r / 600 + lcost + gc + stuck_cost(hx, hy, x, y, t)
 				+ closed_cost(x, y, z, pushing, t) + (known_ground(x, y) and 0 or unknown_pen)
 			if c < best_c then best_x, best_y, best_c = x, y, c end
 			if not move_c or c < move_c then move_x, move_y, move_c = x, y, c end
@@ -1064,7 +1660,7 @@ local function best_spot(hx, hy, z, units, margin, goal, pull)
 		if not pulls_back then
 			local a = math.atan(spot.y - hy, spot.x - hx)
 			local gc = has_goal and (gscale * DCSP.fight.dist(spot.x, spot.y, gx, gy)) or 0
-			local c = spot_cost(spot.x, spot.y, near_u, margin, nil, 0, 0) + LANE * lane_cost(hx, hy, z, a, near_u, pushing, nil, nil, t) + gc
+			local c = spot_cost(spot.x, spot.y, near_u, margin, nil, 0, 0, t_fctx) + LANE * lane_cost(hx, hy, z, a, near_u, pushing, nil, nil, t) + gc
 				+ stuck_cost(hx, hy, spot.x, spot.y, t) + closed_cost(spot.x, spot.y, z, pushing, t)
 			if c <= best_c + 0.25 then best_x, best_y, best_c = spot.x, spot.y, c end
 		end
@@ -1332,13 +1928,44 @@ local function combat_step(hero, units, goal, pull, anchor, goal_final, exit_rus
 			end
 		end
 	end
+	local function move(x, y, label)
+		DCSP.set_task(label)
+		DCSP.run.swing = nil
+		-- progress is measured per heading: a new direction starts a new check
+		local a = math.atan(y - hy, x - hx)
+		local mv = DCSP.run.mv
+		if not (mv and math.abs(math.atan(math.sin(a - mv.a), math.cos(a - mv.a))) < math.rad(40)) then
+			DCSP.run.mv = {x = hx, y = hy, t = t, a = a}
+		end
+		DCSP.run.spot = {x = x, y = y, until_t = t + 0.6}
+		local dest = Vector(x, y, pos.z)
+		local last = DCSP.run.last_move
+		if not (last and last.pos and not last.attack and (last.pos - dest):Length2D() < 60 and NPC.IsRunning(hero)) then
+			DCSP.order(DCSP.ORDER.DOTA_UNIT_ORDER_MOVE_TO_POSITION, nil, dest)
+			DCSP.run.last_move = {pos = dest, attack = false, until_t = t + 1, attack_target = focus and focus.npc}
+		end
+		return true
+	end
+
 	-- Big Top Brawl FFA + boss arena: hold the pocket and pump damage while healthy (>=45% HP) — no orbiting.
 	-- Ranged heroes are the exception: standing still at attack range keeps them inside boss AoE/melee,
-	-- so they use the standoff kiting block below instead.
+	-- so they go through the archetype orbit / standoff blocks below instead.
 	local pump = (DCSP.fight.brawl and hp >= 0.55)
 		or (boss_fight_mode and hp >= 0.45 and not (ranged and boss_tgt))
 	local pump_target = target
 	if pump_target and pump_target.decoy and boss_tgt then pump_target = boss_tgt end
+	-- Boss archetype orbit between swings (ported from upstream v3.0 boss_orbit_spot): a melee
+	-- bruiser gets orb-walked outside its slam radius / frontal cone, while a caster boss is never
+	-- kited (only pixel overlap and live auras move us).
+	if pump and boss_fight_mode and boss_tgt and not exit_rush and not evade and not pinched
+		and boss_tgt.caster_boss ~= true and not (pump_target and pump_target.prio_destroy)
+		and not ready and (t - (DCSP.run.last_orbit_t or 0)) >= 0.65 then
+		local ox, oy = spot.boss_orbit_spot(hero, boss_tgt, hx, hy, pos.z, units, buffer or 0, range, ranged, t)
+		if ox and oy then
+			DCSP.run.last_orbit_t = t
+			return move(ox, oy, "boss")
+		end
+	end
 	if pump and pump_target and not evade and not pinched then
 		DCSP.set_task(DCSP.fight.brawl and "arena" or "boss")
 		DCSP.order(DCSP.ORDER.DOTA_UNIT_ORDER_ATTACK_TARGET, pump_target.npc)
@@ -1348,10 +1975,27 @@ local function combat_step(hero, units, goal, pull, anchor, goal_final, exit_rus
 		return true
 	end
 
+	-- Archetype-aware boss positioning for ranged heroes and hurt melee heroes: caster/hybrid
+	-- bosses are held inside attack range, melee bruisers are orb-walked at their safe radius.
+	-- Returns nil when the current spot is already acceptable, so normal attack/kite logic follows.
+	-- (Low-HP evade (<22%) and R'shan handling stay untouched: both bail out before this point.)
+	if boss_fight_mode and boss_tgt and not exit_rush and not evade and not pinched and hp >= 0.22
+		and not (pump_target and pump_target.prio_destroy)
+		and (t - (DCSP.run.last_orbit_t or 0)) >= 0.16 then
+		local ox, oy = spot.boss_orbit_spot(hero, boss_tgt, hx, hy, pos.z, units, buffer or 0, range, ranged, t)
+		if ox and oy then
+			DCSP.run.last_orbit_t = t
+			return move(ox, oy, "boss")
+		end
+	end
+
 	-- Ranged boss standoff: only back off when the boss itself gets too close. Target choice
 	-- and attacking stay with the normal logic: for ranged heroes every enemy is equal and the
-	-- nearest one is the one to fight off, boss included.
-	if boss_fight_mode and ranged and boss_tgt and not exit_rush and hp > 0.26 and not evade then
+	-- nearest one is the one to fight off, boss included. Caster/hybrid bosses never reach this
+	-- block: they have no melee attack, so backing off only costs DPS uptime (the orbit above
+	-- already parks us at a clean in-range pocket).
+	if boss_fight_mode and ranged and boss_tgt and not exit_rush and hp > 0.26 and not evade
+		and boss_tgt.caster_boss ~= true and boss_tgt.hybrid_boss ~= true then
 		local ar = NPC.GetAttackRange(hero) or 600
 		local hull = boss_tgt.hull or 0
 		local boss_ranged = NPC.IsRanged and NPC.IsRanged(boss_tgt.npc)
@@ -1376,25 +2020,6 @@ local function combat_step(hero, units, goal, pull, anchor, goal_final, exit_rus
 		target and NPC.GetUnitName(target.npc):gsub("^npc_dota_", "") or "-",
 		nearest and DCSP.fight.dist(hx, hy, nearest.x, nearest.y) or 0, threatened, ready and "R" or "-",
 		creep_n, avg_htk, pack_over and "OVER" or (early_stage and "early" or "late"))
-
-	local function move(x, y, label)
-		DCSP.set_task(label)
-		DCSP.run.swing = nil
-		-- progress is measured per heading: a new direction starts a new check
-		local a = math.atan(y - hy, x - hx)
-		local mv = DCSP.run.mv
-		if not (mv and math.abs(math.atan(math.sin(a - mv.a), math.cos(a - mv.a))) < math.rad(40)) then
-			DCSP.run.mv = {x = hx, y = hy, t = t, a = a}
-		end
-		DCSP.run.spot = {x = x, y = y, until_t = t + 0.6}
-		local dest = Vector(x, y, pos.z)
-		local last = DCSP.run.last_move
-		if not (last and last.pos and not last.attack and (last.pos - dest):Length2D() < 60 and NPC.IsRunning(hero)) then
-			DCSP.order(DCSP.ORDER.DOTA_UNIT_ORDER_MOVE_TO_POSITION, nil, dest)
-			DCSP.run.last_move = {pos = dest, attack = false, until_t = t + 1, attack_target = focus and focus.npc}
-		end
-		return true
-	end
 
 	-- how much in reach we put up with before stepping away
 	local allow_mul = easy_pack and 1.32

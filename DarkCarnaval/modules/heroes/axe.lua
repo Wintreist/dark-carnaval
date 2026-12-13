@@ -1,18 +1,68 @@
 -- Axe: a tank, not a duelist. While healthy he dives into the densest enemy pack and holds
 -- it (Counter Helix value), using Berserker's Call on crowds and Culling Blade to finish.
 -- Below 40% HP he yields to the shared cautious/kiting movement and backs out.
+-- Upstream touches ported here: active Counter Helix (Raging Rotor), Blade Mail synced with
+-- Call and the DC friendly Battle Hunger heal. Culling Blade stays on our DC rules
+-- (boss / 3+ captains / 7+ bodies) and is never replaced by the generic caster.
 return function(env)
 	local __require = env.require
 	local fight = __require("assets.fight")
 	local TankBase = __require("assets.tank_base")
 
 	local AXE_UNIT = "npc_dota_hero_axe"
+	local TAG = "dc_axe"
+	local MUTED = Enum.ModifierState.MODIFIER_STATE_MUTED
+	local RAGING_ROTOR = "item_dark_carnival_relic_raging_rotor"
 
 	-- Behavior bits (same low-bit values the shared caster uses): the DC Culling Blade can be
 	-- a unit-target ability or a point-target leap depending on the augment, so the hook must
 	-- press it with the cast type the ability actually supports, not blindly CastTarget.
-	local B_NO_TARGET, B_UNIT, B_POINT = 4, 8, 16
+	local B_NO_TARGET, B_PASSIVE, B_UNIT, B_POINT = 4, 2, 8, 16
 	local function has_flag(flags, bit) return flags % (bit * 2) >= bit end
+
+	local function has_relic(hero, relic)
+		return (fight.has_relic and fight.has_relic(hero, relic)) or false
+	end
+
+	-- has_relic walks the whole inventory, so memoize it for a second: the hooks run every
+	-- combat tick and the souvenir does not change mid-fight.
+	local relic_memo = {}
+	local function relic(hero, name)
+		local now = os.clock()
+		local c = relic_memo[name]
+		if c and now >= c.at and now - c.at < 1.0 then return c.on end
+		local on = has_relic(hero, name)
+		relic_memo[name] = {at = now, on = on}
+		return on
+	end
+
+	---Cooldown-safe item lookup; a stale/stubbed item handle must never break the hook.
+	local function item_ready(hero, name)
+		local ok, item = pcall(NPC.GetItem, hero, name, true)
+		if not ok or not item then return nil end
+		local ok_cd, cd = pcall(Ability.GetCooldown, item)
+		if ok_cd and type(cd) == "number" and cd > 0 then return nil end
+		return item
+	end
+
+	local function enemies_near(units, hx, hy, r)
+		local r2, n = r * r, 0
+		for _, u in ipairs(units or {}) do
+			local dx, dy = u.x - hx, u.y - hy
+			if dx * dx + dy * dy <= r2 then n = n + 1 end
+		end
+		return n
+	end
+
+	-- Blade Mail is pressed right before Call so the taunted pack hits into the reflect for
+	-- the whole taunt. It is optional: no item / muted / on cooldown just skips it.
+	local function sync_blade_mail(hero, push)
+		if NPC.HasState(hero, MUTED) then return false end
+		local bm = item_ready(hero, "item_blade_mail")
+		if not bm then return false end
+		pcall(Ability.CastNoTarget, bm, false, push == true, true, TAG)
+		return true
+	end
 
 	local function ability_flags(ability)
 		local ok, f = pcall(Ability.GetBehavior, ability, false)
@@ -43,11 +93,61 @@ return function(env)
 			if d <= radius + (u.hull or 0) then
 				n = n + 1
 				-- Boss override: Call is allowed on a boss even if it stands alone.
-				if fight.is_boss_target(u) then return api.cast_self(ability) end
+				if fight.is_boss_target(u) then
+					sync_blade_mail(ctx.hero, ctx.push)
+					return api.cast_self(ability)
+				end
 			end
 		end
-		if n >= 3 then return api.cast_self(ability) end
-		return nil
+		if n >= 3 then
+			sync_blade_mail(ctx.hero, ctx.push)
+			return api.cast_self(ability)
+		end
+		-- Own the spell completely: never let the generic caster taunt with its own rule.
+		return false
+	end
+
+	-- Active Counter Helix (passive turned pressable by Raging Rotor / DC augments): spam it
+	-- while anything is inside the spin radius, wider when the souvenir's Flight Frenzy is up.
+	local function cast_counter_helix(ability, ctx, info, api)
+		local flags = ability_flags(ability)
+		if not has_flag(flags, B_NO_TARGET) or has_flag(flags, B_PASSIVE) then return false end
+		if NPC.HasState(ctx.hero, MUTED) then return false end
+		local rotor = relic(ctx.hero, RAGING_ROTOR)
+		local radius = (rotor and (ctx.mana or 1) >= 0.25) and 420 or 320
+		local hx, hy = fight.origin(ctx.hero)
+		if enemies_near(ctx.units, hx, hy, radius) < 1 then return false end
+		return api.cast_no_target(ability)
+	end
+
+	-- DC Battle Hunger is a FRIENDLY unit-target heal/lifesteal buff (vanilla is an enemy
+	-- debuff). Heal the most hurt ally when we are healthy, otherwise keep it on ourselves.
+	local function cast_battle_hunger(ability, ctx, info, api)
+		local ok_t, team = pcall(Ability.GetTargetTeam, ability)
+		if not ok_t or type(team) ~= "number" or (team % 2) ~= 1 then return nil end
+		local hero = ctx.hero
+		local hx, hy = fight.origin(hero)
+		local hero_hp = Entity.GetHealth(hero) / math.max(1, Entity.GetMaxHealth(hero))
+		local range = (api.range or 0) + 80
+		local team_num = Entity.GetTeamNum(hero)
+		local best, best_hp
+		for _, a in ipairs(fight.heroes()) do
+			if a ~= hero and Entity.IsAlive(a) and not Entity.IsDormant(a)
+				and Entity.GetTeamNum(a) == team_num then
+				local pos = Entity.GetAbsOrigin(a)
+				local mx = Entity.GetMaxHealth(a) or 0
+				if pos and mx > 0 and fight.dist(hx, hy, pos.x, pos.y) <= range then
+					local hp = (Entity.GetHealth(a) or 0) / mx
+					if hp < 0.65 and (not best_hp or hp < best_hp) then best, best_hp = a, hp end
+				end
+			end
+		end
+		if best and hero_hp > best_hp + 0.18 then return api.cast_target(ability, best) end
+		local n_near = enemies_near(ctx.units, hx, hy, 650)
+		if n_near >= 1 and (hero_hp < 0.88 or ctx.big or n_near >= 3) then
+			return api.cast_target(ability, hero)
+		end
+		return false
 	end
 
 	local function cast_culling_blade(ability, ctx, info, api)
@@ -124,7 +224,8 @@ return function(env)
 			end
 		end
 		if best then return cast_on(ability, api, best) end
-		return nil
+		-- Our DC Culling rules are the only rules: the generic caster must not spend the ult.
+		return false
 	end
 
 	local Axe = TankBase.new({
@@ -135,6 +236,8 @@ return function(env)
 
 	fight.register_ability_hook("berserkers_call", cast_berserkers_call)
 	fight.register_ability_hook("culling_blade", cast_culling_blade)
+	fight.register_ability_hook("counter_helix", cast_counter_helix)
+	fight.register_ability_hook("battle_hunger", cast_battle_hunger)
 	fight.register_hero_behavior(Axe)
 	return {}
 end

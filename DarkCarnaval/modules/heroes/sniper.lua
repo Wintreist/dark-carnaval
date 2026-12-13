@@ -165,6 +165,88 @@ local function shot_damage(hero, ability, t)
 	return NPC.GetTrueDamage(hero) + magic
 end
 
+--#region Rotation (ported from upstream v3.0)
+-- Assassinate itself is owned by the OnUpdate gate above (Training Scope relic + kill check).
+-- These hooks add the rest of the upstream rotation so the generic caster stops guessing:
+-- Concussive Grenade peel -> active Headshot -> Shrapnel -> safe Take Aim.
+local B_POINT = 16
+local function has_flag(flags, bit) return math.floor(flags / bit) % 2 == 1 end
+
+local function ability_flags(ability)
+	return Ability.GetBehavior(ability, false) or Ability.GetBehavior(ability) or 0
+end
+
+-- Never stack Shrapnel on the same circle twice in a row.
+local shrap = {x = nil, y = nil, t = -99}
+
+-- Souvenir lookup walks the whole inventory; memoize it for a second.
+local drum_cache = {at = -10, on = false}
+local function has_drum(hero)
+	local t = os.clock()
+	if t >= drum_cache.at and t - drum_cache.at < 1.0 then return drum_cache.on end
+	drum_cache.at = t
+	drum_cache.on = (fight.has_relic and fight.has_relic(hero, "item_dark_carnival_relic_drum_magazine")) or false
+	return drum_cache.on
+end
+
+local function cast_concussive_grenade(ability, ctx, info, api)
+	local near = fight.nearest(api.hx, api.hy, api.units)
+	if not near then return false end
+	if fight.dist(api.hx, api.hy, near.x, near.y) > 380 then return false end
+	return api.cast_point(ability, (api.hx + near.x) * 0.5, (api.hy + near.y) * 0.5)
+end
+
+local function cast_headshot(ability, ctx, info, api)
+	-- Only the DC active variant is point-targeted; the passive Headshot has no info at all.
+	if not has_flag(ability_flags(ability), B_POINT) then return false end
+	local width = math.max(info.width or 0, 300)
+	local range = math.max(api.range or 0, 600)
+	local x, y, _, hits = fight.best_line(api.hx, api.hy, api.units, width, range, 0,
+		info.delay or 0.1, ctx.focus)
+	if not x or hits < 1 then return false end
+	return api.cast_point(ability, x, y)
+end
+
+local function cast_shrapnel(ability, ctx, info, api)
+	local radius = math.max(info.radius or 0, 450)
+	local range = math.max(api.range or 0, 1200)
+	local x, y, score, hits = fight.best_circle(api.hx, api.hy, api.units, radius, range,
+		info.delay or 0.8, ctx.focus)
+	if not x or (hits < 2 and score < 2.2) then return false end
+	local t = GameRules.GetGameTime()
+	if t < shrap.t then shrap.x, shrap.y = nil, nil end
+	if shrap.x and (t - shrap.t) < 4.5 and fight.dist(x, y, shrap.x, shrap.y) < radius * 0.75 then
+		return false
+	end
+	shrap.x, shrap.y, shrap.t = x, y, t
+	return api.cast_point(ability, x, y)
+end
+
+local function cast_take_aim(ability, ctx, info, api)
+	-- Take Aim's DC version slows us: never press it while kiting or with melee on top.
+	if ctx.kiting then return false end
+	local near = fight.nearest(api.hx, api.hy, api.units)
+	if not near then return false end
+	local nd = fight.dist(api.hx, api.hy, near.x, near.y)
+	local drum = has_drum(ctx.hero)
+	local close_melee = 0
+	for _, u in ipairs(api.units) do
+		if not u.ranged and not u.caster_boss and fight.dist(api.hx, api.hy, u.x, u.y) < 310 then
+			close_melee = close_melee + 1
+		end
+	end
+	local min_safe = (drum and close_melee == 0) and 290 or 420
+	local fighting = NPC.GetAttackRange(ctx.hero) + (NPC.GetAttackRangeBonus(ctx.hero) or 0) + 250
+	if nd < min_safe or nd > fighting + 340 then return false end
+	return api.cast_self(ability)
+end
+
+fight.register_ability_hook("sniper_concussive_grenade", cast_concussive_grenade)
+fight.register_ability_hook("sniper_headshot", cast_headshot)
+fight.register_ability_hook("sniper_shrapnel", cast_shrapnel)
+fight.register_ability_hook("sniper_take_aim", cast_take_aim)
+--#endregion
+
 function sniper.OnUpdate()
 	if not ui.enable:Get() or Engine.GetLevelNameShort() ~= "camp" then return end
 	local t = os.clock()

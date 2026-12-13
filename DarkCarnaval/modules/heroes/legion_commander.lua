@@ -1,6 +1,8 @@
 -- Legion Commander: tank/diver. Overwhelming Odds on big monster+ packs, Press the Attack on
 -- the most hurt ally (or self in combat), Gladiators Unite on 2+ captains, then hold the arena
 -- until it expires. Inherits the shared tank dive/aggression behavior.
+-- Upstream relic touches: Pyrebrand also covers the frontline ally, Commander's Warhorn lets
+-- a single captain surrounded by a pack justify the arena.
 return function(env)
 	local __require = env.require
 	local fight = __require("assets.fight")
@@ -47,6 +49,17 @@ return function(env)
 		return false
 	end
 
+	-- Souvenir lookup walks the whole inventory; memoize it for a second.
+	local relic_memo = {}
+	local function relic(hero, name)
+		local now = os.clock()
+		local c = relic_memo[name]
+		if c and now >= c.at and now - c.at < 1.0 then return c.on end
+		local on = (fight.has_relic and fight.has_relic(hero, name)) or false
+		relic_memo[name] = {at = now, on = on}
+		return on
+	end
+
 	-- 1) Overwhelming Odds: 5+ monsters+ inside the area (a boss is worth it alone).
 	local function cast_overwhelming_odds(ability, ctx, info, api)
 		local pool = {}
@@ -70,12 +83,16 @@ return function(env)
 	end
 
 	-- 2) Press the Attack: most hurt ally (<60%), else self while in combat.
+	-- Pyrebrand souvenir turns it into an AoE burn aura: with it, also cover the frontline
+	-- ally standing in 2+ enemies instead of waiting for someone to drop low.
 	local function cast_press_the_attack(ability, ctx, info, api)
 		local hero = ctx.hero
 		local hpos = Entity.GetAbsOrigin(hero)
 		local range = (info.range or 0) + NPC.GetCastRangeBonus(hero)
 		local team = Entity.GetTeamNum(hero)
 		local best, best_hp = nil, 1.0
+		local pyre = relic(hero, "item_dark_carnival_relic_pyrebrand")
+		local front, front_n
 		local ok, allies = pcall(NPCs.InRadius, hpos, math.max(range, 300), team,
 			Enum.TeamType.TEAM_FRIEND, true, true)
 		if ok and type(allies) == "table" then
@@ -86,11 +103,23 @@ return function(env)
 					if mx > 0 then
 						local hp = (Entity.GetHealth(a) or 0) / mx
 						if hp < 0.60 and hp < best_hp then best, best_hp = a, hp end
+						if pyre then
+							local ap = Entity.GetAbsOrigin(a)
+							local n = 0
+							if ap then
+								for _, u in ipairs(ctx.units) do
+									if fight.dist(ap.x, ap.y, u.x, u.y) <= 450 then n = n + 1 end
+								end
+							end
+							if n >= 2 and (not front_n or n > front_n) then front, front_n = a, n end
+						end
 					end
 				end
 			end
 		end
-		if not best and #ctx.units > 0 and not has_modifier(hero, "press_the_attack") then
+		if best then return api.cast_target(ability, best) end
+		if front then return api.cast_target(ability, front) end
+		if #ctx.units > 0 and not has_modifier(hero, "press_the_attack") then
 			best = hero
 		end
 		if not best then return false end
@@ -98,16 +127,28 @@ return function(env)
 	end
 
 	-- 3) Gladiators Unite: 2+ captains nearby; then hold the arena until it ends.
+	-- Commander's Warhorn souvenir summons troopers inside the arena, so a single captain
+	-- surrounded by a real pack is worth the ultimate too.
 	local function cast_gladiators_unite(ability, ctx, info, api)
 		local captains = {}
 		for _, u in ipairs(api.units) do
 			if fight.is_captain_or_above(u) then captains[#captains + 1] = u end
 		end
-		if #captains < 2 then return false end
+		local horn = relic(ctx.hero, "item_dark_carnival_relic_commanders_warhorn")
+		if #captains < 2 and not (horn and #captains == 1) then return false end
 		local radius = special(ability, {"radius", "aoe_radius", "area_of_effect", "unite_radius", "gladiators_unite_radius"}, 700)
 		local range = math.max(api.range or 0, 400)
+		local need = 2
+		if horn and #captains == 1 then
+			local n = 0
+			for _, u in ipairs(api.units) do
+				if fight.dist(captains[1].x, captains[1].y, u.x, u.y) <= radius then n = n + 1 end
+			end
+			if n < 4 then return false end
+			need = 1
+		end
 		local x, y, _, hits = fight.best_circle(api.hx, api.hy, captains, radius, range, info.delay or 0, ctx.focus)
-		if not x or hits < 2 then return false end
+		if not x or hits < need then return false end
 		local duration = special(ability, {"duration", "unite_duration", "gladiators_unite_duration", "buff_duration"}, 12)
 		local hero = ctx.hero
 		local hpos = Entity.GetAbsOrigin(hero)

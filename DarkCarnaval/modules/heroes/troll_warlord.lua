@@ -1,21 +1,10 @@
--- Troll Warlord: Battle Trance makes him unkillable for its duration, so it is a
--- defensive ultimate. Never burn it at high HP — use it only when actually in danger.
-return function(env)
-	local __require = env.require
-	local fight = __require("assets.fight")
-
-	local troll = {}
-
-	---@param ability userdata
-	---@param ctx table FightCtx
-	---@param info table
-	---@param api table
-	---@return boolean
-	local function cast_battle_trance(ability, ctx, info, api)
-		if ctx.hp >= 0.40 then return false end
-		return api.cast_self(ability)
-	end
-
-	fight.register_ability_hook("troll_warlord_battle_trance", cast_battle_trance)
-	return troll
+-- Troll Warlord: the upstream v3.0 brain owns the hero — Battle Trance (HP < 38% with
+-- enemies close, or a boss melt at HP < 72%), Whirling Axes melee/ranged and the smart
+-- Berserker's Rage stance with Trick Hatchets weaving.
+--
+-- Our old Battle Trance hook ("press below 40%") was removed: it ran as a generic fallback
+-- whenever the brain declined, so it could burn the ultimate on a trivial pack the brain had
+-- already judged not worth it. There is no second opinion now.
+return function()
+	return {}
 end

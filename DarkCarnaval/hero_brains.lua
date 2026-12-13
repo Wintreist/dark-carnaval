@@ -95,7 +95,12 @@ return function(env)
 -- live in modular files 11..16 with zero extra top-level locals).
 local hb = {
 	DISPATCH = {},
-	-- Our own modules are better for these heroes; never dispatch the upstream brain.
+	-- Our own modules are better for these heroes, so the upstream brain never runs for them.
+	-- The generic caster still calls their registered ability hooks (Axe Culling/Helix/Hunger,
+	-- LC Odds/PTA/Arena, Sniper grenade/headshot/shrapnel/take aim + Assassinate gate,
+	-- Dark Seer Vacuum/Vector Wall/Ion Shell, Venomancer Gale/Kiss/Ward/Plague).
+	-- Every other hero below is owned by the upstream brain; conflicting module hooks for
+	-- CM, Arc Warden, Kunkka and Troll Warlord were removed instead of being blocked.
 	BLOCK = { axe = true, legion_commander = true, sniper = true, dark_seer = true, venomancer = true },
 	vac_x = nil, vac_y = nil, vac_t = -99,
 	acorn_x = nil, acorn_y = nil, acorn_t = -99,

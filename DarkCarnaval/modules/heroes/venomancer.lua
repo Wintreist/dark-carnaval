@@ -1,5 +1,7 @@
 -- Venomancer: cone Gale into 5+ targets (or any boss), Snakekiss only on hurt
 -- allies, Plague Ward on the densest group, Noxious Plague only at a captain+ with 7+ around it.
+-- Upstream relic touches: Serpent Locket makes Snakekiss a self damage burst, Nesting Urn
+-- stacks the next Ward on the previous spot.
 return function(env)
 	local __require = env.require
 	local shared = __require("assets.shared")
@@ -12,6 +14,17 @@ return function(env)
 
 	local function has(flags, bit)
 		return math.floor(flags / bit) % 2 == 1
+	end
+
+	-- Souvenir lookup walks the whole inventory; memoize it for a second.
+	local relic_memo = {}
+	local function relic(hero, name)
+		local now = os.clock()
+		local c = relic_memo[name]
+		if c and now >= c.at and now - c.at < 1.0 then return c.on end
+		local on = (fight.has_relic and fight.has_relic(hero, name)) or false
+		relic_memo[name] = {at = now, on = on}
+		return on
 	end
 
 	-- Most of these are point/directional spells, but keep a unit/no-target fallback so a
@@ -126,12 +139,23 @@ return function(env)
 
 	local function cast_snakekiss(ability, ctx, info, api)
 		local ally = hurt_ally(ctx.hero, api.hx, api.hy, api.range)
-		if not ally then return false end
-		api.cast_target(ability, ally)
-		return true
+		if ally then
+			api.cast_target(ability, ally)
+			return true
+		end
+		-- Upstream: Snakekiss is also a Serpent Locket damage burst. With the souvenir (or at
+		-- low HP / in a big fight) it is worth casting on ourselves even at full health.
+		local locket = relic(ctx.hero, "item_dark_carnival_relic_serpent_locket")
+		if ctx.hp < 0.82 or locket or ctx.big then
+			api.cast_target(ability, ctx.hero)
+			return true
+		end
+		return false
 	end
 
 	-- 3) Plague Ward: drop it where the most enemies are; simple cooldown spell.
+	-- Nesting Urn souvenir: stack wards on the previous spot so they absorb for each other.
+	local ward = {x = nil, y = nil, t = -99}
 	local function cast_plague_ward(ability, ctx, info, api)
 		local pool = {}
 		for _, u in ipairs(api.units) do
@@ -139,9 +163,17 @@ return function(env)
 		end
 		if #pool == 0 then return false end
 		local radius = math.max(info.radius or 0, 300)
-		local x, y, _, hits = fight.best_circle(api.hx, api.hy, pool, radius,
-			math.max(api.range or 0, 200), info.delay or 0, ctx.focus)
+		local range = math.max(api.range or 0, 200)
+		local t = GameRules.GetGameTime()
+		if t < ward.t then ward.x, ward.y = nil, nil end
+		local urn = relic(ctx.hero, "item_dark_carnival_relic_nesting_urn")
+		if urn and ward.x and (t - ward.t) < 25 and fight.dist(api.hx, api.hy, ward.x, ward.y) <= range then
+			return cast_ground(ability, ward.x, ward.y, api)
+		end
+		local x, y, _, hits = fight.best_circle(api.hx, api.hy, pool, radius, range,
+			info.delay or 0, ctx.focus)
 		if not x or hits < 1 then return false end
+		ward.x, ward.y, ward.t = x, y, t
 		return cast_ground(ability, x, y, api)
 	end
 

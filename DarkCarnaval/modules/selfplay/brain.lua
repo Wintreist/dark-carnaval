@@ -2,6 +2,51 @@
 -- Shared state comes from DCSP; module-private locals stay local.
 return function(env, DCSP)
 --#region Brain
+
+-- Team coordination helpers (upstream assets.dc_team): a healthy bot never races a hurt
+-- teammate for an HP orb, and Diff 3+ optional objectives need a ready group before we split.
+local function yield_hp_orb(hero, drop, info)
+	if not (drop and info and info.kind == "hp" and info.pos) then return false end
+	local T = DCSP.team
+	if not (T and type(T.should_yield_hp_orb) == "function") then return false end
+	local ok, yield = pcall(T.should_yield_hp_orb, hero, info.pos)
+	if not (ok and yield == true) then return false end
+	if info.idx then
+		DCSP.run.pickup_skip_temp = DCSP.run.pickup_skip_temp or {}
+		DCSP.run.pickup_skip_temp[info.idx] = DCSP.now() + 2.5
+	end
+	if DCSP.run.hp_yield_log ~= info.idx then
+		DCSP.run.hp_yield_log = info.idx
+		DCSP.dev_log("team: yield hp orb", string.format("hp=%.2f idx=%s", DCSP.hp_frac(hero), tostring(info.idx)))
+	end
+	return true
+end
+
+local function optional_group_ready(hero, ref_pos)
+	local T = DCSP.team
+	if not (T and type(T.optional_group_ok) == "function") then return true end
+	local ok, ready = pcall(T.optional_group_ok, hero, ref_pos)
+	if not ok then return true end
+	if ready then
+		DCSP.run.opt_group_blocked = nil
+		return true
+	end
+	if not DCSP.run.opt_group_blocked then
+		DCSP.run.opt_group_blocked = true
+		DCSP.dev_log("team: optional group not ready", string.format("hp=%.2f", DCSP.hp_frac(hero)))
+	end
+	return false
+end
+
+-- Deterministic team focus from a unit list (all 4 bots pick the same unit).
+local function team_priority(units)
+	local T = DCSP.team
+	if not (T and type(T.priority_target) == "function") then return nil end
+	local ok, prio = pcall(T.priority_target, units)
+	if ok and type(prio) == "table" and prio.npc then return prio end
+	return nil
+end
+
 local function airlock_step(hero)
 	local function in_this_room(n)
 		return n ~= nil and not Entity.IsDormant(n) and not DCSP.plates.is_old_npc(n) and not DCSP.plates.is_bad_npc(n)
@@ -313,7 +358,8 @@ local function airlock_step(hero)
 		-- Immediately grab loot dropped by the chest (or coins/lives right along our path) BEFORE shopping!
 		local loot_r = (t_bc < (DCSP.run.chest_loot_until or 0)) and 1600 or 750
 		local early_drop, early_info = DCSP.nearest_pickup(hero, loot_r, {fast = t_bc < (DCSP.run.chest_loot_until or 0), check_path = true, include_physical = true})
-		if early_drop and early_info and DCSP.plates.approach_pickup(hero, early_drop, early_info, 3.6) then
+		if early_drop and early_info and not yield_hp_orb(hero, early_drop, early_info)
+			and DCSP.plates.approach_pickup(hero, early_drop, early_info, 3.6) then
 			return true
 		end
 	end
@@ -487,7 +533,8 @@ local function airlock_step(hero)
 		end
 		-- Sweep any remaining coins, bonus lives, tomes, and own affixes dropped in backstage
 		local bdrop, binfo = DCSP.nearest_pickup(hero, 2400, {fast = DCSP.now() < (DCSP.run.chest_loot_until or 0), check_path = true, include_physical = true})
-		if bdrop and binfo and DCSP.plates.approach_pickup(hero, bdrop, binfo, 4.2) then
+		if bdrop and binfo and not yield_hp_orb(hero, bdrop, binfo)
+			and DCSP.plates.approach_pickup(hero, bdrop, binfo, 4.2) then
 			return true
 		end
 	end
@@ -1123,6 +1170,9 @@ local function stage_step(hero)
 						if DCSP.run.focus and e.npc == DCSP.run.focus then target = e break end
 					end
 					if not target then
+						target = team_priority(in_range)
+					end
+					if not target then
 						local bd
 						for _, e in ipairs(in_range) do
 							local d = DCSP.fight.dist(pos.x, pos.y, e.x, e.y)
@@ -1503,8 +1553,10 @@ local function stage_step(hero)
 				DCSP.run.exit_commit_until = nil
 			end
 			local flood = flood_raw or (DCSP.run.exit_commit_until ~= nil and left < travel + buf + 4.5)
-			if DCSP.ui.optional:Get() and DCSP.carrying_crystal(hero) and DCSP.optional_safe(hero) and DCSP.optional_step(hero) then return true end
-			if not flood and DCSP.ui.optional:Get() and DCSP.optional_safe(hero) and DCSP.optional_step(hero) then return true end
+			if DCSP.ui.optional:Get() and DCSP.carrying_crystal(hero) and DCSP.optional_safe(hero)
+				and optional_group_ready(hero, pos) and DCSP.optional_step(hero) then return true end
+			if not flood and DCSP.ui.optional:Get() and DCSP.optional_safe(hero)
+				and optional_group_ready(hero, pos) and DCSP.optional_step(hero) then return true end
 			local leash = left <= 6 and 210 or (flood and (in_danger and 360 or 520) or 2600)
 			-- Smooth Rolling Advance: starting at left <= 30s, progressively funnel fights toward the gate
 			-- so the hero drifts into position while fighting instead of panic-sprinting in the final 10s.
@@ -1591,7 +1643,8 @@ local function stage_step(hero)
 	-- (At exactly 0s the gate opens and the ordinary hold branch may have no `hold` value yet.)
 	local hold_urgent = open or (hold ~= nil and hold_left ~= nil and hold_left <= 12)
 	-- optional objective first, unless something is already on top of us
-	if not hold and DCSP.ui.optional:Get() and DCSP.wants("Survive") and DCSP.optional_safe(hero) and DCSP.optional_step(hero) then return true end
+	if not hold and DCSP.ui.optional:Get() and DCSP.wants("Survive") and DCSP.optional_safe(hero)
+		and optional_group_ready(hero, pos) and DCSP.optional_step(hero) then return true end
 	-- On non-timed gauntlet/corridor stages (no Survive / DefeatBoss), keep advancing toward exit/hint while fighting
 	-- NEVER pull toward the closed exit during active Big Top Brawl (bonus_player_battle) — fight across the whole arena!
 	local is_brawl = (DCSP.run.encounter == "bonus_player_battle") and not open
@@ -1674,7 +1727,8 @@ local function stage_step(hero)
 			DCSP.run.outpost_goal = nil
 		else
 			local op_pos = Entity.GetAbsOrigin(op)
-			if op_pos and (op_pos - pos):Length2D() <= 1200 and DCSP.optional_safe(hero) then
+			if op_pos and (op_pos - pos):Length2D() <= 1200 and DCSP.optional_safe(hero)
+				and optional_group_ready(hero, op_pos) then
 				if DCSP.optional_step(hero) then return true end
 			end
 		end
@@ -1893,7 +1947,7 @@ local function stage_step(hero)
 				exit_pos = hold or hold_exit,
 			}
 			local drop, dinfo = DCSP.nearest_pickup(hero, need_res and 850 or 460, p_opts)
-			if drop and DCSP.plates.approach_pickup(hero, drop, dinfo, 3.0) then
+			if drop and not yield_hp_orb(hero, drop, dinfo) and DCSP.plates.approach_pickup(hero, drop, dinfo, 3.0) then
 				return true
 			end
 			if need_res then
@@ -2086,11 +2140,13 @@ local function stage_step(hero)
 			end
 			-- Don't stand AFK at the closed door when healthy and plenty of time remains:
 			-- do optional objectives, grab pickups/crates, or go help teammates fighting in the arena!
-			if DCSP.ui.optional:Get() and DCSP.carrying_crystal(hero) and DCSP.optional_safe(hero) and DCSP.optional_step(hero) then
+			if DCSP.ui.optional:Get() and DCSP.carrying_crystal(hero) and DCSP.optional_safe(hero)
+				and optional_group_ready(hero, pos) and DCSP.optional_step(hero) then
 				return true
 			end
 			if hp >= 0.48 and hold_left and hold_left > min_roam_t then
-				if hold_left > min_roam_t + 3 and DCSP.ui.optional:Get() and DCSP.optional_safe(hero) and DCSP.optional_step(hero) then
+				if hold_left > min_roam_t + 3 and DCSP.ui.optional:Get() and DCSP.optional_safe(hero)
+					and optional_group_ready(hero, pos) and DCSP.optional_step(hero) then
 					return true
 				end
 				if not DCSP.spot.active then
@@ -2102,7 +2158,8 @@ local function stage_step(hero)
 						exit_pos = hold,
 					})
 					if far_drop and fdinfo and (fdinfo.pos - hold):Length2D() <= (hunt_reach or 2200) then
-						if DCSP.plates.approach_pickup(hero, far_drop, fdinfo, 3.2) then return true end
+						if not yield_hp_orb(hero, far_drop, fdinfo)
+							and DCSP.plates.approach_pickup(hero, far_drop, fdinfo, 3.2) then return true end
 					end
 					-- Prioritize roaming toward active fighting teammates (where waves spawn) BEFORE breaking crates!
 					if hold_left > min_roam_t + 3 then

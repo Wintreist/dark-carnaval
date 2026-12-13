@@ -1,6 +1,8 @@
 -- Dark Seer: Vacuum on big monster+ clumps (or any boss), Ion Shell on allied melee
 -- units, Surge on allies below 30% HP (including self), Wall of Replica on captains.
 -- Bosses are never used for the Wall count/target.
+-- Upstream touches ported here: Wall is aimed as a perpendicular vector after a Vacuum and
+-- Ion Shell falls back to self when no melee ally is available. Wall stays captain-only.
 return function(env)
 	local __require = env.require
 	local shared = __require("assets.shared")
@@ -8,9 +10,37 @@ return function(env)
 
 	local dark_seer = {}
 	local TAG = "dc_dark_seer"
+	local ORDER = Enum.UnitOrder
+	local ISSUER = Enum.PlayerOrderIssuer.DOTA_ORDER_ISSUER_PASSED_UNIT_ONLY
+	local VECTOR_ORDER = (type(ORDER.DOTA_UNIT_ORDER_VECTOR_TARGET_POSITION) == "number"
+		and ORDER.DOTA_UNIT_ORDER_VECTOR_TARGET_POSITION) or 30
 
 	local B_NO_TARGET, B_UNIT, B_POINT = 4, 8, 16
+	local function vector_bit()
+		local ab = Enum and Enum.AbilityBehavior
+		local v = ab and ab.DOTA_ABILITY_BEHAVIOR_VECTOR_TARGETING
+		return type(v) == "number" and v or 1073741824
+	end
+	local B_VECTOR = vector_bit()
 	local function has(flags, bit) return math.floor(flags / bit) % 2 == 1 end
+
+	-- Last successful Vacuum: the Wall is dropped right where the pack was pulled together.
+	local vac = {x = nil, y = nil, t = -99}
+
+	---Vector-targeted cast (Wall of Replica DC): VECTOR_TARGET_POSITION steers the wall line,
+	---CAST_POSITION then places it. Any engine that lacks vector targeting falls back to point.
+	local function vector_cast(hero, ability, sx, sy, ex, ey)
+		local player = Players.GetLocal()
+		if not player then return false end
+		local pos = Entity.GetAbsOrigin(hero)
+		local z = pos and pos.z or 0
+		local ok1 = pcall(Player.PrepareUnitOrders, player, VECTOR_ORDER,
+			nil, Vector(ex, ey, z), ability, ISSUER, hero, false, false, true, true, TAG)
+		if not ok1 then return false end
+		pcall(Player.PrepareUnitOrders, player, ORDER.DOTA_UNIT_ORDER_CAST_POSITION,
+			nil, Vector(sx, sy, z), ability, ISSUER, hero, false, false, true, true, TAG)
+		return true
+	end
 
 	-- Most Dark Seer spells are point/directional. Keep a unit/no-target fallback so a
 	-- reworked engine behavior never turns into a silently unused spell.
@@ -108,7 +138,9 @@ return function(env)
 		local x, y, _, hits = fight.best_circle(api.hx, api.hy, pool, radius,
 			math.max(api.range or 0, 200), info.delay or 0, ctx.focus)
 		if not x or hits < 7 then return false end
-		return cast_ground(ability, x, y, api)
+		local ok = cast_ground(ability, x, y, api)
+		if ok then vac.x, vac.y, vac.t = x, y, GameRules.GetGameTime() end
+		return ok
 	end
 
 	-- 2) Ion Shell: only allied melee units. Prefer the one standing in the most enemies;
@@ -131,7 +163,11 @@ return function(env)
 				end
 			end
 		end
-		if not best then return false end
+		if not best then
+			-- No melee ally to carry the shell: keep it on ourselves (upstream behaviour).
+			if has_mod(ctx.hero, "ion_shell") then return false end
+			return cast_unit(ability, ctx.hero, api)
+		end
 		return cast_unit(ability, best, api)
 	end
 
@@ -201,10 +237,27 @@ return function(env)
 			end
 		end
 		if n > 0 then cx, cy = cx / n, cy / n else cx, cy = center.x, center.y end
+		local t = GameRules.GetGameTime()
+		-- A fresh Vacuum pulled the pack together: place the Wall exactly there (still only
+		-- when captains are the reason for the cast, our captain-only policy is unchanged).
+		if vac.x and (t - vac.t) <= 1.8 and (t >= vac.t)
+			and fight.dist(cx, cy, vac.x, vac.y) <= math.max(radius, 450) then
+			cx, cy = vac.x, vac.y
+		end
 		local d = fight.dist(api.hx, api.hy, cx, cy)
 		if d > range and d > 0 then
 			cx = api.hx + (cx - api.hx) / d * range
 			cy = api.hy + (cy - api.hy) / d * range
+		end
+		local flags = Ability.GetBehavior(ability, false) or Ability.GetBehavior(ability) or 0
+		if has(flags, B_VECTOR) then
+			-- Perpendicular to the hero->target line, like the game aims the Wall.
+			local dx, dy = cx - api.hx, cy - api.hy
+			local dl = math.max(1, math.sqrt(dx * dx + dy * dy))
+			local nx, ny = dx / dl, dy / dl
+			if vector_cast(ctx.hero, ability, cx, cy, cx - ny * 450, cy + nx * 450) then
+				return true
+			end
 		end
 		return cast_ground(ability, cx, cy, api, center)
 	end

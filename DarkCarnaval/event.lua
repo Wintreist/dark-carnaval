@@ -250,6 +250,12 @@ return function(env)
 	end
 
 	local function apply_points(response)
+		if type(response) ~= "table" then return end
+		-- Event 54 replies include account_id and are also delivered for lobby teammates.
+		-- Never let another player's snapshot overwrite our own points/level/season.
+		local acc = account_id()
+		local resp_acc = tonumber(response.account_id)
+		if acc and resp_acc and resp_acc ~= acc then return end
 		local prev_level, prev_cogs, prev_season = state.level, state.cogs, state.season
 		state.points_raw = response
 		local season = response.active_season_id

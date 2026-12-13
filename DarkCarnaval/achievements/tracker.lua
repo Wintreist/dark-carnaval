@@ -10,6 +10,15 @@ return function(env, M)
 		return n
 	end
 
+	-- Our own account id, derived from the Steam session by assets.event. Event 54 replies
+	-- carry account_id; without this check a lobby teammate's reply overwrites our progress.
+	local function my_account_id()
+		local ok, INFO = pcall(env.require, "assets.event")
+		if not (ok and INFO and INFO.account_id) then return nil end
+		local ok_acc, acc = pcall(INFO.account_id)
+		return ok_acc and tonumber(acc) or nil
+	end
+
 	local function clean_souvenir_key(key)
 		if not key or key == "" then return "" end
 		return tostring(key)
@@ -96,7 +105,13 @@ return function(env, M)
 	end
 
 	function M.on_gc_event_points(response)
-		if type(response) ~= "table" or response.event_id ~= 54 then return end
+		if type(response) ~= "table" or tonumber(response.event_id) ~= 54 then return end
+		-- Ignore other players' replies (lobby teammates): they would overwrite our own
+		-- Diff 5+ / action counters with their progress.
+		local my_acc = my_account_id()
+		local resp_acc = tonumber(response.account_id)
+		if my_acc and resp_acc and resp_acc ~= my_acc then return end
+		if resp_acc and not M.account_id then M.account_id = resp_acc end
 		local meta = {}
 		for k, v in pairs(response) do
 			if type(v) ~= "table" then

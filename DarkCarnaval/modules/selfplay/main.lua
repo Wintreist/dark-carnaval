@@ -19,6 +19,7 @@ local STATS = __require("assets.stats_data")
 local PAGES = __require("assets.menu")
 local shared = __require("assets.shared")
 local ACH = __require("assets.ach")
+local TEAM = __require("assets.team")
 
 local GS = (Enum and Enum.GameState) or {}
 local STATE_POST_GAME = GS.DOTA_GAMERULES_STATE_POST_GAME or 6
@@ -38,6 +39,7 @@ local DCSP = {
 	PAGES = PAGES,
 	shared = shared,
 	ACH = ACH,
+	team = TEAM,
 	STATE_POST_GAME = STATE_POST_GAME,
 	STATE_DISCONNECT = STATE_DISCONNECT,
 	-- Populated by the objectives/world modules. Created here so every module sees the same table.

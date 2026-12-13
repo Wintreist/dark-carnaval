@@ -26,6 +26,9 @@ DarkCarnaval/
   item_ids.lua                -- ID предметов
   hero_plan.lua               -- планы героев
   fight.lua                   -- общий бой/касты/предметы
+  hero_brains.lua             -- профильные мозги 29 героев (порт upstream v3.0)
+  reactive.lua                -- 60 Гц слой сейвов/диспелов (порт upstream v3.0)
+  team.lua                    -- роли/формация 4-ботов (порт upstream v3.0)
   dev.lua                     -- общий Developer Mode gate + логи
   difficulty.lua              -- сложность (lobby JSON + AscensionLevelBadge)
   stats_data.lua              -- dc-build-brain

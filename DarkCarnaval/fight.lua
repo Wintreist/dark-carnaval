@@ -4201,6 +4201,41 @@ end
 ---@param item userdata
 ---@param ctx FightCtx
 ---@return boolean
+-- Out-of-combat cleanup for drain toggles (Armlet / Berserker's Sabatons / Revenant's Brooch).
+-- use_item() only ever turns them ON during a fight; without this they keep draining HP/mana
+-- between waves and after the room is cleared.
+function fight.toggle_off_idle(hero)
+	if not hero then return false end
+	local t = GameRules.GetGameTime()
+	local hx, hy = origin(hero)
+	for slot = 0, 5 do
+		local item = NPC.GetItemByIndex(hero, slot)
+		if item then
+			local spec, name = fight.item_spec(item)
+			if spec and spec.role == "toggle" then
+				local ok_ts, on = pcall(Ability.GetToggleState, item)
+				if ok_ts and on then
+					local idx = Entity.GetIndex(item)
+					local last = sent[idx]
+					if not last or t - last >= 0.6 then
+						local hp = Entity.GetHealth(hero) / math.max(1, Entity.GetMaxHealth(hero))
+						local mana = NPC.GetMana(hero) / math.max(1, NPC.GetMaxMana(hero))
+						local drain = name == "item_armlet" or name == "item_berserkers_sabatons"
+						local brooch = name == "item_revenants_brooch"
+						local calm = #fight.enemies(hero, Vector(hx, hy, 0), 900) == 0
+						if calm and ((drain and hp < 0.85) or (brooch and mana < 0.12)) then
+							Ability.Toggle(item, false, false, true, "dc_selfplay")
+							mark(item)
+							return true
+						end
+					end
+				end
+			end
+		end
+	end
+	return false
+end
+
 function fight.use_item(item, ctx)
 	local hero = ctx.hero
 	local spec = fight.item_spec(item)

@@ -2118,6 +2118,11 @@ function DCSP.sustain(hero)
 		DCSP.fight.invoker_auto_orbs(hero, DCSP.TAG, DCSP.ext.enabled())
 	end
 	if not DCSP.ui.items:Get() then return false end
+	-- Stop Armlet/Brooch drain once no enemy is around; in combat use_item only turns them on.
+	if DCSP.fight.toggle_off_idle and DCSP.fight.toggle_off_idle(hero) then
+		DCSP.run.next_order = DCSP.now() + 0.2
+		return true
+	end
 	local ctx = DCSP.fight.context(hero, {}, nil, DCSP.TAG, DCSP.ext.enabled())
 	for _, item in ipairs(DCSP.fight.items_in_order(hero, allowed_item)) do
 		local spec, iname = DCSP.fight.item_spec(item)

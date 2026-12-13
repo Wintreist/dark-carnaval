@@ -2700,7 +2700,7 @@ local function read_craftable_specials(specials, counts)
 				and not (B.NEVER_BUY and B.NEVER_BUY[cname])
 				and not (B.EARLY_JUNK and B.EARLY_JUNK[cname])
 				and not (B.same_count and B.same_count(counts, cname) > 0)
-				and not (boot_br and B.is_wrong_boot_sibling and B.is_wrong_boot_sibling(cname, boot_br)) then
+				and not (boot_br and B.is_wrong_boot_sibling and B.is_wrong_boot_sibling(cname, boot_br, counts)) then
 				local rec_p, need_ok, non_rec_n, parts_sum = nil, true, 0, 0
 				local rem = {}
 				for ok, oc in pairs(counts) do rem[ok] = oc end
@@ -3616,11 +3616,62 @@ function B.owned_boot_branch(counts)
 	end
 	return nil, false
 end
-function B.is_wrong_boot_sibling(name, branch)
+function B.is_wrong_boot_sibling(name, branch, counts)
 	if not branch or not name then return false end
 	local req = B.BOOT_SIBLING_BRANCH[name]
-	if not req then return false end
-	return branch == "t3_done" or branch ~= req
+	if req then
+		return branch == "t3_done" or branch ~= req
+	end
+	if branch == "t3_done" and (name == "item_mask_of_madness" or name == "item_armlet") then
+		return true
+	end
+	if name == "item_mask_of_madness" then
+		if branch == "arcane" or branch == "tranquil" or branch == "treads" then return true end
+		if counts and B.phase_sub_branch(counts) == "sabatons" then return true end
+	elseif name == "item_armlet" then
+		if branch == "arcane" or branch == "tranquil" or branch == "treads" then return true end
+		if counts and B.phase_sub_branch(counts) == "slippers" then return true end
+	elseif name == "item_berserkers_sabatons" and counts and B.phase_sub_branch(counts) == "slippers" then
+		return true
+	elseif name == "item_slippers_of_the_abyss" and counts and B.phase_sub_branch(counts) == "sabatons" then
+		return true
+	end
+	return false
+end
+
+-- Non-stacking base components: never buy a second bare copy once its finished parent is owned.
+B.NON_STACK_BASE = {
+	item_dragon_lance      = {"item_hydras_breath", "item_hurricane_pike", "item_dc_ballista", "item_abyssal_blade"},
+	item_specialists_array = {"item_hydras_breath"},
+	item_lesser_crit       = {"item_greater_crit", "item_bloodthorn"},
+	item_maelstrom         = {"item_mjollnir", "item_gungir"},
+	item_basher            = {"item_abyssal_blade"},
+	item_echo_sabre        = {"item_harpoon"},
+	item_sange             = {"item_sange_and_yasha", "item_kaya_and_sange", "item_dc_trident"},
+	item_yasha             = {"item_sange_and_yasha", "item_yasha_and_kaya", "item_dc_trident"},
+	item_kaya              = {"item_kaya_and_sange", "item_yasha_and_kaya", "item_dc_trident"},
+}
+
+function B.has_finished_parent_of(name, counts)
+	if not (name and counts) then return nil end
+	local list = B.NON_STACK_BASE[name]
+	if not list then return nil end
+	for _, p in ipairs(list) do
+		if B.same_count(counts, p) > 0 then return p end
+	end
+	return nil
+end
+
+-- Once Phase + MoM is started, commit to Slippers of the Abyss; with Armlet commit to Sabatons.
+function B.phase_sub_branch(counts)
+	if not counts then return nil end
+	local br = B.owned_boot_branch(counts)
+	if br == "t3_done" then return nil end
+	local has_mom = B.same_count(counts, "item_mask_of_madness") > 0
+	local has_arm = B.same_count(counts, "item_armlet") > 0
+	if has_mom and not has_arm then return "slippers" end
+	if has_arm and not has_mom then return "sabatons" end
+	return nil
 end
 
 function B.pair_upgrade_info(name, counts, v)
@@ -3812,7 +3863,14 @@ function B.build_mult(name, v, counts, free_slots, surv_owned, prof, fallback_co
 	local c = B.item_cost(name, fallback_cost)
 	local raw_comp = B.is_raw_component(name)
 	local parent, pshare, pdepth, is_boot_parent = B.core_part_of(name, v, counts)
-	local pair_parent, pair_auto_bm = B.owned_pair_upgrade(name, counts, v)
+	local pair_parent, pair_auto_bm, pair_sib_bm = B.owned_pair_upgrade(name, counts, v)
+	local dup_fin = B.has_finished_parent_of(name, counts)
+	if dup_fin and not is_upgrade then
+		local has_other_sib = (pair_parent ~= nil and pair_sib_bm ~= nil and not B.same_item(pair_parent, dup_fin))
+		if not has_other_sib then
+			return 0.30, "dup_base", false
+		end
+	end
 	if pair_parent and not parent then
 		parent, pshare, pdepth = pair_parent, pair_auto_bm and 0.55 or 0.45, 1
 		is_boot_parent = ITEM_DATA[pair_parent] and ITEM_DATA[pair_parent].boots == true or false
@@ -3847,7 +3905,7 @@ function B.build_mult(name, v, counts, free_slots, surv_owned, prof, fallback_co
 	-- Reject dead-end boot-only siblings that belong to a DIFFERENT boot branch than the T2/T3 boots we already own,
 	-- and avoid buying conflicting T2 boots when we already bought Drums/Mekansm/Vambrace first!
 	local boot_branch = B.owned_boot_branch(counts)
-	if B.is_wrong_boot_sibling(name, boot_branch) then
+	if B.is_wrong_boot_sibling(name, boot_branch, counts) then
 		return 0.34, "wrong_boot_part", false
 	end
 	if d and d.boots and best_boot_c <= 550 and c >= 900 and counts then
@@ -4809,7 +4867,7 @@ function B.has_pending_upgrades(state, v)
 					local pc = B.item_cost(parent, 0)
 					if pc > oc + 250 then
 						local boot_br = B.owned_boot_branch(counts)
-						local boot_conflict = pd.boots == true and boot_br ~= nil and B.is_wrong_boot_sibling(owned, boot_br)
+						local boot_conflict = pd.boots == true and boot_br ~= nil and B.is_wrong_boot_sibling(owned, boot_br, counts)
 						local uses_owned = false
 						if not boot_conflict then
 							for _, part in ipairs(pd.parts) do
